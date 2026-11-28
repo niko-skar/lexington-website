@@ -207,6 +207,18 @@ nav.tabs button.on{color:var(--ink);background:var(--chip)}
 .cltext{font:inherit;height:auto;min-height:44px;padding:8px 10px;line-height:1.3;resize:vertical}
 .chips button.none{border-style:dashed}
 .wageloc{display:grid;gap:6px;margin-top:10px}.wageloc small{font-weight:600}.wageloc .calc{color:var(--late, #a15c00)}
+/* Payday's top part scrolls away with the page, and is shorter (28 Nov 2026, Niko: "This page is too big so I can't
+   scroll the names and amount well"): held at the top it covered most of the phone and left the names a thin strip. */
+header.top.payhead{position:static}
+.payhead .totals{margin-top:10px}
+.payhead .totals div{padding:8px 10px}
+.payhead .totals small{font-size:11px}
+.payhead .totals b{display:block;font-size:clamp(16px,4.4vw,22px)}
+.payhead .totals .cur{font-size:.68em}
+.payhead .wageloc{margin-top:8px}
+.wageloc .locline{margin:0;display:flex;align-items:baseline;justify-content:space-between;gap:12px;font-size:15px}
+.locline small{font-size:inherit;font-weight:500}.wageloc .locline .calc{color:var(--muted)}.locline .linkbtn{flex:none;padding:4px 0}
+.payhead .actions .btn{flex:1 1 0;min-width:0;height:auto;min-height:44px;padding:6px 8px;line-height:1.2;font-size:15px}
 /* The Lexington app (Nov 2026): the ones already marked or paid sit below the rest */
 .donehead{margin:0;padding:8px 12px;border-top:1px solid var(--line);background:var(--bg);color:var(--muted);font:600 13px/1.2 var(--body);letter-spacing:.04em;text-transform:uppercase}
 nav.tabs button.home{color:var(--accent)}
@@ -928,7 +940,9 @@ function locationsHtml(ws){
   const list = window.__rcLocations || [];
   if (!list.length) return "";
   const cur = wagesLocation(ws);
-  return `<div class="wageloc"><small>Wages go into QuickBooks under${cur?.carried ? " (as the week before)" : ""}:</small>
+  // Chosen (or carried from the week before): one line, and the choices open on "Change" (28 Nov 2026: Payday shorter).
+  if (cur && !S.locOpen) return `<div class="wageloc"><p class="locline"><span><small>Wages go into QuickBooks under</small> <b>${esc(cur.name)}</b>${cur.carried ? ` <span class="calc">(as the week before)</span>` : ""}</span><button class="linkbtn" data-act="wageslocopen" aria-expanded="false">Change</button></p></div>`;
+  return `<div class="wageloc"><p class="locline"><small>Wages go into QuickBooks under${cur?.carried ? " (as the week before)" : ""}:</small>${cur ? `<button class="linkbtn" data-act="wageslocopen" aria-expanded="true">Close</button>` : ""}</p>
     <div class="chips">${list.map(n => `<button data-act="wagesloc" data-v="${esc(n)}" class="${cur?.name === n ? "on" : ""}" aria-pressed="${cur?.name === n}">${esc(n)}</button>`).join("")}</div>
     ${cur ? "" : `<span class="calc">Pick where this week's wages go.</span>`}</div>`;
 }
@@ -936,13 +950,15 @@ function locationsHtml(ws){
 function viewWeek(){
   const ws = S.week, W = weekData(ws), isCur = ws === weekStart(todayStr());
   const remaining = r2(W.due - W.paidTotal);
-  let h = `<header class="top"><div class="weeknav">
+  // The amounts on one line in their boxes: "GH₵" a little smaller (it still reads "GH₵ 35,002.76").
+  const tile = n => `<span class="cur">GH₵</span> ${ghs(n).replace(/^GH₵ /, "")}`;
+  let h = `<header class="top payhead"><div class="weeknav">
       <button class="iconbtn" data-act="week" data-v="-7" aria-label="Previous week">‹</button>
       <h1>Pay week ${weekLabel(ws)}</h1>
       <button class="iconbtn" data-act="week" data-v="7" aria-label="Next week" ${isCur?"disabled":""}>›</button></div>
-    <div class="totals"><div class="due"><small>To pay</small><b class="num">${ghs(W.due)}</b></div>
-      <div><small>Paid</small><b class="num">${ghs(W.paidTotal)}</b></div>
-      <div><small>Left</small><b class="num">${ghs(Math.max(0, remaining))}</b></div></div>
+    <div class="totals"><div class="due"><small>To pay</small><b class="num">${tile(W.due)}</b></div>
+      <div><small>Paid</small><b class="num">${tile(W.paidTotal)}</b></div>
+      <div><small>Left</small><b class="num">${tile(Math.max(0, remaining))}</b></div></div>
     <p class="bymethod">${Object.keys(W.byMethod).length ? "Paid so far: "+Object.entries(W.byMethod).map(([k,v]) => METHODS[k]+" "+ghs(v)).join(" · ") : "Nothing paid yet this week."}
       ${isCur ? " Figures update as you mark attendance." : ""} Tap a day under a name to pay it as a half or full day.</p>
     ${locationsHtml(ws)}
@@ -1298,7 +1314,8 @@ document.addEventListener("click", async e => {
       toast(S.workers[wid].name.split(" ")[0]+", "+dayLabel(d).slice(0,3)+": "+(val == null ? "paid as marked" : payTxt(val))); break; }
     case "wagesloc": { const patch = {location:v};
       S.pays[S.week] = deepMerge({weekStart:S.week, ...(S.pays[S.week]||{})}, patch);
-      writeDoc("payments/"+S.week, patch, {weekStart:S.week}); toast("This week's wages go under "+v); break; }
+      writeDoc("payments/"+S.week, patch, {weekStart:S.week}); S.locOpen = false; toast("This week's wages go under "+v); break; }
+    case "wageslocopen": S.locOpen = !S.locOpen; break;
     case "waive": { const cur = !!S.pays[S.week]?.waived?.[v]; const patch = {waived:{[v]:!cur}};
       S.pays[S.week] = deepMerge({weekStart:S.week, ...(S.pays[S.week]||{})}, patch); writeDoc("payments/"+S.week, patch, {weekStart:S.week}); break; }
     case "pay": { S.payForm = {id:wid, method:v, ws:S.week}; delete S.draft["pf-amount"]; delete S.draft["pf-ref"];
