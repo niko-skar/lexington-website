@@ -334,7 +334,9 @@
   let seq = 0;
   function write(path, op, data) {
     if (!me) return Promise.reject({ code: "unavailable", message: "No signal" });
-    const change = { n: Date.now() * 1000 + (++seq % 1000), path, op, data: clone(data), at: new Date().toISOString(), tries: 0, kept: false };
+    // With no signal it's kept on the phone from the start (and the page says so); with signal it just goes.
+    const offline = !confirmed || noSignal;
+    const change = { n: Date.now() * 1000 + (++seq % 1000), path, op, data: clone(data), at: new Date().toISOString(), tries: 0, kept: offline };
     outbox.push(change);
     if (!keepOutbox()) {
       outbox = outbox.filter((c) => c.n !== change.n);
@@ -345,7 +347,7 @@
     return new Promise((resolve, reject) => {
       waiting.set(change.n, { resolve, reject });
       // No signal: done for the page at once (it's on the phone and goes by itself). A slow one: after a moment.
-      if (!confirmed || noSignal) done(change.n);
+      if (offline) done(change.n);
       else setTimeout(() => done(change.n), 2500);
       send();
     });
@@ -428,7 +430,13 @@
   }
 
   /* ---------- how it stands, for the person holding the phone ---------- */
+  // 30 Nov 2026 (Niko: "the 'saving what was marked with no signal' pushes all the roll call buttons down for a split
+  // second then goes away and brings them back up which makes me input the wrong workers thing, or i have to wait after
+  // each press"): a tap made with signal says nothing (it's saved in a moment); only what was kept on the phone is
+  // "saving". And the line floats over the bottom of the screen, so when it comes or goes, nothing on the page moves.
   let bar;
+  let room;
+  let roomH = 0;
   let notice = "";
   let told = "";
   const hm = (iso) => {
@@ -453,39 +461,74 @@
   };
   function tell() {
     const n = outbox.length;
+    const kept = outbox.filter((c) => c.kept).length;
     let text = "";
     if (notice) text = notice;
     else if (n && (noSignal || !confirmed)) text = "No signal. What you mark is kept on this phone and saves by itself when the signal is back.";
-    else if (n) text = "Saving what was marked with no signal…";
+    else if (kept) text = "Saving what was marked with no signal…";
     else if (noSignal) text = "No signal: the register as it was" + (seenAt ? " at " + hm(seenAt) : "") + ". What you mark is kept on this phone.";
     try {
       if (!bar && document.body) {
         const st = document.createElement("style");
-        st.textContent = "#rc-sync{position:sticky;top:0;z-index:8;padding-top:8px;padding-bottom:4px;background:var(--bg)}#rc-sync .ro{margin:0}#rc-sync button{margin-left:8px}";
+        st.textContent =
+          "#rc-sync{position:fixed;left:0;right:0;bottom:0;z-index:8;padding:8px 16px;background:var(--bg);border-top:1px solid var(--line)}" +
+          "#rc-sync .ro{margin:0 auto;max-width:640px;padding:8px 12px}#rc-sync button{margin-left:8px}" +
+          // The page's own short notes come up above it.
+          "html.rc-sync-on .toast{bottom:calc(var(--rc-sync-top,0px) + 10px)!important}";
         document.head.appendChild(st);
         bar = document.createElement("div");
         bar.id = "rc-sync";
-        bar.className = "wrap";
         bar.hidden = true;
         bar.innerHTML = '<div class="ro warn" role="status"><span></span><button type="button" class="linkbtn" hidden>OK</button></div>';
         bar.querySelector("button").addEventListener("click", () => say(""));
+        // Room at the end of the page, so the last rows can still be brought up above the line.
+        room = document.createElement("div");
+        room.setAttribute("aria-hidden", "true");
         const app = document.getElementById("app");
-        if (app) app.before(bar);
-        else document.body.prepend(bar);
+        if (app) app.after(room);
+        else document.body.append(room);
+        document.body.append(bar);
+        window.addEventListener("resize", place);
       }
       if (bar) {
         bar.hidden = !text;
         bar.querySelector("span").textContent = text;
         bar.querySelector("button").hidden = !notice;
+        place();
       }
     } catch (e) {}
-    // The app around the page says it too, on its other parts.
-    const now = n + ":" + (noSignal || !confirmed);
+    // The app around the page says it too, on its other parts: only what was kept on the phone (a tap that goes
+    // straight away isn't news).
+    const now = kept + ":" + (noSignal || !confirmed);
     if (now === told) return;
     told = now;
     try {
-      if (window.parent !== window) window.parent.postMessage({ type: "rc-waiting", n, noSignal: noSignal || !confirmed }, location.origin);
+      if (window.parent !== window) window.parent.postMessage({ type: "rc-waiting", n: kept, noSignal: noSignal || !confirmed }, location.origin);
     } catch (e) {}
+  }
+  // The line sits at the bottom: above the page's own bar of tabs on a phone, right of its rail on a laptop (in the
+  // app's frame, neither shows). The room at the end only ever grows, so the line going never moves the page either.
+  function place() {
+    if (!bar) return;
+    const root = document.documentElement;
+    root.classList.toggle("rc-sync-on", !bar.hidden);
+    if (bar.hidden) return;
+    let left = 0;
+    let bottom = 0;
+    const nav = document.getElementById("tabs");
+    const r = nav && nav.getClientRects().length ? nav.getBoundingClientRect() : null;
+    if (r && r.width && r.height) {
+      if (r.left <= 0 && r.height >= window.innerHeight - 2 && r.width < window.innerWidth / 2) left = Math.round(r.right);
+      else if (r.top > window.innerHeight / 2) bottom = Math.max(0, Math.round(window.innerHeight - r.top));
+    }
+    bar.style.left = left + "px";
+    bar.style.bottom = bottom + "px";
+    const h = Math.ceil(bar.getBoundingClientRect().height);
+    root.style.setProperty("--rc-sync-top", bottom + h + "px");
+    if (h > roomH) {
+      roomH = h;
+      room.style.height = h + "px";
+    }
   }
 
   const newId = () => {
