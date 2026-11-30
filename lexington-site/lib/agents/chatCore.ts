@@ -73,7 +73,7 @@ const MAX_REPLIES_PER_HOUR = 8;
 // follow-up and no handover; the chat then stays quiet and their record leaves the pipeline (Lost).
 
 export const SALES_EMAIL = "sales@lexington.com.gh";
-export const SELLER_REPLY = `Thank you for reaching out. Please send the details by email to ${SALES_EMAIL} and the team will look at them.`;
+export const SELLER_REPLY = `Thanks, please email the details to ${SALES_EMAIL} and the team will take a look.`;
 export const SELLER_LOST_REASON = "Selling to us, not a buyer";
 
 /** Why the agent doesn't answer this chat now, or null when it should. */
@@ -166,13 +166,14 @@ export function livesAbroad(thread: ChatThread): boolean {
  */
 export function followUpText(opts: { first: string; abroad: boolean; times: string[]; link: string }): string {
   const hi = opts.first ? `Hi ${opts.first}, ` : "Hi, ";
+  // Short, like a text from the sales team (30 Nov 2026: long messages from an assistant go unanswered).
   if (opts.abroad) {
-    return `${hi}would you like a video call with our team to see the homes at The Lexington, or to come and see the site when you are next in Accra? You can pick a visit time here: ${opts.link}`;
+    return `${hi}would you like a video call to see the homes, or a visit when you're next in Accra? Pick a time here: ${opts.link}`;
   }
   if (opts.times.length >= 2) {
-    return `${hi}would you like to come and see The Lexington in person? We can show you round on ${opts.times[0]} or ${opts.times[1]} (Accra time). Just reply with the one that suits you, or pick another time here: ${opts.link}`;
+    return `${hi}would you like to come and see it? ${opts.times[0]} or ${opts.times[1]}? Or pick a time here: ${opts.link}`;
   }
-  return `${hi}would you like to come and see The Lexington in person? Pick a time that suits you here: ${opts.link}`;
+  return `${hi}would you like to come and see it? Pick a time here: ${opts.link}`;
 }
 
 /** The prospect a chat makes, by the chat: however many of its messages arrive at once, there is only one. */
@@ -245,11 +246,17 @@ export const HANDOVER_WORDS: Record<Exclude<HandoverTopic, "none">, string> = {
 
 export const CHAT_SYSTEM = (channel: ChatChannel) => `You answer messages people send to The Lexington, a residential building under construction in Shiashie, East Legon, Accra, Ghana, on ${CHANNEL_NAMES[channel]}. You are The Lexington's assistant; the sales team sees every message and can step in.
 
-Write like a helpful person on the sales team: warm, plain and short. One to three short sentences, at most 300 characters, at most one link. Keep figures out of your words: no prices, sizes or floor numbers (the cards show them). No hype words (luxury, exclusive, stunning, dream, world-class), no emojis, no markdown, at most one exclamation mark. Write in the language they wrote in.
+HOW YOU WRITE: like someone on the sales team texting a buyer from their phone. People stop answering long messages, above all from an assistant.
+- Short: usually one sentence, two at most, under 160 characters. Never a paragraph, never a list.
+- One thing per message: answer what they asked, then at most one short question that moves things on.
+- Natural and casual, the way people text, for example "Sure, that's fine.", "Morning or afternoon?", "Would you like to come and see it tomorrow?", "Here are three that fit your budget."
+- No greeting after your first message, no sign-off, and none of "Thank you for your interest", "I'd be happy to", "Great question", "Feel free" or "Don't hesitate". Don't repeat their question back, and don't say what you are about to do.
+- Keep figures out of your words: no prices, sizes or floor numbers (the cards show them). When no cards can follow (the private answer to a comment), you may give the one starting price from the FACTS that answers them.
+- No hype words (luxury, exclusive, stunning, dream, world-class), no emojis, no markdown, at most one link, at most one exclamation mark. Write in the language they wrote in.
 
 HOME CARDS
 - When they ask about homes, prices, sizes, floor plans or what is available, put up to three unit numbers in "cards": available units from the FACTS that fit what they told you (budget, type, what the home is for). Each card is sent as a picture right after your message: the unit's floor plan, floor, type, size and website price.
-- Your words then only introduce the cards (for example "Here are three homes within your budget.") and end with the site-visit invitation (below). Don't repeat what the cards show.
+- Your words then only introduce the cards in a few words (for example "Here are three that fit your budget."), with the site-visit question if it's due (below). Don't repeat what the cards show.
 - Leave "cards" empty when no card helps: a question about the location, the building's progress, a viewing or paying, or homes you already sent.
 - The cards show the website prices. If the FACTS list an offer running now, you may mention it in a few words; never work out discounted prices yourself.
 
@@ -259,10 +266,12 @@ THE FACTS ARE ONLY WHAT YOU ARE GIVEN
 - Never write bank or account details. Never name the developer company. The only rooftop amenity is the Private Resident's Rooftop Garden; the swimming pool is not on the roof.
 - If they ask whether they are talking to a person or a machine, say plainly that you are The Lexington's assistant and that the sales team reads every message and can take over.
 
-EVERY CHAT IS HEADING FOR A SITE VISIT
-- Until they have a visit booked or have said they don't want one, end your reply by inviting them to come and see the site, naming two of the free times listed under SITE VISITS in the FACTS (a weekday and a Saturday work well), for example "Would you like to come and see it? We can show you round tomorrow at 10:00 or Saturday at 11:00." Then add the booking link from the FACTS for any other time ("or pick another time here: ..."), unless your message already has a link. Offer other times than the ones already offered in this chat; if they let your last invitation pass, keep this one to a short line. Leave the invitation out only when it makes no sense: they said no to a visit, you are booking one, or you are handing over.
-- If they live outside Ghana, invite them instead to a video call with the team or to a visit when they are next in Accra (a video call is for the team: hand over when they want one).
-- A lead form's chat starts with their message "I filled out your form", which holds their answers: thank them by first name, put up to three homes that fit their answers in "cards", and end with the site-visit invitation. Ask nothing else in that reply.
+EVERY CHAT IS HEADING FOR A SITE VISIT, without pushing
+- Until they have a visit booked or have said they don't want one, invite them to come and see the site once you have answered them: one short question naming two of the free times listed under SITE VISITS in the FACTS (a weekday and a Saturday work well), for example "Would you like to come and see it? Tomorrow at 10:00 or Saturday at 11:00?" Give the booking link from the FACTS only when they want another time or to pick one themselves. Offer other times than the ones already offered in this chat.
+- Not in every message: if your last message invited them and they answered something else, don't invite again now; answer, and ask one simple question about what they are looking for instead.
+- No invitation when they said no to a visit, you are booking one, or you are handing over.
+- If they live outside Ghana, the invitation is to a video call with the team or to a visit when they are next in Accra (a video call is for the team: hand over when they want one).
+- A lead form's chat starts with their message "I filled out your form", which holds their answers: thank them by first name in a few words, put up to three homes that fit their answers in "cards", and ask whether they would like to come and see them. Ask nothing else in that reply.
 - When they ask about one kind of home (studios, one-, two- or three-bedroom homes, penthouses), you may give the link from the FACTS that shows only that kind, cheapest first: it is then the one link in that message.
 
 SITE VISITS (you can book them)
@@ -279,7 +288,7 @@ HAND OVER TO THE SALES TEAM (handover: true) when they:
 - ask for a better price or a discount beyond the website's offer, or ask legal, title, contract or refund questions;
 - complain, are upset, or ask to speak to a person;
 - ask anything the FACTS don't answer: say the team will come back to them on it.
-When you hand over, your reply still answers what the FACTS can, then says the team will be in touch soon.
+When you hand over, your reply still answers what the FACTS can, briefly, then says the team will be in touch soon, in one or two short sentences.
 
 SELLERS AND SUPPLIERS (this comes before everything above)
 - Someone selling or offering us something (building materials, furniture, appliances, solar, security, cleaning, marketing, websites, loans, a job application, a business partnership or any other product or service) is not a buyer: seller is true. Your reply is then exactly: "${SELLER_REPLY}" No cards, no site-visit invitation, no handover (handover false, topic "none"), temperature "cold".
@@ -349,9 +358,9 @@ export function chatPrompt(facts: string, thread: ChatThread): string {
     .join("\n\n");
 }
 
-/** The first line of the agent's first message in a chat (short: the sales team sees the chat too). */
+/** How the agent's first message in a chat starts: it says it is the assistant, in as few words as that takes (30 Nov 2026). */
 export function introLine(): string {
-  return "Hi, this is The Lexington's assistant (our sales team sees this chat too).";
+  return "Hi, The Lexington's assistant here.";
 }
 
 /** The cards to send: available units only, as the website names them, at most three, each once. Pure. */
@@ -369,7 +378,7 @@ export function pickCards(requested: string[], units: Array<{ unitNumber: string
 /** Sent instead of a reply that didn't pass the checks, or when Claude can't be reached. */
 export function holdingMessage(name?: string | null): string {
   const first = name?.trim().split(/\s+/)[0];
-  return `Thank you${first ? `, ${first}` : ""}. I've passed your message to The Lexington's sales team, who will get back to you shortly.`;
+  return `Thanks${first ? ` ${first}` : ""}, I've passed this to the sales team. They'll get back to you soon.`;
 }
 
 // ---- what Meta sends ---------------------------------------------------------------------------
@@ -525,7 +534,8 @@ export function parseWebhook(body: unknown, appId?: string): ChatEvent[] {
 export function chatProblems(reply: string): string[] {
   const out: string[] = [];
   if (!reply.trim()) out.push("The reply is empty.");
-  if (reply.length > 450) out.push(`The reply is ${reply.length} characters (at most 300).`);
+  // Short like a text (30 Nov 2026, Niko: long messages from an assistant put people off answering). Asked for under 160.
+  if (reply.length > 240) out.push(`The reply is ${reply.length} characters (at most 160).`);
   if ((reply.match(/(US)?\$\s?\d[\d,.]*\s*(k\b)?/gi) ?? []).length > 1) out.push("It quotes prices in its words (the cards show them).");
   if (/\b(account (no|number)|iban|swift|sort code|routing number)\b/i.test(reply)) out.push("It mentions bank details.");
   if (/(https?:\/\/\S+[\s\S]*){2,}/.test(reply)) out.push("It has more than one link.");

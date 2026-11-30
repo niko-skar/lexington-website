@@ -528,8 +528,9 @@ async function draft(thread: ChatThread, nowMs: number): Promise<Drafted> {
   let text = "";
   let problems = ["No reply could be written."];
   if (claudeConfigured()) {
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-      const again = attempt ? `\n\nYOUR LAST DRAFT: ${text}\nTO FIX: ${problems.join(" ")} Write it again: shorter, the figures left to the cards.` : "";
+    // A third go for a reply that is only too long (or quotes prices): short replies are the rule since 30 Nov 2026.
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const again = attempt ? `\n\nYOUR LAST DRAFT: ${text}\nTO FIX: ${problems.join(" ")} Write it again: one short sentence or two, the figures left to the cards.` : "";
       const written = await writeWithClaude<ChatOut>({
         system: CHAT_SYSTEM(thread.channel),
         content: [{ type: "text", text: chatPrompt(factPackText(pack), thread) + again }],
@@ -559,7 +560,7 @@ async function draft(thread: ChatThread, nowMs: number): Promise<Drafted> {
     else text = notFreeText(slot, free);
   }
   // The assistant's first message says who it is; the first WhatsApp after a lead form (a fixed template) doesn't count.
-  if (!thread.messages.some((m) => m.from === "agent" && !m.template)) text = `${introLine()}\n\n${text}`;
+  if (!thread.messages.some((m) => m.from === "agent" && !m.template)) text = `${introLine()} ${text}`;
   const reason = loop
     ? "a long run of messages in an hour"
     : problems.length
