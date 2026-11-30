@@ -88,6 +88,19 @@ export function isFollowUp(name: string | undefined): boolean {
   return /follow[\s-]?up/i.test(name ?? "");
 }
 
+/**
+ * A test Niko agreed with a fixed daily budget and an end date of its own (30 Nov 2026: the Messenger test, "LEX messenger
+ * test · ...", $3 a day for 7 days). Results can't judge it by form entries either (it brings chats).
+ */
+export function isFixedTest(name: string | undefined): boolean {
+  return /^LEX\b.*\btest\b/i.test(name ?? "");
+}
+
+/** Hands off: the autopilot leaves the budget as it is, and the ads manager leaves the ads and the end date alone. */
+export function isHandsOff(name: string | undefined): boolean {
+  return isFollowUp(name) || isFixedTest(name);
+}
+
 export interface PilotInput {
   /** YYYY-MM-DD, the ad account's day. */
   today: string;
