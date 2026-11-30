@@ -226,8 +226,10 @@ export default async function ConnectPage() {
           once it&rsquo;s connected), from the website&rsquo;s facts only, with the same fact check as the email replies. It
           hands a chat to you, with an alert in the site app and a step in Prospects, when someone wants a viewing or a call, asks how to pay,
           wants a better price, has a legal question, is unhappy, asks for a person, or asks something the website doesn&rsquo;t
-          answer. When you answer a chat yourself it stays quiet there for {12} hours. Its first message says it is the
-          assistant (Meta&rsquo;s rule for automatic replies). Every chat is in Prospects.
+          answer. When you answer a chat yourself it stays quiet there for {12} hours, and their next message comes to you as
+          an alert. Its first message says it is the assistant (Meta&rsquo;s rule for automatic replies). Every chat is in
+          Prospects. Comments under the Page&rsquo;s posts and adverts: someone who asks something gets the assistant&rsquo;s
+          answer as a private Messenger message, and you get an alert for every comment.
         </p>
         <p style={{ marginTop: 8 }}>
           {!chatAgentOn()
@@ -264,15 +266,16 @@ export default async function ConnectPage() {
           <li>
             After the redeploy, in Lexington Publisher open Use cases, add <strong>Engage with customers on Messenger from Meta</strong>
             , and under its webhooks enter the callback address <Code>{`${SITE_URL}/api/meta/webhook`}</Code> and the same verify
-            token, then Verify and save. Tick the fields <Code>messages</Code>, <Code>message_echoes</Code> and{" "}
-            <Code>messaging_postbacks</Code>. For Instagram, add the Instagram messaging use case and tick <Code>messages</Code>{" "}
-            there too.
+            token, then Verify and save. Tick the fields <Code>messages</Code>, <Code>message_echoes</Code>,{" "}
+            <Code>messaging_postbacks</Code> and <Code>feed</Code> (comments). For Instagram, add the Instagram messaging use case
+            and tick <Code>messages</Code> there too.
           </li>
           <li>
             On your phone, in Instagram: Settings, Messages, Connected tools, switch on <strong>Allow access to messages</strong>.
           </li>
           <li>
-            Press <strong>Connect the Page</strong> below, then send the Page a message from another account to try it.
+            Press <strong>Connect the Page</strong> below (again after adding <Code>feed</Code>), then send the Page a message from
+            another account to try it.
             <ConnectPageButton />
           </li>
         </ol>

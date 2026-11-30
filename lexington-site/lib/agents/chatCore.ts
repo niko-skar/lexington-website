@@ -387,7 +387,33 @@ export type ChatEvent =
       fromAgent: boolean;
       /** Sent by Meta for the Page, not typed by Niko: the lead form's automatic chat starter (a template). */
       automated?: boolean;
+    }
+  | {
+      /** A comment under one of the Page's posts or adverts (30 Nov 2026): answered by a private message in Messenger. */
+      kind: "comment";
+      channel: "messenger";
+      /** Their Facebook id as the comment gives it (not yet their Messenger id: the private reply's answer gives that). */
+      senderId: string;
+      name?: string;
+      text: string;
+      commentId: string;
+      postId: string;
+      at: string;
     };
+
+/** A comment worth an answer: a question, or words about the homes, prices, the place or getting in touch. */
+export function commentWantsAnswer(text: string): boolean {
+  // Friends tagged ("@Ama look") and emoji are not words to them.
+  const words = text.replace(/@[\p{L}\p{N}_.]+(?:\s[\p{Lu}][\p{L}]+)?/gu, " ").replace(/[^\p{L}\p{N}?\s$]/gu, " ").trim();
+  if ((words.match(/\p{L}/gu) ?? []).length < 2) return false;
+  if (words.includes("?")) return true;
+  return /\b(where|wher|location|located|address|direction|how much|hw much|price|prices|pricing|cost|amount|interested|interest|info|information|details?|available|availability|visit|tour|see it|bedroom|bed|studio|apartments?|flat|penthouse|buy|buying|purchase|rent|payment|plan|instal+ments?|deposit|mortgage|contact|number|whatsapp|call me|dm|inbox|pm me|send me|reach me|link)\b/i.test(words);
+}
+
+/** How a comment reads to the assistant: its first message in the chat its private answer starts. */
+export function commentForAgent(text: string): string {
+  return `[A comment under The Lexington's Facebook advert or post. The answer goes to them as one private message, with no cards after it.] ${text.trim()}`;
+}
 
 /** Sent with every agent message on Messenger and Instagram, and echoed back: how its own messages are told apart from Niko's. */
 export const AGENT_METADATA = "lexington-agent";
@@ -404,12 +430,41 @@ const textOf = (text: string | undefined, attachments: Array<{ type?: string }> 
 
 /** The messages in one webhook delivery from Meta (Messenger, Instagram or WhatsApp). Pure. */
 export function parseWebhook(body: unknown, appId?: string): ChatEvent[] {
-  const b = body as { object?: string; entry?: Array<{ messaging?: MessagingItem[]; changes?: Array<{ field?: string; value?: Record<string, unknown> }> }> } | null;
+  const b = body as { object?: string; entry?: Array<{ id?: string; messaging?: MessagingItem[]; changes?: Array<{ field?: string; value?: Record<string, unknown> }> }> } | null;
   const out: ChatEvent[] = [];
   if (!b || !Array.isArray(b.entry)) return out;
   if (b.object === "page" || b.object === "instagram") {
     const channel: ChatChannel = b.object === "page" ? "messenger" : "instagram";
     for (const entry of b.entry) {
+      // Comments under the Page's posts and adverts (the Page's "feed" field, 30 Nov 2026). Only new comments on the post
+      // itself, by someone other than the Page: replies under a comment, likes and edits are left alone.
+      for (const change of b.object === "page" ? (entry.changes ?? []) : []) {
+        if (change.field !== "feed") continue;
+        const v = (change.value ?? {}) as {
+          item?: string;
+          verb?: string;
+          comment_id?: string;
+          post_id?: string;
+          parent_id?: string;
+          message?: string;
+          from?: { id?: string; name?: string };
+          created_time?: number | string;
+        };
+        if (v.item !== "comment" || v.verb !== "add" || !v.comment_id || !v.from?.id) continue;
+        if (entry.id && v.from.id === entry.id) continue;
+        if (v.parent_id && v.post_id && v.parent_id !== v.post_id) continue;
+        const seconds = Number(v.created_time);
+        out.push({
+          kind: "comment",
+          channel: "messenger",
+          senderId: v.from.id,
+          ...(v.from.name && { name: v.from.name }),
+          text: (v.message ?? "").trim(),
+          commentId: v.comment_id,
+          postId: v.post_id ?? "",
+          at: new Date(Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : Date.now()).toISOString(),
+        });
+      }
       for (const m of entry.messaging ?? []) {
         const msg = m.message;
         if (!msg?.mid) continue; // deliveries, reads, reactions

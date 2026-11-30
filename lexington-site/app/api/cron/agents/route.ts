@@ -1,4 +1,5 @@
 import { followUpQuietChats } from "@/lib/agents/chat";
+import { leadAlertText, type FormAnswer } from "@/lib/agents/leadAlertCore";
 import { draftMissingReplies } from "@/lib/agents/leadReply";
 import { metaLeadsConfigured, pollMetaLeads } from "@/lib/agents/metaLeads";
 import { sendFirstWhatsApps } from "@/lib/agents/whatsapp";
@@ -9,8 +10,6 @@ import type { ReplyDraft } from "@/lib/sanity/crmTypes";
 // Writing a few suggested replies can take a minute or two.
 export const maxDuration = 300;
 export const dynamic = "force-dynamic";
-
-const TEMP_WORDS: Record<string, string> = { hot: "HOT", warm: "warm", cold: "probably not a buyer" };
 
 /**
  * Every ten minutes (vercel.json): new Facebook / Instagram lead form entries go into
@@ -39,45 +38,28 @@ export async function GET(request: Request) {
 
     if (meta?.added.length) {
       const ids = meta.added.map((a) => a.id);
-      const drafts = await getBuyersClient().fetch<Array<{ _id: string; name: string; replyDraft?: ReplyDraft }>>(
-        `*[_type == "lead" && _id in $ids]{ _id, name, replyDraft }`,
+      const leads = await getBuyersClient().fetch<Array<{ _id: string; name: string; replyDraft?: ReplyDraft; formAnswers?: FormAnswer[] }>>(
+        `*[_type == "lead" && _id in $ids]{ _id, name, replyDraft, formAnswers }`,
         { ids }
       );
-      // Emailed by itself (LEAD_AUTO_REPLY): the alert must say so, or Niko would send a second first reply.
-      const autoSent = (d?: ReplyDraft) => d?.status === "sent" && d.sentVia === "auto-email";
-      const lines = drafts.map((lead) => {
-        const d = lead.replyDraft;
-        const how = d?.temperature ? ` (${TEMP_WORDS[d.temperature]}${d.temperatureReason ? `: ${d.temperatureReason}` : ""})` : "";
-        const wa = whatsapp?.sent.some((s) => s.id === lead._id)
-          ? ", and a first WhatsApp sent"
-          : whatsapp?.failed.some((s) => s.id === lead._id)
-            ? " (the first WhatsApp could NOT be sent: see their record)"
-            : "";
-        return `• ${lead.name}${how}${autoSent(d) ? ": first reply emailed automatically" : d ? ": suggested reply ready" : ""}${wa}`;
-      });
-      const allSent = drafts.length > 0 && drafts.every((l) => autoSent(l.replyDraft));
-      const someSent = drafts.some((l) => autoSent(l.replyDraft));
-      const hot = drafts.some((l) => l.replyDraft?.temperature === "hot");
-      const subject =
-        drafts.length === 1
-          ? `${hot ? "HOT " : ""}Facebook lead: ${drafts[0].name}`
-          : `${drafts.length} new Facebook leads${hot ? " (one is hot)" : ""}`;
-      // An alert in the site app that buzzes Niko's phone (no email since 23 Oct 2026).
-      await notifyOwner({
-        kind: "lead",
-        urgent: true,
-        title: subject,
-        lines: [
-          drafts.length === 1 ? "A new lead came in through the Facebook / Instagram form:" : "New leads came in through the Facebook / Instagram form:",
-          ...lines,
-          allSent
-            ? "The first reply has gone by email already; the CRM shows what was sent."
-            : someSent
-              ? "The ones with a suggested reply ready are waiting for you to read and send it."
-              : "Each one is in the CRM with a suggested first reply to read and send.",
-        ],
-        links: drafts.map((lead) => ({ label: drafts.length === 1 ? "Open their record" : lead.name, url: `/admin/crm/${lead._id}` })),
-      });
+      // One alert (and one buzz) per lead, the budget first in its title: the phone shows it before he opens anything
+      // (30 Nov 2026). The alert says when the first reply went by email by itself, or he'd send a second one.
+      for (const lead of leads) {
+        const text = leadAlertText({
+          name: lead.name,
+          formAnswers: lead.formAnswers,
+          reply: lead.replyDraft,
+          whatsapp: whatsapp?.sent.some((s) => s.id === lead._id) ? "sent" : whatsapp?.failed.some((s) => s.id === lead._id) ? "failed" : null,
+        });
+        await notifyOwner({
+          kind: "lead",
+          urgent: true,
+          title: text.title,
+          lines: text.lines,
+          links: [{ label: "Open their record", url: `/admin/crm/${lead._id}` }],
+          tag: lead._id,
+        });
+      }
     }
 
     return Response.json({ meta, drafted, whatsapp, followUps });

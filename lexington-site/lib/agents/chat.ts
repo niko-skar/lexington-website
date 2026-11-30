@@ -3,7 +3,7 @@ import "server-only";
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 
 import { claudeConfigured, writeWithClaude } from "@/lib/ai/claude";
-import { notifyOwner } from "@/lib/alerts/notify";
+import { clip, notifyOwner } from "@/lib/alerts/notify";
 import { firstName, todayISO } from "@/lib/crm";
 import { samePerson } from "@/lib/crmMatch";
 import { answeredInChat } from "@/lib/crmReplies";
@@ -29,6 +29,8 @@ import {
   chatLeadId,
   chatProblems,
   chatPrompt,
+  commentForAgent,
+  commentWantsAnswer,
   followUpDue,
   followUpFirstName,
   followUpText,
@@ -648,10 +650,117 @@ async function tellNiko(thread: ChatThread, subject: string, lines: string[], no
   });
 }
 
+// ---- comments under the Page's posts and adverts --------------------------------------------------------------
+
+type CommentEvent = Extract<ChatEvent, { kind: "comment" }>;
+
+/** Messenger's private answer to a comment (one per comment, within 7 days of it). Answers their Messenger id. Throws in Meta's words. */
+async function sendPrivateReply(commentId: string, text: string): Promise<{ recipientId: string; mid: string }> {
+  const access = await pageAccess();
+  if (!access) throw new Error("The Facebook Page isn't connected (META_PAGE_ID and the Page key).");
+  const response = await fetch(`${access.base}/${access.pageId}/messages`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${access.token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ recipient: { comment_id: commentId }, messaging_type: "RESPONSE", message: { text, metadata: AGENT_METADATA } }),
+    signal: AbortSignal.timeout(15_000),
+    cache: "no-store",
+  });
+  const out = (await response.json().catch(() => null)) as { recipient_id?: string; message_id?: string; error?: { message?: string } } | null;
+  if (!response.ok || out?.error || !out?.recipient_id) throw new Error(out?.error?.message ?? `Meta answered ${response.status}`);
+  return { recipientId: out.recipient_id, mid: out.message_id ?? `sent-${newKey()}` };
+}
+
+/**
+ * A comment under one of the Page's posts or adverts (30 Nov 2026: a "Where is the Lemington apartments" under the
+ * site-visit advert waited three days unseen, because only messages ever reached the assistant). A comment that asks
+ * something gets the assistant's answer as a private message (Messenger allows one, within 7 days); their answer then
+ * comes in as an ordinary chat, which the assistant carries on. Niko always gets an alert, a buzz when it asked
+ * something or needs him. Each comment is handled once. Never throws.
+ */
+async function handleComment(ev: CommentEvent, nowMs: number): Promise<void> {
+  const buyers = getBuyersClient();
+  const claimId = `${PROD ? "comment" : "comment-dev"}.${ev.commentId.replace(/[^A-Za-z0-9_-]/g, "")}`;
+  try {
+    // Meta may deliver a comment more than once: the first delivery claims it.
+    try {
+      await buyers.create({ _id: claimId, _type: "pageComment", commentId: ev.commentId, postId: ev.postId, name: ev.name ?? "", text: ev.text.slice(0, 2000), at: ev.at });
+    } catch {
+      return;
+    }
+    const name = ev.name?.trim() || "Someone";
+    const asks = commentWantsAnswer(ev.text);
+    const paused = !chatAgentOn() || (await readChatSwitch()).paused;
+    let answer = "";
+    let needsYou = "";
+    let notSent = "";
+    let leadId: string | null = null;
+    if (asks && !paused) {
+      const theirs: ChatMessage = { _key: newKey(), from: "them", text: commentForAgent(ev.text).slice(0, 2000), at: ev.at, mid: `comment.${ev.commentId}` };
+      const d = await draft({ _id: claimId, _type: "chatThread", channel: "messenger", senderId: ev.senderId, name, messages: [theirs] }, nowMs);
+      if (d.seller) notSent = "it reads like someone selling to us";
+      else {
+        try {
+          const sent = await sendPrivateReply(ev.commentId, d.text);
+          answer = d.text;
+          const id = threadIdFor("messenger", sent.recipientId);
+          const at = new Date().toISOString();
+          const fresh = (): ChatThread => ({ _id: id, _type: "chatThread", channel: "messenger", senderId: sent.recipientId, messages: [] });
+          const saved = await updateThread(
+            id,
+            (t) => {
+              if (t.messages.some((m) => m.mid === sent.mid)) return null;
+              t.messages = keepLast([...t.messages, theirs, { _key: newKey(), from: "agent", text: d.text, at, mid: sent.mid }]);
+              if (!t.name) t.name = name.slice(0, 120);
+              if (d.handover) t.handedOver = { at, reason: d.reason };
+              return t;
+            },
+            fresh
+          );
+          if (saved) {
+            leadId = saved.leadId ?? (await ensureLead(saved));
+            const found = leadId;
+            if (found && !saved.leadId) await updateThread(id, (t) => ({ ...t, leadId: found }), fresh);
+            await leadNote(leadId, `Facebook comment under an advert or post: ${ev.text}`);
+            await leadNote(leadId, `Messenger, assistant (private answer to the comment): ${d.text}`);
+            await answeredInChat(leadId, "messenger", "assistant", d.text);
+          }
+          if (d.handover) needsYou = d.reason;
+        } catch (error) {
+          notSent = `the answer couldn't be sent: ${error instanceof Error ? error.message : "Meta refused it"}`;
+        }
+      }
+    }
+
+    const quote = ev.text ? `“${clip(ev.text, 90)}”` : "a picture or a sticker";
+    const answerItYourself = "Answer it in Business Suite (Facebook comments) within 7 days.";
+    const lines = answer
+      ? [`The assistant answered privately in Messenger: “${clip(answer, 400)}”`, ...(needsYou ? [`It needs you: ${needsYou}.`] : [])]
+      : asks && paused
+        ? ["Not answered: the chat assistant is paused.", answerItYourself]
+        : notSent
+          ? [`Not answered: ${notSent}.`, answerItYourself]
+          : ["No question in it, so no answer was sent. Business Suite has it if you want to reply."];
+    await notifyOwner({
+      kind: "chat",
+      urgent: asks || Boolean(notSent),
+      tag: claimId,
+      title: `💬 Comment · ${name}: ${quote}`,
+      lines,
+      links: [
+        { label: "Open Business Suite", url: "https://business.facebook.com/latest/inbox/facebook" },
+        ...(leadId ? [{ label: "Their record", url: `/admin/crm/${leadId}` }] : []),
+      ],
+    });
+  } catch (error) {
+    console.error("[chat] the comment couldn't be handled:", error instanceof Error ? error.message : error);
+  }
+}
+
 // ---- one event ----------------------------------------------------------------------------------------
 
 /** One message from Meta: a person's (answered when the agent may) or Niko's own. Never throws. */
 export async function handleChatEvent(ev: ChatEvent, nowMs = Date.now()): Promise<void> {
+  if (ev.kind === "comment") return handleComment(ev, nowMs);
   try {
     const id = threadIdFor(ev.channel, ev.senderId);
     const fresh = (): ChatThread => ({ _id: id, _type: "chatThread", channel: ev.channel, senderId: ev.senderId, messages: [] });
@@ -710,8 +819,10 @@ export async function handleChatEvent(ev: ChatEvent, nowMs = Date.now()): Promis
     const paused = !chatAgentOn() || (await readChatSwitch()).paused;
     const quiet = paused ? "The chat agent is paused." : quietReason(thread, nowMs);
     if (quiet) {
-      // Waiting for Niko: make sure he knows there's more.
-      if (!thread.optedOut && (thread.handedOver || paused)) {
+      // Waiting for Niko: make sure he knows there's more. That includes a chat he wrote in himself: the assistant then
+      // stays out of it for hours, and an answer to him must not wait unseen in Business Suite (30 Nov 2026).
+      const his = Boolean(thread.ownerActiveUntil && Date.parse(thread.ownerActiveUntil) > nowMs);
+      if (!thread.optedOut && !thread.seller && (thread.handedOver || paused || his)) {
         const name = thread.name || "someone";
         const sent = await tellNiko(thread, `${CHANNEL_NAMES[ev.channel]}: a new message from ${name}`, [`They wrote: "${ev.text}"`, quiet], nowMs);
         if (sent) await updateThread(id, (t) => ({ ...t, notifiedAt: new Date(nowMs).toISOString() }), fresh);
@@ -885,7 +996,8 @@ export async function connectPage(): Promise<{ ok: true } | { ok: false; error: 
   const response = await fetch(`${access.base}/${access.pageId}/subscribed_apps`, {
     method: "POST",
     headers: { Authorization: `Bearer ${access.token}`, "Content-Type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({ subscribed_fields: "messages,message_echoes,messaging_postbacks" }).toString(),
+    // "feed": comments under the Page's posts and adverts (30 Nov 2026), answered by a private message.
+    body: new URLSearchParams({ subscribed_fields: "messages,message_echoes,messaging_postbacks,feed" }).toString(),
     signal: AbortSignal.timeout(15_000),
     cache: "no-store",
   });
