@@ -487,12 +487,16 @@ function weekData(ws){
   const machines = MACHINES.map(m => { const used = dates.filter(d => machineAmt(d, m.id) > 0);
     return {m, used, total:r2(used.reduce((s, d) => s + machineAmt(d, m.id), 0))}; });
   const machineTotal = r2(machines.reduce((s, x) => s + x.total, 0));
-  const due = r2(rows.reduce((s, r) => s + r.net, 0) + machineTotal);
-  const paidList = Object.values(paid).filter(Boolean);
+  // The steel machines are paid apart from the wages (Niko, 30 Nov 2026: "remove this from the weekly pay calculations,
+  // i take care of it separately"): their card keeps its own total and Pay buttons; To pay, Paid and Left are the workers'.
+  const due = r2(rows.reduce((s, r) => s + r.net, 0));
+  const paidList = workerPays(pay);
   const paidTotal = r2(paidList.reduce((s, p) => s + Number(p.amount||0), 0));
   const byMethod = {}; paidList.forEach(p => byMethod[p.method] = r2((byMethod[p.method]||0) + Number(p.amount||0)));
   return {dates, rows, steelRows, machines, machineTotal, due, paidTotal, byMethod, pay};
 }
+/** A pay week's payments to the workers: the steel machines' payment (paid apart from the wages) left out. */
+function workerPays(pay){ return Object.entries(pay?.paid || {}).filter(([k, p]) => k !== "machines" && p).map(([, p]) => p); }
 
 /* ---------- render ---------- */
 const app = document.getElementById("app");
@@ -995,10 +999,10 @@ function viewWeek(){
   if (!W.rows.length && !W.steelRows.length && !W.machineTotal) h += `<section class="group"><div class="rows"><p class="empty">No attendance recorded this week yet.</p></div></section>`;
 
   // history
-  const weeks = Object.keys(S.pays).filter(k => k !== ws && Object.values(S.pays[k].paid||{}).some(Boolean)).sort().reverse();
+  const weeks = Object.keys(S.pays).filter(k => k !== ws && workerPays(S.pays[k]).length).sort().reverse();
   if (weeks.length){
     h += `<h3 class="sub">Payment history</h3><div class="rows hist">` + weeks.map(k => {
-      const ps = Object.values(S.pays[k].paid||{}).filter(Boolean), tot = r2(ps.reduce((s,p)=>s+Number(p.amount||0),0));
+      const ps = workerPays(S.pays[k]), tot = r2(ps.reduce((s,p)=>s+Number(p.amount||0),0));
       return `<button data-act="gotoweek" data-v="${k}"><span>${weekLabel(k)}<br><small class="calc">${ps.length} payment${ps.length===1?"":"s"}</small></span><b class="num">${ghs(tot)}</b></button>`;
     }).join("") + `</div>`;
   }
@@ -1011,6 +1015,7 @@ function machinesPayHtml(W, ws){
       return `<div class="pline"><b>${x.m.short}</b><span class="amount num">${ghs(x.total)}</span></div>
       <div class="week6">${W.dates.map(d => `<div class="dcell">${DOW[parseYmd(d).getDay()]}<div class="bars"><i class="${machineAmt(d, x.m.id) > 0 ? "in" : ""}"></i></div></div>`).join("")}</div>
       <p class="calc num">${x.used.length ? x.used.length+(x.used.length === 1 ? " day" : " days")+(each.length === 1 ? " × "+ghs(each[0]).replace(".00","") : "")+" = "+ghs(x.total) : "Not used this week"}</p>`; }).join("") +
+    `<p class="calc">Not in To pay: the machines are paid separately.</p>` +
     payControls("machines", W.pay.paid?.machines || null, W.machineTotal, ws, true) + `</div></div></section>`;
 }
 
@@ -1174,7 +1179,7 @@ function viewWorkers(){
     <label for="st-curingDry">Curing found dry, GH₵ off<input class="field num" id="st-curingDry" inputmode="decimal" value="${v("curingDry")}"></label>
     <label for="st-curingDays">Curing days per pour<input class="field num" id="st-curingDays" inputmode="numeric" value="${v("curingDays")}"></label>
     </div>
-    <p class="calc">A day's pay is split into three: morning, afternoon and closing. On Saturdays there's no lunch, so it's two: morning and closing (Saturday closing time). To pay a half day or a full day instead, tap that day under the worker's name on Payday. Lateness is measured from the start time to when you tapped Here in the morning, and the deduction is minutes late ÷ ${paidMinutes()/60} working hours (start to closing, less lunch) × day rate. Overtime is paid per hour after closing time. The steel machines are ticked Used at the bottom of Today on the days they work; each day costs the rate set when it was ticked. Curing: the person curing is paid the curing rate once for each day any of their pours is curing, however many pours there are (a Sunday is paid with the next week), less the dry amount each time you find it dry and take the photo; a pour keeps the amounts it started with. Pour checklists are on the Concrete page: a pour booked there, or + New pour on Today, starts with one; tick the checks before the pour, and Poured starts the curing with these amounts.</p>
+    <p class="calc">A day's pay is split into three: morning, afternoon and closing. On Saturdays there's no lunch, so it's two: morning and closing (Saturday closing time). To pay a half day or a full day instead, tap that day under the worker's name on Payday. Lateness is measured from the start time to when you tapped Here in the morning, and the deduction is minutes late ÷ ${paidMinutes()/60} working hours (start to closing, less lunch) × day rate. Overtime is paid per hour after closing time. The steel machines are ticked Used at the bottom of Today on the days they work; each day costs the rate set when it was ticked. Payday shows what they come to, but they're paid separately, so they're not in To pay. Curing: the person curing is paid the curing rate once for each day any of their pours is curing, however many pours there are (a Sunday is paid with the next week), less the dry amount each time you find it dry and take the photo; a pour keeps the amounts it started with. Pour checklists are on the Concrete page: a pour booked there, or + New pour on Today, starts with one; tick the checks before the pour, and Poured starts the curing with these amounts.</p>
     <button class="btn primary" data-act="savesettings">Save rates & hours</button></div>`;
   }
   return h;
@@ -1678,8 +1683,9 @@ async function affinityFile(){
 
 /**
  * The week's pay, simple, for WhatsApp: the carpenters, then the masons and labourers, each with their days and pay
- * and the trade's total; the steel machines; the week's total, as Payday's To pay (Niko, 28 Nov 2026: "a payroll
- * report that's simplified and split by carpenters and the masons/labourers so I can copy and paste it into WhatsApp").
+ * and the trade's total; the week's total, as Payday's To pay (Niko, 28 Nov 2026: "a payroll report that's simplified
+ * and split by carpenters and the masons/labourers so I can copy and paste it into WhatsApp"). The steel machines are
+ * paid apart from the wages (30 Nov 2026), so they're not in it.
  */
 function simpleReport(ws){
   const W = weekData(ws), cedis = n => ghs(n).replace(/\.00$/, "");
@@ -1695,7 +1701,6 @@ function simpleReport(ws){
       lines.push(titleCase(r.w.name.trim())+": "+daysTxt(r.sixths)+", "+cedis(r.net)+(!r.paid ? "" : p >= r.net - 0.005 ? " (paid)" : " ("+cedis(p)+" paid)")); }
     lines.push("_"+g.label+" total: "+cedis(r2(rows.reduce((s, r) => s + r.net, 0)))+"_");
   }
-  if (W.machineTotal) lines.push("", "Steel machines: "+cedis(W.machineTotal)+(W.pay.paid?.machines ? " (paid)" : ""));
   lines.push("", "*Total: "+cedis(W.due)+"*");
   if (W.paidTotal) lines.push("Paid so far: "+cedis(W.paidTotal)+", left: "+cedis(Math.max(0, r2(W.due - W.paidTotal))));
   return lines.join("\n");
@@ -1713,11 +1718,12 @@ function fullReport(ws){
     if (r.ded || r.otH || r.curePay || r.cureDed) l += ` = ${ghs(r.net)}`;
     if (r.paid) l += ` · PAID ${ghs(r.paid.amount)} ${METHODS[r.paid.method]}`;
     lines.push(l); }
-  if (W.machineTotal || W.pay.paid?.machines){
-    let l = "Steel machines: "+(W.machines.filter(x => x.used.length).map(x => x.m.short.toLowerCase()+" "+x.used.length+(x.used.length === 1 ? " day" : " days")+" "+ghs(x.total)).join(", ") || "none used");
-    const p = W.pay.paid?.machines; if (p) l += " · PAID "+ghs(p.amount)+" "+METHODS[p.method]+(p.to ? " to "+p.to : "");
-    lines.push(l); }
   lines.push("", "Total due: "+ghs(W.due), "Paid: "+ghs(W.paidTotal));
+  // The steel machines are paid apart from the wages (30 Nov 2026): after the totals, not in them.
+  if (W.machineTotal || W.pay.paid?.machines){
+    let l = "Steel machines, paid separately (not in the total): "+(W.machines.filter(x => x.used.length).map(x => x.m.short.toLowerCase()+" "+x.used.length+(x.used.length === 1 ? " day" : " days")+" "+ghs(x.total)).join(", ") || "none used");
+    const p = W.pay.paid?.machines; if (p) l += " · PAID "+ghs(p.amount)+" "+METHODS[p.method]+(p.to ? " to "+p.to : "");
+    lines.push("", l); }
   return lines.join("\n");
 }
 /** Copies the week's report ("simple" by trade, or "full" detail) for WhatsApp. */
