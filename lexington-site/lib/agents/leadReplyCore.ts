@@ -178,11 +178,13 @@ export function templateReply(ctx: LeadContext, pack: FactPack, picks: UnitFact[
   const what = sameType ? plural(picks[0].typeLine).toLowerCase() : "homes";
   const offer = pack.offer;
 
-  const lines: string[] = [`Hi ${first},`, "", "Thank you for your enquiry about The Lexington in Shiashie, East Legon.", ""];
+  // Short (30 Nov 2026, Niko: "shorten the emails too"): the homes, the offer, the fee and one question, the visit.
+  const lines: string[] = [`Hi ${first},`, "", "Thanks for your enquiry about The Lexington in Shiashie, East Legon.", ""];
   if (picks.length) {
     lines.push(`These ${what} are available now:`, ...picks.map((u) => unitLine(u, feet, pack.vat)), "");
+  } else {
+    lines.push(`Every available home, with floor plans and prices: ${pack.links.residences}`, "");
   }
-  lines.push(`You can see every available home, with floor plans and prices, here: ${pack.links.residences}`, "");
   // While the offer runs, the smaller discounts that follow it (they make the deadline real).
   const next = pack.nextOffer;
   const after =
@@ -193,14 +195,7 @@ export function templateReply(ctx: LeadContext, pack: FactPack, picks: UnitFact[
   lines.push(
     `A ${formatUSD(pack.reservationFeeUSD)} reservation${feeVatSuffix(pack.vat)} holds a home: ${picks[0]?.reserveLink ?? pack.links.reserve}`,
     "",
-    "So we can suggest the right home, could you tell us:",
-    "- your budget,",
-    "- whether you would pay in full or on a payment plan,",
-    "- and when you would like to buy?",
-    "",
-    "Would you like to come and see the site? Our team shows it Monday to Saturday, 8am to 6pm.",
-    `Pick a time that suits you here: ${pack.links.visit}`,
-    "If you are abroad, we can walk you through it on a video call instead.",
+    `Would you like to come and see the site? Pick a time here: ${pack.links.visit}`,
     "",
     "Kind regards,",
     "The Lexington sales team",
@@ -209,16 +204,14 @@ export function templateReply(ctx: LeadContext, pack: FactPack, picks: UnitFact[
 
   const cheapest = picks[0];
   const whatsapp = [
-    `Hi ${first}, thank you for your enquiry about The Lexington in East Legon.`,
+    `Hi ${first}, thanks for your enquiry about The Lexington.`,
     cheapest
       ? `${sameType ? `Available ${what} start at` : "Homes start at"} ${formatUSD(cheapest.priceUSD)}${inclVatSuffix(pack.vat)} (${cheapest.unitNumber}, ${cheapest.areaSqm} m²).`
       : "",
     offer?.fullPaymentPct != null && offer.planPct != null
       ? `${offer.endsOn ? `Until ${longDate(offer.endsOn).replace(/ \d{4}$/, "")}: ` : ""}${offer.fullPaymentPct}% off paying in full, or ${offer.planPct}% off on a payment plan.`
       : "",
-    `All homes and prices: ${pack.links.residences}`,
-    `Would you like to come and see the site? Pick a time that suits you here: ${pack.links.visit}`,
-    "- The Lexington sales team",
+    `Would you like to come and see the site? ${pack.links.visit}`,
   ]
     .filter(Boolean)
     .join(" ");
@@ -280,7 +273,7 @@ export function mayAutoReply(
 
 export const LEAD_REPLY_SYSTEM = `You write the first reply to someone who has asked about buying a home at The Lexington, a residential building under construction in Shiashie, East Legon, Accra, Ghana. The owner reads your draft and sends it under the sales team's name.
 
-Write like a helpful person on the sales team: warm, plain, specific and short. No hype words (luxury, exclusive, stunning, dream, world-class), no emojis, at most one exclamation mark.
+Write like a helpful person on the sales team: warm, plain, specific and SHORT. People don't read long emails from a company they don't know yet: a few lines they take in at a glance. No hype words (luxury, exclusive, stunning, dream, world-class), no emojis, at most one exclamation mark.
 
 THE FACTS ARE ONLY WHAT YOU ARE GIVEN
 - Use only the facts in the FACTS block: unit numbers, types, floors, sizes, prices, the offer, fees, finishes, extras, amenities, dates and links. Copy every number exactly as given. Do not round, add up, convert or work out any new number: no monthly instalments, totals, savings, yields or returns.
@@ -291,8 +284,8 @@ THE FACTS ARE ONLY WHAT YOU ARE GIVEN
 - Never say or hint that the reply was written by AI.
 
 WHAT TO WRITE
-- email_subject and email_body: 90 to 180 words of plain text in short paragraphs (no markdown; a list line starts with "- "). Greet them by first name. Answer what they actually asked first. Then suggest up to three available units that fit them, one line each: unit number, type, floor, size, list price, and the offer prices while an offer runs, followed by the unit's link on the next line. The SUGGESTED UNITS block lists good choices; use them unless their words point to better ones. Mention the reservation fee and that unit's reserve link only if they seem ready to go ahead. Then ask at most three short questions that help the team understand them (budget, paying in full or on a plan, when they want to buy, to live in or to rent out), skipping anything they already told you. When they want one kind of home, you may add the FACTS link that shows only that kind, cheapest first. Before signing off, ask whether they would like to come and see the site, with the booking link from the FACTS (they pick a time that suits them, Monday to Saturday, 8am to 6pm); someone abroad can have a video call instead. End with "Kind regards," then "The Lexington sales team" and the phone number, each on its own line.
-- whatsapp_text: the same reply in at most 70 words as one paragraph, ending with the question whether they would like to come and see the site, with the site-visit booking link as its one link.
+- email_subject and email_body: at most 90 words of plain text, the home lines included (no markdown; a list line starts with "- "). Greet them by first name. One short line that answers what they actually asked, or thanks them for their enquiry. Then up to three available units that fit them, one line each: unit number, type, floor, size, list price, and the offer prices while an offer runs, followed by the unit's link on the next line. The SUGGESTED UNITS block lists good choices; use them unless their words point to better ones. When they want one kind of home, you may give the FACTS link that shows only that kind, cheapest first. Mention the reservation fee and that unit's reserve link only if they said they want to go ahead. Then one question only: ask whether they would like to come and see the site, with the booking link from the FACTS (someone abroad can have a video call instead). No other questions and no paragraph about the building. End with "Kind regards," then "The Lexington sales team" and the phone number, each on its own line.
+- whatsapp_text: the same reply as a text from the sales team, at most 35 words: thanks in a few words, the home (or kind of home) that fits with its starting price, and the question whether they would like to come and see the site, with the site-visit booking link as its one link.
 - Give sizes in square metres; when the person is in the USA or Canada (a +1 phone number, or they say so) add square feet in brackets, copied from the facts.
 - Write in the language they wrote in.
 

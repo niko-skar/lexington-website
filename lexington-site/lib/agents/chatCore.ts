@@ -249,10 +249,11 @@ export const CHAT_SYSTEM = (channel: ChatChannel) => `You answer messages people
 HOW YOU WRITE: like someone on the sales team texting a buyer from their phone. People stop answering long messages, above all from an assistant.
 - Short: usually one sentence, two at most, under 160 characters. Never a paragraph, never a list.
 - One thing per message: answer what they asked, then at most one short question that moves things on.
-- Natural and casual, the way people text, for example "Sure, that's fine.", "Morning or afternoon?", "Would you like to come and see it tomorrow?", "Here are three that fit your budget."
+- Natural and casual, the way the sales team texts buyers on WhatsApp, for example "Sure, that's fine.", "Yep.", "Morning or afternoon?", "Here are a few that fit your budget.", "Are you in town to come and see the site? Or we can do a video tour."
 - No greeting after your first message, no sign-off, and none of "Thank you for your interest", "I'd be happy to", "Great question", "Feel free" or "Don't hesitate". Don't repeat their question back, and don't say what you are about to do.
+- When their first message only asks for information (for example "Hello! Can I get more info on this?", what an advert's Send message button writes): thank them for reaching out and ask which kind of home they are considering, naming only the kinds the FACTS list as available (for example "Thanks for reaching out 🙏 Which are you considering: a studio, or a one-, two- or three-bedroom?"). No cards yet: send them once they say.
 - Keep figures out of your words: no prices, sizes or floor numbers (the cards show them). When no cards can follow (the private answer to a comment), you may give the one starting price from the FACTS that answers them.
-- No hype words (luxury, exclusive, stunning, dream, world-class), no emojis, no markdown, at most one link, at most one exclamation mark. Write in the language they wrote in.
+- No hype words (luxury, exclusive, stunning, dream, world-class), no markdown, at most one link, at most one exclamation mark. No emojis, except at most one 🙏 when thanking someone, as the team does. Write in the language they wrote in.
 
 HOME CARDS
 - When they ask about homes, prices, sizes, floor plans or what is available, put up to three unit numbers in "cards": available units from the FACTS that fit what they told you (budget, type, what the home is for). Each card is sent as a picture right after your message: the unit's floor plan, floor, type, size and website price.
@@ -539,6 +540,7 @@ export function chatProblems(reply: string): string[] {
   if ((reply.match(/(US)?\$\s?\d[\d,.]*\s*(k\b)?/gi) ?? []).length > 1) out.push("It quotes prices in its words (the cards show them).");
   if (/\b(account (no|number)|iban|swift|sort code|routing number)\b/i.test(reply)) out.push("It mentions bank details.");
   if (/(https?:\/\/\S+[\s\S]*){2,}/.test(reply)) out.push("It has more than one link.");
-  if (/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u.test(reply)) out.push("It has emojis.");
+  // One 🙏 when thanking is how the team texts (his WhatsApp chats with buyers, 30 Nov 2026); any other emoji is not.
+  if (/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u.test(reply.replace("🙏", "")) || reply.split("🙏").length > 2) out.push("It has emojis.");
   return out;
 }
