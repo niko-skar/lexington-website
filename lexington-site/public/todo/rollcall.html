@@ -518,6 +518,7 @@ function render(){
 function viewToday(){
   const date = S.date, isToday = date === todayStr(), ws = workerList(), slots = slotsFor(date), last = lastMarks(date);
   if (S.slot !== "o" && !slots.some(sl => sl.id === S.slot)) S.slot = "c";
+  const fz = frozen(); S.heldView = !!fz;
   const n = new Date(), payday = n.getDay()===6 && n.getHours()>=12 && isToday;
   const counts = slots.map(sl => { const pool = ws.filter(w => (sl.id==="m" || w.trade!=="steel") && !awayInfo(w, date, sl.id, last));
     return pool.filter(w => mark(date, w.id, sl.id)).length+"/"+pool.length; });
@@ -533,25 +534,28 @@ function viewToday(){
   </header>`;
   if (!ws.length) return h + `<section class="group"><div class="rows"><p class="empty">No workers yet. Add your masons, labourers, carpenters and steel benders on the Workers tab.</p></div></section>`;
   if (S.slot === "o") return h + viewOvertime(date, ws, isToday);
-  const away = [];
+  // While tapping, what's on the screen stays put (holdRows): each group keeps its rows, its "Marked" line and its
+  // "Mark rest here", someone marked Here from the Not here list stays there, and only the buttons show the new marks.
+  const away = [], marks = fz?.marks;
   for (const g of GROUPS){
     const all = ws.filter(w => TRADES[w.trade].group === g.id);
     if (!all.length) continue;
-    const steel = g.id === "steel", showRows = !steel || S.slot === "m";
-    const list = showRows ? all.filter(w => { const a = awayInfo(w, date, S.slot, last); if (a) away.push({w, a}); return !a; }) : all;
+    const steel = g.id === "steel", showRows = !steel || S.slot === "m", held = fz?.groups[g.id];
+    const list = showRows ? all.filter(w => { const a = fz?.away.get(w.id) || awayInfo(w, date, S.slot, last); if (a) away.push({w, a}); return !a; }) : all;
     if (!list.length) continue;
+    const rest = held ? held.rest : showRows && list.some(w => !mark(date, w.id, S.slot));
     h += `<section class="group" data-g="${g.id}"><div class="ghead"><h2>${g.label}</h2>`;
-    h += showRows && list.some(w => !mark(date, w.id, S.slot)) ? `<button class="linkbtn" data-act="rest" data-v="${g.id}">Mark rest here</button>` : `<small>${steel ? "Morning only" : ""}</small>`;
+    h += rest ? `<button class="linkbtn" data-act="rest" data-v="${g.id}">Mark rest here</button>` : `<small>${steel ? "Morning only" : ""}</small>`;
     h += `</div><div class="rows">`;
     if (!showRows){
       const here = all.filter(w => mark(date, w.id, "m")?.s === "in").length;
       h += `<p class="empty">Steel benders are marked once, in the morning. ${here} of ${all.length} were here today.</p>`;
-    } else h += markedLast(g, list, date);
+    } else h += markedLast(g, list, date, held, marks);
     h += `</div></section>`;
   }
   if (away.length){
     h += `<section class="group away"><button class="awayhead" data-act="toggleaway" aria-expanded="${!!S.showAway}"><span><b>Not here</b><span class="num">${away.length}</span></span><span class="show">${S.showAway ? "Hide" : "Show"}</span></button>`;
-    h += S.showAway ? `<div class="rows">${away.map(({w, a}) => rowHtml(w, date, a)).join("")}</div>`
+    h += S.showAway ? `<div class="rows">${away.map(({w, a}) => rowHtml(w, date, a, marks)).join("")}</div>`
       : `<p class="note">Absent at their last check, so they're off the list. Tap Show if one of them turns up.</p>`;
     h += `</section>`;
   }
@@ -878,23 +882,41 @@ function setOt(wid, hours){
 // can move to the bottom list, so that I don't have to constantly scroll looking for names of people I
 // haven't marked yet"), once tapping stops for a moment: a row never moves out from under a finger. A moment is
 // 0.4 s (2 Nov 2026: 1.5 s felt slow), still longer than a double tap.
+// Until then nothing on the screen moves (1 Dec 2026, Niko: "when i click on a roll call 'here' button the whole list
+// jumps up slightly then it goes down to the marked list"): the "Marked · n" lines used to vanish while tapping, so
+// everything under them jumped up by their height, and the tapped row grew a line for its "Here 08:02".
 const SETTLE_MS = 400;
-function markedLast(g, list, date){
-  const key = date+"|"+S.slot+"|"+g.id, frozen = S.freeze?.[key];
-  if (frozen && Date.now() - (S.lastMarkAt || 0) < SETTLE_MS){
-    const pos = new Map(frozen.map((id, i) => [id, i]));
-    return [...list].sort((a, b) => (pos.get(a.id) ?? 1e9) - (pos.get(b.id) ?? 1e9)).map(w => rowHtml(w, date)).join("");
+function markedLast(g, list, date, held, marks){
+  if (held){
+    // Tapping: the rows as they were on the screen and the line where it was; a new one (another phone) at the end.
+    const byId = new Map(list.map(w => [w.id, w])), seen = new Set();
+    const pick = ids => { const out = []; for (const id of ids){ const w = byId.get(id); if (w && !seen.has(id)){ seen.add(id); out.push(w); } } return out; };
+    const above = pick(held.above), below = pick(held.below).concat(list.filter(w => !seen.has(w.id)));
+    return above.map(w => rowHtml(w, date, null, marks)).join("")
+      + (held.line && below.length ? doneHead(below.length) : "") + below.map(w => rowHtml(w, date, null, marks)).join("");
   }
   const todo = list.filter(w => !mark(date, w.id, S.slot)), done = list.filter(w => mark(date, w.id, S.slot));
-  return todo.map(w => rowHtml(w, date)).join("") + (done.length ? `<p class="donehead">Marked · ${done.length}</p>` + done.map(w => rowHtml(w, date)).join("") : "");
+  return todo.map(w => rowHtml(w, date)).join("") + (done.length ? doneHead(done.length) + done.map(w => rowHtml(w, date)).join("") : "");
 }
-// Just before a mark: the rows stay where they are on screen until tapping stops, then settle.
+const doneHead = n => `<p class="donehead">Marked · ${n}</p>`;
+// Just before a mark: what's on the screen is written down (each group's rows above and below its "Marked" line and
+// its "Mark rest here", the Not here rows) with the marks as they were, and stays until tapping stops, then settles.
 function holdRows(){
-  S.freeze = {}; S.lastMarkAt = Date.now();
+  const key = S.date+"|"+S.slot, was = S.heldView && S.freeze?.key === key ? S.freeze : null;
+  const fz = {key, at:Date.now(), groups:{}, away:new Map(), marks: was ? was.marks : JSON.parse(JSON.stringify(S.days[S.date]?.marks || {}))};
   document.querySelectorAll("section.group[data-g]").forEach(sec => {
-    S.freeze[S.date+"|"+S.slot+"|"+sec.dataset.g] = [...sec.querySelectorAll('.wrow [data-act="mark"][data-v="in"]')].map(b => b.dataset.w);
+    const held = fz.groups[sec.dataset.g] = {above:[], below:[], line:false, rest:!!sec.querySelector('.ghead [data-act="rest"]')};
+    sec.querySelectorAll(".rows > .wrow, .rows > .donehead").forEach(el => {
+      if (el.classList.contains("donehead")) held.line = true; else (held.line ? held.below : held.above).push(el.dataset.w); });
   });
+  document.querySelectorAll("section.group.away .wrow[data-since]").forEach(el => fz.away.set(el.dataset.w, {since:el.dataset.since}));
+  S.freeze = fz; S.lastMarkAt = fz.at;
   clearTimeout(S.settleT); S.settleT = setTimeout(softRender, SETTLE_MS + 60);
+}
+/** The screen as it was when the tapping started, while the tapping lasts (holdRows); null once it has settled. */
+function frozen(){
+  const fz = S.freeze;
+  return fz && fz.key === S.date+"|"+S.slot && Date.now() - fz.at < SETTLE_MS ? fz : null;
 }
 // Add worker (Niko, 30 Oct 2026: "a simple button for add worker that lets me fill out all the information of
 // that worker once"): everything in one form, saved together.
@@ -917,17 +939,19 @@ function newWorkerHtml(){
     <div class="row"><button class="btn primary" data-act="savenewworker">Save worker</button><button class="btn" data-act="cancelnewworker">Cancel</button></div>
   </div>`;
 }
-function rowHtml(w, date, away){
-  const m = mark(date, w.id, S.slot), trade = TRADES[w.trade].label;
+function rowHtml(w, date, away, held){
+  // held: the marks as they were when the tapping started (holdRows). Until it settles, the row's line of details stays
+  // as it was, so the row keeps its height; only its buttons (and its dots) show the new mark.
+  const m = mark(date, w.id, S.slot), shown = held ? held[w.id]?.[S.slot] || null : m, trade = TRADES[w.trade].label;
   const dots = w.trade === "steel" ? "" : `<span class="dots" aria-hidden="true">${SLOTS.map(sl => `<i class="${mark(date, w.id, sl.id)?.s||""}"></i>`).join("")}</span>`;
   let status = "";
-  if (m){ const t = hm(new Date(m.t));
-    status = m.s === "in" ? `<span class="pill ok">Here ${m.edited?"":t}</span>` : `<span class="pill bad">Absent</span>`;
-    if (S.slot === "m"){ const li = lateInfo(w, date, m); if (li) status += `<span class="pill late">${li.min} min late</span>`; } }
+  if (shown){ const t = hm(new Date(shown.t));
+    status = shown.s === "in" ? `<span class="pill ok">Here ${shown.edited?"":t}</span>` : `<span class="pill bad">Absent</span>`;
+    if (S.slot === "m"){ const li = lateInfo(w, date, shown); if (li) status += `<span class="pill late">${li.min} min late</span>`; } }
   const po = w.trade === "steel" ? null : payOf(date, w.id);
   if (po != null) status += `<span class="pill">Pay: ${po === 0.5 ? "½ day" : po === 1 ? "full day" : "none"}</span>`;
-  if (away && !m) status += `<span class="pill bad">Absent ${away.since === date ? "earlier today" : dayLabel(away.since)}</span>`;
-  return `<div class="wrow"><div class="wname"><b>${nameHtml(w)}</b>
+  if (away && !shown) status += `<span class="pill bad">Absent ${away.since === date ? "earlier today" : dayLabel(away.since)}</span>`;
+  return `<div class="wrow" data-w="${w.id}"${away ? ` data-since="${away.since}"` : ""}><div class="wname"><b>${nameHtml(w)}</b>
     <span class="meta">${dots}${trade}${w.trade!=="steel" && money()?" · "+ghs(rate(w)).replace(".00",""):""} ${status}</span></div>
     <div class="btns"><button class="yes ${m?.s==="in"?"on":""}" data-act="mark" data-w="${w.id}" data-v="in" aria-pressed="${m?.s==="in"}">Here</button>
     <button class="no ${m?.s==="out"?"on":""}" data-act="mark" data-w="${w.id}" data-v="out" aria-pressed="${m?.s==="out"}">Absent</button></div></div>`;
