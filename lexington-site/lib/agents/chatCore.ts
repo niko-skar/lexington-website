@@ -364,6 +364,18 @@ export function introLine(): string {
   return "Hi, The Lexington's assistant here.";
 }
 
+/**
+ * The first message with the intro in front, saying hello once: a reply that starts with its own hello
+ * ("Hi, thanks for reaching out…") loses it, and a name in that hello moves into the intro. Pure. (1 Dec 2026)
+ */
+export function withIntro(text: string): string {
+  const hello = /^(?:[Hh]i|[Hh]ello|[Hh]ey|[Gg]ood (?:morning|afternoon|evening))(?: there)?(?:\s+(\p{Lu}[\p{L}'-]*))?\s*[,!.]+\s*/u.exec(text);
+  if (!hello) return `${introLine()} ${text}`;
+  const intro = hello[1] ? `Hi ${hello[1]}, The Lexington's assistant here.` : introLine();
+  const rest = text.slice(hello[0].length);
+  return rest ? `${intro} ${rest.charAt(0).toUpperCase()}${rest.slice(1)}` : intro;
+}
+
 /** The cards to send: available units only, as the website names them, at most three, each once. Pure. */
 export function pickCards(requested: string[], units: Array<{ unitNumber: string; status: string }>): string[] {
   const key = (s: string) => s.toLowerCase().replace(/^unit\s+/, "").replace(/\s+/g, "");

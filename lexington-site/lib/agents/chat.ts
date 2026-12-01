@@ -37,7 +37,7 @@ import {
   formStarterContacts,
   handoverTopic,
   holdingMessage,
-  introLine,
+  withIntro,
   joinRecords,
   livesAbroad,
   pickCards,
@@ -560,7 +560,7 @@ async function draft(thread: ChatThread, nowMs: number): Promise<Drafted> {
     else text = notFreeText(slot, free);
   }
   // The assistant's first message says who it is; the first WhatsApp after a lead form (a fixed template) doesn't count.
-  if (!thread.messages.some((m) => m.from === "agent" && !m.template)) text = `${introLine()} ${text}`;
+  if (!thread.messages.some((m) => m.from === "agent" && !m.template)) text = withIntro(text);
   const reason = loop
     ? "a long run of messages in an hour"
     : problems.length
