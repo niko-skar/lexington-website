@@ -40,6 +40,7 @@ import {
   withIntro,
   joinRecords,
   livesAbroad,
+  nothingToAnswer,
   pickCards,
   quietReason,
   tooChatty,
@@ -848,6 +849,8 @@ export async function handleChatEvent(ev: ChatEvent, nowMs = Date.now()): Promis
     try {
       for (let round = 0; round < 3; round += 1) {
         const current: ChatThread = (await readThread(id)) ?? thread;
+        // Only "ok", "thanks", "bye" or a sticker after words of ours that asked nothing: no answer (2 Dec 2026).
+        if (nothingToAnswer(current)) break;
         const seen = current.messages.length;
         const drafted = await draft(current, Date.now());
         const booking = drafted.book ? await bookFromChat(current, drafted) : null;

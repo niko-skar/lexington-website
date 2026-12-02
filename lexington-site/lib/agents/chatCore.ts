@@ -138,8 +138,58 @@ export function followUpDue(thread: ChatThread, nowMs: number, visitBooked: bool
   if (thread.messages[thread.messages.length - 1]?.from !== "agent") return false;
   const theirs = [...thread.messages].reverse().find((m) => m.from === "them");
   if (!theirs) return false;
+  // Only someone who asked about a home, a price or a visit, and whose last word wasn't "later" or "no" (2 Dec 2026).
+  if (!showedInterest(thread)) return false;
   const quietMs = nowMs - Date.parse(theirs.at);
   return quietMs >= FOLLOW_UP_AFTER_HOURS * 3_600_000 && quietMs <= FOLLOW_UP_BEFORE_HOURS * 3_600_000;
+}
+
+// ---- no messages for no reason -----------------------------------------------------------------------------
+// Niko, 2 Dec 2026: "we're messaging people for no reason it seems". The Messenger ad brings taps whose only words answer
+// Meta's own greeting ("Hi", "Good", "Alright", "I don't need help"), and the follow-up then invited every one of them to
+// a visit hours later (6 in a day, none answered; one had asked for money for a shop, one said "I'll get in touch later").
+// And each polite "ok", "thanks", "welcome" got an answer, until the assistant wrongly said it had passed the chat to the
+// sales team. So the follow-up goes only to someone who asked about a home, and "ok, thanks, bye" isn't answered.
+
+/** Words that show someone is asking about buying a home here: a kind of home, a price, paying, a visit, the place. */
+const INTEREST =
+  /\b(?:studios?|bed(?:room)?s?|\d\s*-?\s*bed|penthouses?|apartments?|flats?|units?|prices?|cost|how much|budget|usd|dollars?|cedis?|ghs|payments?|pay|instal+ments?|deposit|mortgage|reserve|reservation|visit|viewing|tour|come and see|see (?:it|the (?:site|homes?|apartments?|place|building))|location|where is|address|available|availability|buy|buying|purchase|invest(?:ment|ing)?|filled out (?:your|the) form)\b|\$\s?\d/i;
+/** Their last word was "later", "not now", "no", "I don't need …", "I already have a house". */
+const NOT_NOW =
+  /\b(?:later|not (?:now|interested|today|yet)|no thanks?|don['’]?t need|do not need|already have|another time|next time|no money|can['’]?t afford|just (?:looking|browsing))\b|^\s*no+\s*[.!]*\s*$/i;
+
+/** They asked about a home, a price or a visit, and their last message wasn't "later" or "no". Pure. */
+export function showedInterest(thread: ChatThread): boolean {
+  const theirs = thread.messages.filter((m) => m.from === "them");
+  if (NOT_NOW.test(theirs[theirs.length - 1]?.text ?? "")) return false;
+  return theirs.some((m) => INTEREST.test(m.text));
+}
+
+const NICETY =
+  "(?:ok(?:ay|ey)?|okk+|k+|alright|all ?right|fine|cool|great|nice|noted|sure|yes|yeah|yep|thanks?(?: you)?(?: (?:so|very) much)?|thank u|thx|tnx|welcome|you['’]?re welcome|u['’]?re welcome|you are welcome|same to you|same here|do same|you too|u too|bye(?: bye)?|good ?bye|take care|god bless(?: you)?|amen|please|sir|madam|boss|dear|bro|chale)";
+const NICETIES = new RegExp(`^${NICETY}(?: ${NICETY}){0,3}$`, "i");
+
+/** A message that is only "ok", "thanks", "welcome", "bye" and the like, an emoji or a sticker. Pure. */
+export function isPleasantry(text: string): boolean {
+  if (/^\s*\[(?:image, )?sticker\]\s*$/i.test(text)) return true;
+  const words = text
+    .replace(/[\p{Extended_Pictographic}\u{1F3FB}-\u{1F3FF}\u{FE0F}\u{200D}]/gu, " ")
+    .replace(/[.,!?;:"()*~]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return !words || NICETIES.test(words);
+}
+
+/**
+ * Nothing to answer: the assistant spoke last and asked nothing, and all they said since is "ok", "thanks", "bye", an
+ * emoji or a sticker. A first message is always answered, and so is anything after a question. Pure.
+ */
+export function nothingToAnswer(thread: ChatThread): boolean {
+  const lastOurs = thread.messages.map((m) => m.from !== "them").lastIndexOf(true);
+  const ours = thread.messages[lastOurs];
+  if (!ours || ours.from !== "agent" || ours.template || ours.text.includes("?")) return false;
+  const since = thread.messages.slice(lastOurs + 1);
+  return since.length > 0 && since.every((m) => isPleasantry(m.text));
 }
 
 /** Their first name for the follow-up: from the lead form's answers, else the chat's name (never "Instagram contact"). */
