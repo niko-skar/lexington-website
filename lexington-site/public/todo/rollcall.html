@@ -362,6 +362,18 @@ const payTxt = p => p === 0.5 ? "½ day" : p === 1 ? "Full day" : p === 0 ? "No 
 const workerList = (all) => Object.values(S.workers)
   .filter(w => all || w.active !== false)
   .sort((a,b) => (/foreman/.test(a.trade)?-1:0)-(/foreman/.test(b.trade)?-1:0) || a.name.localeCompare(b.name));
+// A worker as they were in a pay week (2 Dec 2026, Niko, moving a labourer to the steel benders "from last week on
+// only"): someone moved to another trade keeps the old one in the weeks before the move, so those weeks stay exactly
+// as they were. history: [{until:"2026-11-22", trade:"labourer"}], until = the old trade's last day (a
+// Sunday); a move counts for whole pay weeks. lib/rollcall/payday.ts tradeInWeek is the same rule, for the books.
+function asOf(w, date){
+  if (!Array.isArray(w.history) || !w.history.length) return w;
+  const ws = weekStart(date); let h = null;
+  for (const x of w.history) if (x && TRADES[x.trade] && typeof x.until === "string" && ws <= x.until && (!h || x.until < h.until)) h = x;
+  return h ? {...w, trade:h.trade} : w;
+}
+/** The workers on a day (all: those who stopped working too), each with the trade they had that week. */
+const workersOn = (date, all) => workerList(all).map(w => asOf(w, date));
 
 const paidMinutes = () => { const s = S.settings;
   return Math.max(60, toMin(s.close) - toMin(s.start) - Math.max(0, toMin(s.afternoon) - toMin(s.lunchStart))); };
@@ -434,7 +446,7 @@ function setMark(wid, s){
 function markRest(group){
   holdRows();
   const date = S.date, slot = S.slot, now = new Date().toISOString(), marks = {}, last = lastMarks(date);
-  workerList().filter(w => TRADES[w.trade].group===group && !mark(date, w.id, slot) && !awayInfo(w, date, slot, last))
+  workersOn(date).filter(w => TRADES[w.trade].group===group && !mark(date, w.id, slot) && !awayInfo(w, date, slot, last))
     .forEach(w => marks[w.id] = {[slot]: date===todayStr() ? {s:"in", t:now} : {s:"in", t:now, edited:true}});
   if (!Object.keys(marks).length) return;
   const patch = {marks};
@@ -466,7 +478,7 @@ function awayInfo(w, date, slot, last){
 function weekData(ws){
   const dates = weekDates(ws), pay = S.pays[ws] || {}, waived = pay.waived || {}, paid = pay.paid || {};
   const rows = [], steelRows = [], curing = curingByWorker(ws, waived);
-  for (const w of workerList(true)){
+  for (const w of workersOn(ws, true)){
     const cells = dates.map(d => slotsFor(d).map(sl => mark(d, w.id, sl.id)?.s || ""));
     const any = cells.some(c => c.some(Boolean)) || dates.some(d => otOf(d, w.id) || payOf(d, w.id) != null) || !!curing[w.id];
     if (!any && w.active === false && !paid[w.id]) continue;
@@ -516,7 +528,7 @@ function render(){
 }
 
 function viewToday(){
-  const date = S.date, isToday = date === todayStr(), ws = workerList(), slots = slotsFor(date), last = lastMarks(date);
+  const date = S.date, isToday = date === todayStr(), ws = workersOn(date), slots = slotsFor(date), last = lastMarks(date);
   if (S.slot !== "o" && !slots.some(sl => sl.id === S.slot)) S.slot = "c";
   const fz = frozen(); S.heldView = !!fz;
   const n = new Date(), payday = n.getDay()===6 && n.getHours()>=12 && isToday;
@@ -1327,8 +1339,8 @@ document.addEventListener("click", async e => {
       S.clEdit = null; S.clDraft = null; clearDrafts("cl-");
       toast("Checklist deleted: "+t.name); break; }
     case "ot": return setOt(wid, otOf(S.date, wid) + Number(v));
-    case "otallstep": { const list = otPresent(S.date, workerList()); S.otAll = {date:S.date, hours:Math.max(0.5, Math.min(12, otAllHours(S.date, list) + Number(v)))}; break; }
-    case "otall": if (S.confirmOtAll !== S.date){ S.confirmOtAll = S.date; break; } return setOtAll(S.date, workerList());
+    case "otallstep": { const list = otPresent(S.date, workersOn(S.date)); S.otAll = {date:S.date, hours:Math.max(0.5, Math.min(12, otAllHours(S.date, list) + Number(v)))}; break; }
+    case "otall": if (S.confirmOtAll !== S.date){ S.confirmOtAll = S.date; break; } return setOtAll(S.date, workersOn(S.date));
     case "otnow": { const n = new Date(), mins = n.getHours()*60 + n.getMinutes() - toMin(closeFor(S.date));
       if (mins < 15) return toast("It's not past closing time yet.");
       setOt(wid, mins/60); return toast(S.workers[wid].name+": "+hrs(Math.round(mins/30)/2)+" overtime"); }
@@ -1538,7 +1550,7 @@ async function exportXlsx(range){
     const att = [];
     for (const d of Object.keys(S.days).filter(d => d >= from && d <= to).sort()){
       const pay = S.pays[weekStart(d)] || {};
-      for (const w of workers){
+      for (const w of workers.map(x => asOf(x, d))){
         const ms = SLOTS.map(sl => mark(d, w.id, sl.id)), ot = otOf(d, w.id);
         const po = w.trade === "steel" ? null : payOf(d, w.id);
         if (!ms.some(Boolean) && !ot && po == null) continue;

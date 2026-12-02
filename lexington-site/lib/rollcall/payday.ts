@@ -16,6 +16,23 @@ export const TRADE_GROUP: Record<string, string> = {
   foreman: "carpentry",
   steel: "steel",
 };
+/**
+ * A worker's trade in a pay week: someone moved to another trade keeps the old one in the weeks before the move
+ * (2 Dec 2026, a labourer to the steel benders "from last week on only"), so a payment for one of those weeks stays on
+ * the old trade's QuickBooks class. `history` is the roll call's [{ until, trade }], until = the old trade's last
+ * day; the roll call page's asOf() is the same rule.
+ */
+export function tradeInWeek(w: { trade?: string; history?: unknown } | undefined, week: string): string | undefined {
+  let found: { until: string; trade: string } | null = null;
+  for (const x of Array.isArray(w?.history) ? (w.history as unknown[]) : []) {
+    const h = x as { until?: unknown; trade?: unknown } | null;
+    if (h && typeof h.until === "string" && typeof h.trade === "string" && TRADE_GROUP[h.trade] && week <= h.until && (!found || h.until < found.until)) {
+      found = { until: h.until, trade: h.trade };
+    }
+  }
+  return found ? found.trade : w?.trade;
+}
+
 /** Payday's ways of paying, as the expenses name them. */
 export const PAY_METHOD: Record<string, "MoMo" | "Cash" | "Bank transfer"> = { momo: "MoMo", cash: "Cash", bank: "Bank transfer" };
 
@@ -32,9 +49,14 @@ const money = (n: unknown) => (typeof n === "number" ? n : Number(n));
 
 /**
  * The entries a week's payments make. `paid` is the week's record as the roll call keeps it (worker id ->
- * { amount, at, method, ref }, and "machines" -> { amount, at, method, to }); `workers` gives names and trades.
+ * { amount, at, method, ref }, and "machines" -> { amount, at, method, to }); `workers` gives names and trades;
+ * `week` (its Monday) picks the trade each worker had that week.
  */
-export function paydayGroups(paid: Record<string, unknown>, workers: ReadonlyMap<string, { name?: string; trade?: string }>): PaydayGroup[] {
+export function paydayGroups(
+  paid: Record<string, unknown>,
+  workers: ReadonlyMap<string, { name?: string; trade?: string; history?: unknown }>,
+  week?: string
+): PaydayGroup[] {
   const byMethod = new Map<string, PaydayLine[]>();
   const groups: PaydayGroup[] = [];
   for (const [id, raw] of Object.entries(paid)) {
@@ -50,7 +72,7 @@ export function paydayGroups(paid: Record<string, unknown>, workers: ReadonlyMap
       continue;
     }
     const w = workers.get(id);
-    const line: PaydayLine = { id, name: (w?.name ?? "").trim() || "A worker", group: TRADE_GROUP[w?.trade ?? ""] ?? "masonry", amount, at: p.at, ref };
+    const line: PaydayLine = { id, name: (w?.name ?? "").trim() || "A worker", group: TRADE_GROUP[(week ? tradeInWeek(w, week) : w?.trade) ?? ""] ?? "masonry", amount, at: p.at, ref };
     byMethod.set(method, [...(byMethod.get(method) ?? []), line]);
   }
   for (const method of ["momo", "cash", "bank"]) {

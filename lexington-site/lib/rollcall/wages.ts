@@ -52,8 +52,8 @@ export async function syncWages(week: string): Promise<void> {
     const paid = weekRecord.paid ?? {};
     // The QuickBooks location chosen in Payday for the week, else the last week's before it (2 Nov 2026).
     const location = typeof weekRecord.location === "string" && weekRecord.location.trim() ? weekRecord.location.trim() : await earlierLocation(week);
-    const workers = new Map(workerRows.map((r) => [r.key, JSON.parse(r.json) as { name?: string; trade?: string }]));
-    const groups = paydayGroups(paid, workers);
+    const workers = new Map(workerRows.map((r) => [r.key, JSON.parse(r.json) as { name?: string; trade?: string; history?: unknown }]));
+    const groups = paydayGroups(paid, workers, week);
 
     const changed: Array<{ id: string; hash: string }> = [];
     for (const key of KEYS) {
