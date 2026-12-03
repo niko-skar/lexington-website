@@ -50,6 +50,7 @@ function searchText(x: Expense) {
       x.floor,
       x.forWho,
       x.method,
+      x.buyerPayment?.receipt,
       isInflow(x) ? "money in" : "",
       x.vat ? "vat" : "",
       x.date,
@@ -475,6 +476,11 @@ export const ExpenseBook = memo(function ExpenseBook({
                         {x.ref && <span className={site.ref}>{x.ref}</span>}
                         {x.forWho !== "Site" && <span className={site.tag}>{x.forWho}</span>}
                         {xIn ? <span className={site.tagIn}>Money in</span> : x.floor ? <span className={site.tag}>{x.floor}</span> : null}
+                        {x.buyerPayment && (
+                          <span className={site.tagBuyer} title={`${x.buyerPayment.name ?? "A buyer"}'s payment on their buyer page`}>
+                            {x.buyerPayment.receipt ?? "Buyer's payment"}
+                          </span>
+                        )}
                         {x.category && x.category !== "Material" && <span className={site.tagMuted}>{x.category}</span>}
                         <span className={site.tagMuted}>{x.method || "—"}</span>
                         {x.bank && <span className={site.tagMuted}>{x.bank.matched ? "Bank text ✓" : "From bank text"}</span>}

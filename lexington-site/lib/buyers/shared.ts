@@ -48,7 +48,43 @@ export interface BuyerPaymentRow {
   emailError: string | null;
   /** A receipt that isn't emailed: from before the emails went out by themselves, or a buyer with no email. */
   noEmail: boolean;
+  /** The money in (IN-0001) in the expenses that is this payment, once tied. */
+  entry: { id: string; ref: string | null } | null;
 }
+
+/**
+ * Money in tied to a buyer's payment (Niko, 3 Dec 2026: "this money in was for a buyer but i can't attribute it to the
+ * buyer and have it log the payment against the buyer and then email them the receipt"). From the money in, a new
+ * payment is logged (receipt emailed) or one already on their page is picked; a payment logged in Buyers takes the
+ * money in that already names the buyer by itself. Payments a money in can be: in cedis for the same amount, or in
+ * dollars (any amount), within this many days of it, and not tied to another money in.
+ */
+export const TIE_DAYS = 10;
+
+const dayNumber = (iso: string) => Math.round(Date.parse(`${iso.slice(0, 10)}T00:00:00Z`) / 86_400_000);
+export const daysApart = (a: string, b: string) => Math.abs(dayNumber(a) - dayNumber(b));
+
+export function paymentsFor(buyer: Pick<BuyerRow, "payments">, entry: { id: string; amount: number; date: string }): BuyerPaymentRow[] {
+  return buyer.payments.filter(
+    (p) =>
+      (!p.entry || p.entry.id === entry.id) &&
+      !!p.date &&
+      daysApart(p.date, entry.date) <= TIE_DAYS &&
+      (p.currency === "USD" || Math.abs(p.amount - entry.amount) < 0.005)
+  );
+}
+
+/** The one buyer a money in's words name ("Dr. Jane Q. Doe (buyer)", the bank's "... BY JANE DOE-SMITH"), or null. */
+export function buyerNamedBy<T extends Pick<BuyerRow, "name">>(words: string, buyers: readonly T[]): T | null {
+  const hits = buyers.filter((b) => namesBuyer(words, b.name));
+  return hits.length === 1 ? hits[0] : null;
+}
+
+/** How a money in came, as a buyer's payment method. */
+export const methodOfEntry = (method: string | null | undefined): BuyerMethod => (method === "MoMo" ? "momo" : method === "Cash" ? "cash" : "bank-transfer");
+
+/** "Dr. Jane Q. Doe (buyer)": who a buyer's money in is from, as the books want it (lib/quickbooks/feed.ts). */
+export const buyerFrom = (name: string) => `${name.trim().slice(0, 70)} ${BUYER_MARK}`;
 
 /**
  * A buyer's login is their email address, or a username when they have none (Niko, 11 Nov 2026: "open up his

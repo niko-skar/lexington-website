@@ -11,6 +11,7 @@ import type { OpenBill } from "@/lib/suppliers/shared";
 import { AccessSheet } from "./AccessSheet";
 import { send, startPolling, when } from "./api";
 import { BankDebits } from "./BankDebits";
+import { BuyerMoneySheet, type BuyerToast } from "./BuyerMoney";
 import { ExpenseBook, receiptDownload, searchWords } from "./ExpenseBook";
 import { ExpenseForm, niceDate, type ExpensePrefill } from "./ExpenseForm";
 import site from "./Site.module.css";
@@ -21,7 +22,7 @@ import styles from "./Todo.module.css";
 // The expense log (the office only): the entry form, then the totals and the list. The page holds
 // the entries; the form keeps its own state so typing stays quick on a phone.
 
-type ToastData = { text: string; tone?: "error"; action?: { label: string; run: () => void } };
+type ToastData = { text: string; tone?: "error"; action?: { label: string; run: () => void }; /** How long it stays (3.5 s unless said). */ ms?: number };
 
 /** The form into view: on a phone it's above the list; on a laptop it sits beside it, so only its column goes back to the top. */
 function showForm() {
@@ -267,6 +268,9 @@ export function ExpensesApp({
   const [menuOpen, setMenuOpen] = useState(false);
   const [accessOpen, setAccessOpen] = useState(false);
   const [editing, setEditing] = useState<Expense | null>(null);
+  // A money in that is a buyer's payment (BuyerMoney.tsx): the office's logins that can open Buyers say whose.
+  const buyersOk = me.kind === "admin" && me.sections.includes("buyers");
+  const [buyerFor, setBuyerFor] = useState<Expense | null>(null);
   // The search box over the page: what it finds shows instead of the totals, from every month. The list follows a
   // moment behind the typing, so the box stays quick on a phone.
   const [query, setQuery] = useState("");
@@ -285,7 +289,7 @@ export function ExpensesApp({
   const showToast = useCallback((data: ToastData) => {
     clearTimeout(toastTimer.current);
     setToast(data);
-    toastTimer.current = setTimeout(() => setToast(null), 3500);
+    toastTimer.current = setTimeout(() => setToast(null), data.ms ?? 3500);
   }, []);
 
   const refresh = useCallback(async () => {
@@ -405,6 +409,23 @@ export function ExpensesApp({
       setFormKey((k) => k + 1);
       showToast({ text: `Deleted ${expense.ref ?? ""}` });
       if (expense.toStore) void refresh();
+    },
+    [refresh, showToast]
+  );
+
+  // A money in became (or stopped being) a buyer's payment: the entry as it is now, still open in the form.
+  const onBuyerMoney = useCallback(
+    (expense: Expense | null, toast: BuyerToast) => {
+      setBuyerFor(null);
+      showToast({ ...toast, ms: 8000 });
+      if (!expense) {
+        void refresh();
+        return;
+      }
+      localAt.current = Date.now();
+      setExpenses((list) => sortExpenses(list.map((e) => (e.id === expense.id ? expense : e))));
+      setEditing((now) => (now && now.id === expense.id ? expense : now));
+      setFormKey((k) => k + 1);
     },
     [refresh, showToast]
   );
@@ -615,6 +636,9 @@ export function ExpensesApp({
               onBusy={onBusy}
               onOpenReceipt={onOpenReceipt}
               focusAmount={justSaved}
+              buyersOk={buyersOk}
+              onFromBuyer={setBuyerFor}
+              onBuyerChanged={onBuyerMoney}
             />
             </div>
             <div>
@@ -633,6 +657,7 @@ export function ExpensesApp({
         </SiteMenu>
       )}
       {accessOpen && <AccessSheet onClose={() => setAccessOpen(false)} />}
+      {buyerFor && <BuyerMoneySheet entry={buyerFor} onClose={() => setBuyerFor(null)} onDone={onBuyerMoney} />}
 
       {lightbox && (
         <div className={styles.lightbox} onClick={() => setLightbox(null)} role="dialog" aria-label="Receipt">

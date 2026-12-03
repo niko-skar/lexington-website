@@ -158,6 +158,7 @@ export function BuyersApp({
                           {p.date ? niceDate(p.date) : "No date"} · <b>{paymentText(p)}</b>
                           {p.currency === "GHS" ? (p.usd !== null ? ` = ${usd(p.usd)}` : " (no rate)") : ""} · {methodLabel(p.method)}
                           {p.note ? ` · ${p.note}` : ""}
+                          {p.entry ? ` · ${p.entry.ref ?? "a money in"} in the expenses` : ""}
                         </span>
                         <span className={b.receipt}>
                           {p.receipt ? (
@@ -193,17 +194,19 @@ export function BuyersApp({
           buyer={paying}
           lastRate={data.lastRate}
           onClose={() => setPaying(null)}
-          onSaved={(next, receipt, emailed) => {
+          onSaved={(next, receipt, emailed, tiedRef) => {
             localAt.current = Date.now();
             setData(next);
             setPaying(null);
             setOpen(paying.id);
+            // The money in the bank's text made for it is this payment now (lib/buyers/payments.ts).
+            const tied = tiedRef ? ` ${tiedRef} in the expenses is this payment.` : "";
             showToast(
               emailed.ok
-                ? { text: `${receipt ?? "The receipt"} emailed to ${paying.name} (${emailed.to}); it's on their buyer page too.` }
+                ? { text: `${receipt ?? "The receipt"} emailed to ${paying.name} (${emailed.to}); it's on their buyer page too.${tied}` }
                 : emailed.noEmail
-                  ? { text: `${receipt ?? "The receipt"} is made and on their buyer page. ${paying.name} has no email on the account: open the receipt in the list and send it yourself.` }
-                  : { text: `${receipt ?? "The receipt"} is made and on their buyer page; the email didn't go yet (${emailed.error}). It tries again in a few minutes.`, tone: "error" }
+                  ? { text: `${receipt ?? "The receipt"} is made and on their buyer page. ${paying.name} has no email on the account: open the receipt in the list and send it yourself.${tied}` }
+                  : { text: `${receipt ?? "The receipt"} is made and on their buyer page; the email didn't go yet (${emailed.error}). It tries again in a few minutes.${tied}`, tone: "error" }
             );
           }}
         />
@@ -231,7 +234,7 @@ function PaymentSheet({
   buyer: BuyerRow;
   lastRate: number | null;
   onClose: () => void;
-  onSaved: (data: BuyersData, receipt: string | null, emailed: { ok: true; to: string } | { ok: false; error: string; noEmail?: boolean }) => void;
+  onSaved: (data: BuyersData, receipt: string | null, emailed: { ok: true; to: string } | { ok: false; error: string; noEmail?: boolean }, tiedRef: string | null) => void;
 }) {
   // A buyer with a username and no email: the receipt is made and kept for the office to send.
   const hasEmail = isEmail(buyer.email);
@@ -255,7 +258,7 @@ function PaymentSheet({
     setSaving(true);
     setError("");
     try {
-      const result = await send<BuyersData & { receipt: string | null; emailed: { ok: true; to: string } | { ok: false; error: string; noEmail?: boolean } }>("/api/buyers", "POST", {
+      const result = await send<BuyersData & { receipt: string | null; emailed: { ok: true; to: string } | { ok: false; error: string; noEmail?: boolean }; tiedRef?: string | null }>("/api/buyers", "POST", {
         buyerId: buyer.id,
         amount: value,
         currency,
@@ -264,7 +267,7 @@ function PaymentSheet({
         method,
         note: note.trim(),
       });
-      onSaved({ buyers: result.buyers, lastRate: result.lastRate }, result.receipt, result.emailed);
+      onSaved({ buyers: result.buyers, lastRate: result.lastRate }, result.receipt, result.emailed, result.tiedRef ?? null);
     } catch (e) {
       setError(errorText(e));
       setSaving(false);

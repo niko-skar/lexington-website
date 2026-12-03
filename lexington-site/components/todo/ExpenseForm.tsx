@@ -31,7 +31,9 @@ import { arrivalsFor, mustAsk, qtyWords, type OpenArrival } from "@/lib/store/de
 import { MAX_UNIT, qtyUnit, UNITS, type StoreItem } from "@/lib/store/shared";
 import { photoAt } from "@/lib/todo/shared";
 import { supplierKey, type OpenBill } from "@/lib/suppliers/shared";
+import { BUYER_MARK } from "@/lib/buyers/shared";
 import { errorText, send } from "./api";
+import { BuyerLinkBox, type BuyerToast } from "./BuyerMoney";
 import { QtyPicker } from "./QtyPicker";
 import { forgetReceipt, isPdf, uploadReceipt } from "./receipt";
 import dl from "./Deliveries.module.css";
@@ -456,6 +458,9 @@ export function ExpenseForm({
   bills,
   vendors,
   arrivals = [],
+  buyersOk = false,
+  onFromBuyer,
+  onBuyerChanged,
 }: {
   /** The entry being changed; null for a new one. */
   editing: Expense | null;
@@ -479,6 +484,12 @@ export function ExpenseForm({
   onOpenReceipt: (x: Expense) => void;
   /** Straight after a save: ready for the next amount, as on the old page. */
   focusAmount?: boolean;
+  /** The login can open Buyers: a money in can be made a buyer's payment (BuyerMoney.tsx). */
+  buyersOk?: boolean;
+  /** "From a buyer?" on a money in: the sheet that picks the buyer and the payment. */
+  onFromBuyer?: (x: Expense) => void;
+  /** The money in stopped being a buyer's payment ("Take it off"): as the expenses show it now. */
+  onBuyerChanged?: (expense: Expense | null, toast: BuyerToast) => void;
 }) {
   const x = editing;
   const p = x ? null : (prefill ?? null);
@@ -991,8 +1002,11 @@ export function ExpenseForm({
           <p className={site.storeNote}>
             {x.bank.matched ? "Confirmed by your bank's text" : "Added by your bank's text"} of {niceDate(x.bank.at.slice(0, 10))}
             {x.bank.at.length > 10 ? `, ${x.bank.at.slice(11)}` : ""} (account ending {x.bank.account.replace(/^.*x/, "")}).
-            {x.bank.matched ? "" : " Not from Leo? Change who it's from below, or delete it."}
+            {x.bank.matched || x.buyerPayment || x.supplier.includes(BUYER_MARK) ? "" : " Not from Leo? Change who it's from below, or delete it."}
           </p>
+        )}
+        {x && x.kind === "inflow" && inflow && (
+          <BuyerLinkBox x={x} canEdit={buyersOk && !!onFromBuyer} onOpen={() => onFromBuyer?.(x)} onChanged={(expense, toast) => onBuyerChanged?.(expense, toast)} />
         )}
 
         <div className={site.formHead}>

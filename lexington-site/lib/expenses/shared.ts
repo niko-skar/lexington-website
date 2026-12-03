@@ -90,6 +90,8 @@ export interface Expense {
   moreReceipts: { id: string; url: string; type: string }[];
   /** More materials on the same receipt (3 Nov 2026), each into the store room or not; the first is material and qty. */
   moreLines: ExpenseLine[];
+  /** Money in that is a buyer's payment on their account (lib/buyers/payments.ts), or null. */
+  buyerPayment: BuyerLink | null;
   createdAt: string;
   createdBy: string;
   updatedAt: string;
@@ -156,6 +158,24 @@ export interface BankNote {
   balance: number | null;
   /** The entry was typed already and the text only confirmed it. */
   matched: boolean;
+}
+
+/**
+ * Money in that is a buyer's payment (Niko, 3 Dec 2026: "this money in was for a buyer but i can't attribute it to the
+ * buyer and have it log the payment against the buyer and then email them the receipt"): the payment on their account,
+ * with its receipt. One payment is one money in: neither is tied twice.
+ */
+export interface BuyerLink {
+  buyerId: string;
+  /** The payment's key on their account. */
+  key: string;
+  /** The buyer's name, as their account has it. */
+  name: string | null;
+  /** LEX-0001, once numbered. */
+  receipt: string | null;
+  emailedAt: string | null;
+  /** The payment is still on their account (false: taken off in Studio since). */
+  onPage: boolean;
 }
 
 export const isInflow = (x: Pick<Expense, "kind">) => x.kind === "inflow";

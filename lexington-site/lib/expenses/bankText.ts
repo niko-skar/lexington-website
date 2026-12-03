@@ -214,18 +214,18 @@ export async function receiveBankText(raw: string, { dryRun = false } = {}): Pro
 
     const note: BankNote = { at: `${c.date}${c.time ? ` ${c.time}` : ""}`, account: c.account, balance: c.balance, matched: false };
     const said = c.narration ? `: ${c.narration.charAt(0)}${c.narration.slice(1).toLowerCase()}` : "";
-    const moneyIn = (supplier: string) =>
+    const moneyIn = (supplier: string, extra: Record<string, unknown> = {}) =>
       createExpense(
         BANK_ME,
         { kind: "inflow", forWho: "Site", date: c.date, amount: c.amount, method: "Bank transfer", supplier, description: `From the bank's text${c.time ? ` (${c.time})` : ""}${said}` },
-        { bank: note }
+        { bank: note, ...extra }
       );
 
     // A buyer's payment in cedis logged for this day and amount (lib/buyers): the text is that payment, not Leo's money,
-    // and it goes into the books as theirs (Customer Deposits, lib/quickbooks/feed.ts).
+    // and it goes into the books as theirs (Customer Deposits, lib/quickbooks/feed.ts). The money in is that payment.
     const fromBuyer = await buyerPaymentFor(c.date, c.amount);
     if (fromBuyer) {
-      const expense = await moneyIn(`${fromBuyer.name} ${BUYER_MARK}`);
+      const expense = await moneyIn(`${fromBuyer.name} ${BUYER_MARK}`, { buyerPayment: { buyerId: fromBuyer.buyerId, key: fromBuyer.key } });
       await client.patch(textId).set({ result: "buyer", buyerId: fromBuyer.buyerId, buyerPaymentKey: fromBuyer.key, expenseId: expense.id }).commit();
       await remember({ result: "buyer", ref: fromBuyer.receipt, amount: c.amount });
       await notifyOwner({
@@ -249,25 +249,24 @@ export async function receiveBankText(raw: string, { dryRun = false } = {}): Pro
     }
 
     // The bank's words name a buyer ("... BY MICHAEL EKUOBA-GYASI", Dr Gyasi's deposit of 4 Nov 2026): their payment,
-    // not logged on their page yet, so it goes into the books as theirs and Niko is asked to log it for the receipt.
+    // not logged on their page yet, so it goes into the books as theirs and Niko is asked to log it for the receipt:
+    // from the money in itself ("Log it as their payment", components/todo/BuyerMoney.tsx), or in Buyers (it ties).
     const named = await buyerNamedIn(c.narration);
     if (named) {
       const expense = await moneyIn(`${named.name} ${BUYER_MARK}`);
       await client.patch(textId).set({ result: "added", expenseId: expense.id, buyerId: named.buyerId }).commit();
       await remember({ result: "added", ref: expense.ref, amount: c.amount });
+      const open = `/todo/expenses?open=${expense.id}`;
       await notifyOwner({
         kind: "bank",
         title: `${money(c.amount)} in from ${named.name}`,
         lines: [
           `Your bank's text of ${whenText(c)} names ${named.name}, so ${expense.ref ?? "it"} went into the books as their payment (Customer Deposits), not as money from Leo.`,
-          "Log it on their page in Buyers to send them the receipt and update their portal.",
+          `Open ${expense.ref ?? "it"} and tap “Log it as their payment” to put it on their buyer page and email them the receipt.`,
         ],
-        links: [
-          { label: "Open the buyers", url: "/todo/buyers" },
-          { label: `Open ${expense.ref ?? "the entry"}`, url: `/todo/expenses?open=${expense.id}` },
-        ],
+        links: [{ label: `Open ${expense.ref ?? "the entry"}`, url: open }],
         urgent: true,
-        open: "/todo/buyers",
+        open,
         tag: `bank-${expense.id}`,
       });
       return outcome("added", expense.ref, expense.id, [expense.id]);
@@ -282,7 +281,7 @@ export async function receiveBankText(raw: string, { dryRun = false } = {}): Pro
       title: `${money(c.amount)} from Leo added`,
       lines: [
         `From your bank's text of ${whenText(c)} (account ending ${accountEnd(c.account)}). ${expense.ref ?? "It"} goes to QuickBooks like the ones you type.`,
-        "Not from Leo? Tap to open it, then change who it's from or delete it.",
+        "Not from Leo? Tap to open it, then change who it's from or delete it. A buyer's payment: tap “From a buyer?” on it.",
       ],
       links: [{ label: `Open ${expense.ref ?? "the entry"}`, url: open }],
       urgent: true,

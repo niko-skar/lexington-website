@@ -1,6 +1,7 @@
 import "server-only";
 import { createHash, randomBytes } from "node:crypto";
 
+import { BUYER_MARK } from "@/lib/buyers/shared";
 import { areasWith } from "@/lib/quickbooks/books";
 import { cleanOrderLink, orderUsed } from "@/lib/orders/link";
 import { cleanAlreadyIn, orderCheckIns, orderOfPayment } from "@/lib/store/deliveriesServer";
@@ -65,6 +66,14 @@ export const FIELDS = `{
   "withId": withId,
   "moreReceipts": coalesce(moreReceipts[defined(asset)]{ "id": asset._ref, "url": asset->url, "type": asset->mimeType }, []),
   "moreLines": coalesce(moreLines[]{ material, qty, itemId, "toStore": coalesce(toStore, false), alreadyIn }, []),
+  "buyerPayment": buyerPayment{
+    buyerId,
+    key,
+    "name": *[_type == "buyerAccount" && _id == ^.buyerId][0].name,
+    "receipt": *[_type == "receipt" && buyerId == ^.buyerId && paymentKey == ^.key][0].number,
+    "emailedAt": *[_type == "receipt" && buyerId == ^.buyerId && paymentKey == ^.key][0].emailedAt,
+    "onPage": key in *[_type == "buyerAccount" && _id == ^.buyerId][0].payments[]._key
+  },
   createdAt,
   "createdBy": coalesce(createdBy, ""),
   "updatedAt": coalesce(updatedAt, sourceUpdatedAt, createdAt)
@@ -78,7 +87,8 @@ export async function listExpenses(): Promise<Expense[]> {
   );
 }
 
-async function getExpense(id: string): Promise<Expense | null> {
+/** One entry as the page shows it, or null. */
+export async function getExpense(id: string): Promise<Expense | null> {
   return getBuyersClient().fetch<Expense | null>(`*[_id == $id && _type == "siteExpense"][0] ${FIELDS}`, { id });
 }
 
@@ -403,8 +413,8 @@ export const totalWithExtras = (body: Record<string, unknown>): unknown => {
 export async function updateExpense(me: TodoMe, id: string, body: Record<string, unknown>): Promise<Expense> {
   if (!isId(EXPENSE_PREFIX, id)) throw new TodoError(404, "That entry isn't there any more.");
   const client = getBuyersClient();
-  const before = await client.fetch<{ receipt?: string; more: string[] | null; ref?: string; kind?: string; payday: boolean } | null>(
-    `*[_id == $id && _type == "siteExpense"][0]{ "receipt": receipt.asset._ref, "more": moreReceipts[].asset._ref, ref, "kind": coalesce(kind, "expense"), "payday": defined(payday) }`,
+  const before = await client.fetch<{ receipt?: string; more: string[] | null; ref?: string; kind?: string; payday: boolean; amount?: number; buyer: boolean } | null>(
+    `*[_id == $id && _type == "siteExpense"][0]{ "receipt": receipt.asset._ref, "more": moreReceipts[].asset._ref, ref, "kind": coalesce(kind, "expense"), "payday": defined(payday), amount, "buyer": defined(buyerPayment) }`,
     { id }
   );
   if (!before) throw new TodoError(404, "That entry isn't there any more.");
@@ -414,6 +424,12 @@ export async function updateExpense(me: TodoMe, id: string, body: Record<string,
   const more = body.moreReceiptIds === undefined ? (before.more ?? []) : cleanMoreReceipts(body.moreReceiptIds);
   if (more.length && !receiptId) throw new TodoError(400, "Add the receipt first, then the other photos.");
   const data = await fields(me, body, receiptId, id);
+  // A buyer's payment (lib/buyers/payments.ts) stays their money, that amount, in the books as theirs.
+  if (before.buyer) {
+    const what =
+      data.kind !== "inflow" ? "make it an expense" : Math.abs(data.amount - (before.amount ?? 0)) > 0.005 ? "change the amount" : !data.supplier.includes(BUYER_MARK) ? "take “(buyer)” out of From" : "";
+    if (what) throw new TodoError(409, `${before.ref ?? "This"} is a buyer's payment: tap “Take it off” on it first, then ${what}.`);
+  }
   // Switched between expense and money in: it takes a number from the other series.
   const ref = before.ref && before.kind === data.kind ? before.ref : await nextRef(data.kind);
   const set = { ...data, ref, updatedAt: new Date().toISOString(), updatedBy: me.name, ...(receiptId ? { receipt: receiptRef(receiptId) } : {}) };
@@ -438,6 +454,9 @@ export async function updateExpense(me: TodoMe, id: string, body: Record<string,
 export async function deleteExpense(id: string, { payday = false } = {}): Promise<void> {
   if (!isId(EXPENSE_PREFIX, id)) throw new TodoError(404, "That entry isn't there any more.");
   if (!payday && (await getBuyersClient().fetch<boolean>(`defined(*[_id == $id][0].payday)`, { id }))) throw new TodoError(409, FROM_PAYDAY);
+  // A buyer's payment: their receipt and their page show it, so it's untied first (lib/buyers/payments.ts).
+  const tied = await getBuyersClient().fetch<{ ref: string } | null>(`*[_id == $id && defined(buyerPayment)][0]{ "ref": coalesce(ref, "") }`, { id });
+  if (tied) throw new TodoError(409, `${tied.ref || "This"} is a buyer's payment: tap “Take it off” on it first, then delete it.`);
   const client = getBuyersClient();
   const before = await client.fetch<{
     receipt?: string;
