@@ -1,5 +1,7 @@
 import { PART_PAYMENT } from "@/lib/expenses/steel";
 
+import type { Review } from "./review";
+
 // Analysis (Niko, 7 Nov 2026: "Add a financial analysis tab under finance, and in there do your own analysis of how
 // its going. and put do your best to add up all the materials we've bought, like plywood, 2x4, etc. i want to see how
 // many pieces I've bought of everything"). Read from the same spending as the Spending tab (QuickBooks' transactions
@@ -164,7 +166,8 @@ const UNIT_WORDS: Record<string, string> = {
   pcs: String.raw`(?:pcs?|pieces?|boards?|sheets?|lengths?)\b`,
   bags: String.raw`bags?\b`,
   tons: String.raw`(?:tons?|tonnes?)\b`,
-  "m³": String.raw`(?:cbm|m3|m³|cubic)`,
+  // "16.5m cubic" too (a supplier's own words).
+  "m³": String.raw`(?:cbm|m3|m³|m\s?cubic|cubic)`,
   rolls: String.raw`(?:rolls?|pcs?)\b`,
   boxes: String.raw`(?:boxes|box|packets?)\b`,
   "truck loads": String.raw`(?:truck ?loads?|trucks?|trips?|loads?|tippers?)\b`,
@@ -183,6 +186,9 @@ export function countIn(text: string, m: Material, amount: number): number | nul
   if (lead && Math.abs(Number(lead[1].replace(/,/g, "")) - Math.abs(amount)) < 1) t = ` ${t.slice(lead[0].length)}`;
   const unit = UNIT_WORDS[m.unit];
   if (unit) {
+    // One delivery split over two lines ("concrete 50cbm ... split 18/32 (18 m3 of 50)"): this line's part only.
+    const share = new RegExp(String.raw`\(\s*(\d+(?:\.\d+)?)\s*${unit}\s+of\s+\d+(?:\.\d+)?\s*\)`, "i").exec(t);
+    if (share) return Number(share[1]);
     const found = [...t.matchAll(new RegExp(String.raw`(?<![\w.])${NUMBER}(?:\s*\+\s*(\d+(?:\.\d+)?))?\s*(?:more\s+|extra\s+)?${unit}`, "gi"))]
       // "3500 per truck", "11000 per ton": a price, not a count.
       .filter((x) => !/^\s*per\b/.test(t.slice(Math.max(0, (x.index ?? 0) - 5), x.index)))
@@ -209,6 +215,8 @@ export const isPartPayment = (text: string) => PART_PAYMENT.test(text);
 
 export interface MaterialBuy {
   entry: string;
+  /** EXP-0042, BILL-0007, or the supplier's invoice number: how the office finds it (null: none). */
+  ref: string | null;
   date: string;
   supplier: string;
   amount: number;
@@ -271,7 +279,7 @@ export function materialTally(lines: readonly CostLine[]): MaterialRow[] {
     const group = groupOf(line);
     if (!isMaterialGroup(group)) continue;
     const part = isPartPayment(line.text);
-    const base = { entry: line.entry, date: line.date, supplier: line.supplier, text: line.text, partOf: null };
+    const base = { entry: line.entry, ref: line.ref, date: line.date, supplier: line.supplier, text: line.text, partOf: null };
     if (line.typed?.length) {
       // The app's own: each material as typed, the money with the first.
       line.typed.forEach((t, i) => {
@@ -534,4 +542,6 @@ export interface AnalysisData {
   } | null;
   fetchedAt: string | null;
   connected: boolean;
+  /** Claude's written review at the top: the newest one kept (every Monday, lib/analysis/weekly.ts); null: none yet. */
+  review: Review | null;
 }

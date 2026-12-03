@@ -72,6 +72,10 @@
     {
       "path": "/api/cron/filings",
       "schedule": "5 7 * * *"
+    },
+    {
+      "path": "/api/cron/analysis-review",
+      "schedule": "0 6 * * 1"
     }
   ]
 }

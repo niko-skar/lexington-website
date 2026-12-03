@@ -1,12 +1,14 @@
 import "server-only";
 
 import { cashflowNow } from "@/lib/cashflow/server";
+import type { Forecast } from "@/lib/cashflow/shared";
 import { linesOf, type Expense } from "@/lib/expenses/shared";
 import { getBuyersClient } from "@/lib/sanity/buyersClient";
 import { ITEM_PREFIX } from "@/lib/site/ids";
 import { floorName } from "@/lib/spending/shared";
 import { spendingSources } from "@/lib/spending/server";
 import { ghanaDay } from "@/lib/store/shared";
+import { latestReview } from "./reviewStore";
 import {
   byGroup,
   byMonth,
@@ -30,13 +32,19 @@ import {
 const NOT_SAID = "Whole building / not said";
 
 export async function analysisData(): Promise<AnalysisData> {
-  const [src, units, outlook] = await Promise.all([
+  return (await analysisAndOutlook()).data;
+}
+
+/** The analysis, and the Cash flow tab's whole outlook it was worked out with (the weekly review is written from both). */
+export async function analysisAndOutlook(): Promise<{ data: AnalysisData; forecast: Forecast | null }> {
+  const [src, units, outlook, review] = await Promise.all([
     spendingSources(),
     getBuyersClient().fetch<{ id: string; unit: string | null }[]>(`*[_type == "storeItem" && string::startsWith(_id, $prefix)]{ "id": _id, unit }`, { prefix: ITEM_PREFIX }),
     cashflowNow().catch((error) => {
       console.error("[analysis] cash flow:", error instanceof Error ? error.message : error);
       return null;
     }),
+    latestReview(),
   ]);
   const unitOf = new Map(units.map((u) => [u.id, u.unit]));
   const typedOf = (x: Expense): TypedMaterial[] | null => {
@@ -126,7 +134,7 @@ export async function analysisData(): Promise<AnalysisData> {
     return row && trend ? [{ key, name: row.name, unit: row.unit, ...trend }] : [];
   });
   const forecast = outlook?.forecast;
-  return {
+  const data: AnalysisData = {
     today,
     spent: sum(lines.map((l) => l.amount)),
     first: lines.map((l) => l.date).sort()[0] ?? null,
@@ -159,5 +167,7 @@ export async function analysisData(): Promise<AnalysisData> {
       : null,
     fetchedAt: src.status.fetchedAt,
     connected: src.connected,
+    review,
   };
+  return { data, forecast: forecast ?? null };
 }

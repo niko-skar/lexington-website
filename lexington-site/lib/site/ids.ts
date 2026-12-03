@@ -38,6 +38,8 @@ export const STEEL_INSTALL_PREFIX = `steelinstall-${TAG}-`;
  */
 export const BILL_PREFIX = `bill-${TAG}-`;
 export const BILL_COUNTER_ID = `billcounter-${TAG}`;
+/** Claude's weekly review of the books on the Analysis tab (3 Dec 2026): one document per day written ("analysisreview-live-2026-12-07"). */
+export const ANALYSIS_REVIEW_PREFIX = `analysisreview-${TAG}-`;
 /** The company's suppliers as QuickBooks has them (its vendors), as last read (lib/quickbooks/vendors.ts). */
 export const QBO_VENDORS_ID = `qbovendors-${TAG}`;
 /** The company's QuickBooks classes and locations as last read (lib/quickbooks/booksCache.ts). */

@@ -2,8 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { NO_REVIEW, type Review as WrittenReview } from "@/lib/analysis/review";
 import { GROUPS, isMaterialGroup, type AnalysisData, type MaterialBuy, type MaterialRow } from "@/lib/analysis/shared";
-import { REVIEW } from "@/lib/analysis/review";
 import { money } from "@/lib/expenses/shared";
 import type { TodoMe } from "@/lib/todo/shared";
 import an from "./Analysis.module.css";
@@ -134,7 +134,11 @@ export function AnalysisApp({
                 </button>
               ))}
             </div>
-            {view === "review" ? <Review data={data} /> : <Materials data={data} onOpen={setOpen} />}
+            {view === "review" ? (
+              <Review data={data} onWritten={(review) => setData((d) => (d ? { ...d, review } : d))} onStale={() => void refresh()} />
+            ) : (
+              <Materials data={data} onOpen={setOpen} />
+            )}
           </>
         )}
       </main>
@@ -147,7 +151,31 @@ export function AnalysisApp({
 
 /* ---------- how it's going ---------- */
 
-function Review({ data }: { data: AnalysisData }) {
+function Review({ data, onWritten, onStale }: { data: AnalysisData; onWritten: (review: WrittenReview) => void; onStale: () => void }) {
+  // None kept yet (a new test site), or a copy the phone kept from before the weekly reviews: it says so.
+  const none = !data.review;
+  const review = data.review ?? NO_REVIEW;
+  // "Write a new one now" (3 Dec 2026): the same as Monday morning's, from the books as they are now.
+  const [writing, setWriting] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+  const writeNow = async () => {
+    if (writing) return;
+    setWriting(true);
+    setNote(null);
+    try {
+      const response = await fetch("/api/analysis", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "review" }) });
+      const body = (await response.json().catch(() => ({}))) as { review?: WrittenReview; error?: string };
+      if (response.ok && body.review) onWritten(body.review);
+      else {
+        setNote(body.error ?? "It couldn't be written. Check your signal and try again.");
+        if (response.status === 429) onStale();
+      }
+    } catch {
+      setNote("No signal: it couldn't be written. Try again in a moment.");
+    } finally {
+      setWriting(false);
+    }
+  };
   const totalGroups = data.groups.reduce((n, g) => n + g.amount, 0);
   const biggestGroup = Math.max(1, ...data.groups.map((g) => g.amount));
   const biggestFloor = Math.max(1, ...data.floors.map((f) => f.amount));
@@ -157,16 +185,26 @@ function Review({ data }: { data: AnalysisData }) {
   return (
     <>
       <section className={an.review} aria-label="Claude's review">
-        <p className={sp.cardName}>Claude&rsquo;s review · {day(REVIEW.date)}</p>
-        <ol className={an.points}>
-          {REVIEW.points.map((p) => (
+        <p className={sp.cardName}>Claude&rsquo;s review{none ? "" : ` · ${day(review.date)}`}</p>
+        <ol className={an.points} aria-busy={writing}>
+          {review.points.map((p) => (
             <li key={p.title}>
               <b>{p.title}</b>
               <span>{p.text}</span>
             </li>
           ))}
         </ol>
-        <p className={an.small}>Written from the books on {day(REVIEW.date)}. The numbers below update themselves.</p>
+        <p className={an.small}>
+          {none ? "" : `Written from the books on ${day(review.date)}. `}A new one comes every Monday morning; the numbers below update themselves.
+        </p>
+        <button type="button" className={styles.linkButton} onClick={() => void writeNow()} disabled={writing}>
+          {writing ? "Writing a new one… (about a minute)" : "Write a new one now"}
+        </button>
+        {note && (
+          <p className={an.small} role="alert">
+            {note}
+          </p>
+        )}
       </section>
 
       {(data.doubles.length > 0 || data.gaps.length > 0) && (
