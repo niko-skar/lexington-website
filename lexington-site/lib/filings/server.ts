@@ -4,12 +4,16 @@ import { randomBytes } from "node:crypto";
 
 import { notifyOwner } from "@/lib/alerts/notify";
 import { listBuyers } from "@/lib/buyers/payments";
+import type { BuyersData } from "@/lib/buyers/shared";
 import { listExpenses } from "@/lib/expenses/server";
-import type { Expense } from "@/lib/expenses/shared";
+import { paidOut, type Expense } from "@/lib/expenses/shared";
 import { getBuyersClient } from "@/lib/sanity/buyersClient";
 import { FILING_PREFIX, FILINGS_ID } from "@/lib/site/ids";
 import { ghanaDay } from "@/lib/store/shared";
 import { cleanText, TodoError } from "@/lib/todo/server";
+import { obj, readSettings, settingsFromJson, WHT_TYPES } from "./settings";
+import { buildMonthPack } from "./pack";
+import { buildWhtNote } from "./whtNote";
 import type { TodoMe } from "@/lib/todo/shared";
 import {
   addDays,
@@ -17,7 +21,6 @@ import {
   calendar,
   DAY_RE,
   daysBetween,
-  EMPTY_SETTINGS,
   MONTH_RE,
   recordKey,
   RECURRING,
@@ -35,6 +38,10 @@ import {
   type Sheet,
   type Staff,
   type WhtType,
+  type SupplierTax,
+  type WorkerTaxRules,
+  workerTaxRules,
+  whtLines,
   cleanCard,
   STAFF_CATEGORIES,
   type StaffCategory,
@@ -49,72 +56,10 @@ import {
 type Data = Record<string, unknown>;
 const REMINDERS_ID = `${FILINGS_ID}-reminders`;
 const FORMS: readonly FormKind[] = ["vat", "paye", "wht", "ssnit"];
-const WHT_TYPES: readonly WhtType[] = ["goods", "works", "services", "none"];
 const PERIOD_RE = /^\d{4}(-(0[1-9]|1[0-2]|Q[1-4]))?$/;
 const recordId = (rule: string, period: string) => `${FILING_PREFIX}${rule}--${period}`;
 
 /* ---------- reading ---------- */
-
-const obj = (v: unknown): Data => (v && typeof v === "object" && !Array.isArray(v) ? (v as Data) : {});
-
-/** The settings as stored, every field there and sound. */
-export function settingsFrom(raw: unknown): FilingSettings {
-  const r = obj(raw);
-  const day = (v: unknown) => (typeof v === "string" && DAY_RE.test(v) ? v : null);
-  const staff = Array.isArray(r.staff)
-    ? (r.staff as Data[])
-        .filter((x) => x && typeof x.id === "string" && typeof x.name === "string" && Number(x.salary) > 0 && typeof x.from === "string" && MONTH_RE.test(x.from))
-        .map((x) => ({
-          id: String(x.id),
-          name: String(x.name),
-          category: (STAFF_CATEGORIES as readonly string[]).includes(String(x.category)) ? (x.category as StaffCategory) : "Juniors",
-          card: typeof x.card === "string" && x.card ? x.card : null,
-          salary: Number(x.salary),
-          ssnit: x.ssnit === true,
-          from: String(x.from),
-          until: typeof x.until === "string" && MONTH_RE.test(x.until) ? x.until : null,
-        }))
-    : [];
-  const c = obj(r.company);
-  return {
-    company: typeof c.name === "string" && c.name ? { name: String(c.name), regNo: String(c.regNo ?? ""), tin: String(c.tin ?? ""), incorporated: day(c.incorporated) ?? "2026-11-17", address: String(c.address ?? ""), auditor: String(c.auditor ?? "") } : null,
-    vatFrom: day(r.vatFrom),
-    payFrom: typeof r.payFrom === "string" && MONTH_RE.test(r.payFrom) ? r.payFrom : null,
-    dpcFrom: day(r.dpcFrom),
-    staff,
-    suppliers: Object.fromEntries(
-      Object.entries(obj(r.suppliers)).map(([k, v]) => {
-        const x = obj(v);
-        return [k, { ...(WHT_TYPES.includes(x.type as WhtType) ? { type: x.type as WhtType } : {}), ...(typeof x.tin === "string" && x.tin ? { tin: x.tin } : {}) }];
-      })
-    ),
-    vatBuyers: Object.fromEntries(Object.entries(obj(r.vatBuyers)).filter(([, v]) => typeof v === "boolean")) as Record<string, boolean>,
-    rates: Object.fromEntries(Object.entries(obj(r.rates)).filter(([, v]) => typeof v === "number" && v > 0)) as Record<string, number>,
-    workers: Object.fromEntries(
-      Object.entries(obj(r.workers))
-        .map(([k, v]) => [k, obj(v)] as const)
-        .filter(([, v]) => typeof v.card === "string" && v.card)
-        .map(([k, v]) => [k, { card: String(v.card) }])
-    ),
-    setup: Object.fromEntries(
-      Object.entries(obj(r.setup))
-        .map(([k, v]) => [k, obj(v)] as const)
-        .filter(([k, v]) => SETUP.some((s) => s.id === k) && typeof v.at === "string")
-        .map(([k, v]) => [k, { at: String(v.at), by: String(v.by ?? ""), note: typeof v.note === "string" && v.note ? v.note : null }])
-    ),
-  };
-}
-
-async function readSettings(): Promise<{ settings: FilingSettings; rev: string | null }> {
-  const doc = await getBuyersClient().fetch<{ json?: string; _rev?: string } | null>(`*[_id == $id][0]{ json, _rev }`, { id: FILINGS_ID });
-  let raw: unknown = null;
-  try {
-    raw = doc?.json ? JSON.parse(doc.json) : null;
-  } catch {
-    raw = null;
-  }
-  return { settings: raw ? settingsFrom(raw) : { ...EMPTY_SETTINGS }, rev: doc?._rev ?? null };
-}
 
 /** Changes the settings: read, change, save against the revision read (tried again if another save got there first). */
 async function changeSettings(change: (s: FilingSettings) => FilingSettings, by: string): Promise<FilingSettings> {
@@ -135,12 +80,12 @@ async function changeSettings(change: (s: FilingSettings) => FilingSettings, by:
   throw new TodoError(409, "Someone else was saving at the same moment. Try again.");
 }
 
+const RECORDS = `*[_type == "filingRecord" && string::startsWith(_id, $prefix)][0...2000]{ rule, period, status, on, ref, paid, note, by, at }`;
+const recordsFrom = (rows: FilingRecord[]): Record<string, FilingRecord> =>
+  Object.fromEntries(rows.filter((r) => r.rule && r.period).map((r) => [recordKey(r.rule, r.period), { ...r, ref: r.ref ?? null, paid: r.paid ?? null, note: r.note ?? null }]));
+
 async function readRecords(): Promise<Record<string, FilingRecord>> {
-  const rows = await getBuyersClient().fetch<FilingRecord[]>(
-    `*[_type == "filingRecord" && string::startsWith(_id, $prefix)][0...2000]{ rule, period, status, on, ref, paid, note, by, at }`,
-    { prefix: FILING_PREFIX }
-  );
-  return Object.fromEntries(rows.filter((r) => r.rule && r.period).map((r) => [recordKey(r.rule, r.period), { ...r, ref: r.ref ?? null, paid: r.paid ?? null, note: r.note ?? null }]));
+  return recordsFrom(await getBuyersClient().fetch<FilingRecord[]>(RECORDS, { prefix: FILING_PREFIX }));
 }
 
 const formExpense = (x: Expense): FormExpense => ({
@@ -156,13 +101,33 @@ const formExpense = (x: Expense): FormExpense => ({
   category: x.category ?? null,
   costClass: x.costClass?.name ?? null,
   receipt: !!x.receiptId,
-  wages: x.payday && x.payday.kind === "workers" ? x.payday.lines.map((l) => ({ id: l.id, name: l.name, amount: l.amount, at: l.at })) : null,
+  taxKept: x.taxKept ?? null,
+  wages:
+    x.payday && x.payday.kind === "workers"
+      ? x.payday.lines.map((l) => ({ id: l.id, name: l.name, amount: l.amount, tax: l.tax ?? 0, ssnit: l.ssnit ?? 0, at: l.at, ...(l.employee ? { employee: true } : {}) }))
+      : null,
   machines: x.payday?.kind === "machines",
+  taxPaid: x.taxPaid ?? null,
 });
+
+/** What the expenses typed as tax payments paid towards each return ("wht|2027-01"). */
+function paidTowards(expenses: readonly Pick<Expense, "kind" | "taxPaid" | "amount" | "taxKept">[]): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const x of expenses) {
+    if (x.kind === "inflow" || !x.taxPaid) continue;
+    const key = `${x.taxPaid.form}|${x.taxPaid.month}`;
+    out.set(key, Math.round(((out.get(key) ?? 0) + paidOut(x)) * 100) / 100);
+  }
+  return out;
+}
 
 /** What the figures are worked out from: the expenses (money out only) and the buyers' payments. */
 async function formInputs(): Promise<FormInputs> {
   const [expenses, buyers] = await Promise.all([listExpenses(), listBuyers().catch(() => ({ buyers: [], lastRate: null }))]);
+  return formInputsFrom(expenses, buyers);
+}
+
+function formInputsFrom(expenses: readonly Expense[], buyers: Pick<BuyersData, "buyers" | "lastRate">): FormInputs {
   return {
     expenses: expenses.filter((x) => x.kind !== "inflow").map(formExpense),
     buyers: buyers.buyers.map(
@@ -170,7 +135,7 @@ async function formInputs(): Promise<FormInputs> {
         id: b.id,
         name: b.name,
         unit: b.unit,
-        payments: b.payments.map((p) => ({ key: p.key, amount: p.amount, currency: p.currency, exchangeRate: p.exchangeRate, date: p.date, method: p.method, receipt: p.receipt })),
+        payments: b.payments.map((p) => ({ key: p.key, amount: p.amount, currency: p.currency, exchangeRate: p.exchangeRate, date: p.date, method: p.method, receipt: p.receipt, evat: p.evat ?? null })),
       })
     ),
     lastRate: buyers.lastRate ?? null,
@@ -215,6 +180,76 @@ export async function filingsPage(): Promise<FilingsPage> {
   };
 }
 
+/** A supplier's statement of the tax kept back from them in a month (the WHT sheet's "Statement"): the PDF and its name. */
+export async function whtNoteFor(month: unknown, supplier: unknown, kind: unknown): Promise<{ pdf: Uint8Array; name: string }> {
+  if (typeof month !== "string" || !MONTH_RE.test(month)) throw new TodoError(400, "Pick a month.");
+  if (typeof supplier !== "string" || !supplier) throw new TodoError(404, "That supplier isn't known.");
+  const [{ settings }, inputs, records] = await Promise.all([readSettings(), formInputs(), readRecords()]);
+  const line = whtLines(month, inputs, settings).lines.find((l) => l.key === supplier && (!kind || l.type === kind) && l.kept > 0);
+  if (!line) throw new TodoError(404, "No tax was kept back from them that month.");
+  const filed = records[recordKey("wht", month)];
+  const pdf = await buildWhtNote({ month, company: settings.company, line, filed: filed?.status === "filed" ? { on: filed.on, ref: filed.ref } : null, issuedOn: ghanaDay() });
+  const safe = line.name.replace(/[\\/:*?"<>|]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 50);
+  return { pdf, name: `WHT ${month} ${safe}.pdf` };
+}
+
+/**
+ * The returns not filed yet up to this month's (from their start: the switch-over, the VAT date), each with what it
+ * pays (the sheet's "To pay") and the day it's due: the cash flow counts them going out (lib/cashflow/shared.ts).
+ * The tax kept back from suppliers and workers stays in the bank until then, so it's counted here, not when they're paid.
+ */
+export async function taxesDue(expenses: readonly Expense[], buyers: Pick<BuyersData, "buyers" | "lastRate">, today: string): Promise<Array<{ key: string; what: string; by: string; amount: number; to: string }>> {
+  // The settings and the returns filed in one call (the cash flow and the home page's tile ask often).
+  const raw = await getBuyersClient().fetch<{ json: string | null; records: FilingRecord[] }>(`{ "json": *[_id == $id][0].json, "records": ${RECORDS} }`, { id: FILINGS_ID, prefix: FILING_PREFIX });
+  const settings = settingsFromJson(raw.json);
+  const records = recordsFrom(raw.records ?? []);
+  const inputs = formInputsFrom(expenses.filter((x) => x.kind !== "inflow"), buyers);
+  const paid = paidTowards(expenses);
+  const month = today.slice(0, 7);
+  const out: Array<{ key: string; what: string; by: string; amount: number; to: string }> = [];
+  for (const i of calendar(settings, records, today)) {
+    if (!i.form || i.record || i.period > month) continue;
+    const sheet = sheetFor(i.form, i.period, inputs, settings);
+    if (sheet.practice || !sheet.pay || !(sheet.pay.amount > 0)) continue;
+    // Paid already (typed in the expenses as a tax payment, not yet marked filed): only what's left of it is still to go.
+    const left = Math.round((sheet.pay.amount - (paid.get(`${i.form}|${i.period}`) ?? 0)) * 100) / 100;
+    if (left < 0.5) continue;
+    out.push({ key: i.key, what: i.title, by: i.by, amount: left, to: sheet.pay.to });
+  }
+  return out;
+}
+
+/** A month's month-end pack (lib/filings/pack.ts): the PDF and its name. Any month up to this one. */
+export async function monthPackFor(month: unknown): Promise<{ pdf: Uint8Array; name: string }> {
+  if (typeof month !== "string" || !MONTH_RE.test(month)) throw new TodoError(400, "Pick a month.");
+  const today = ghanaDay();
+  if (month > today.slice(0, 7)) throw new TodoError(400, "That month hasn't started yet.");
+  const [{ settings }, expenses, buyers, records] = await Promise.all([readSettings(), listExpenses(), listBuyers().catch(() => ({ buyers: [], lastRate: null })), readRecords()]);
+  const inputs = formInputsFrom(expenses, buyers);
+  // Every return of the month, filed long ago or not (ten years back).
+  const items = calendar(settings, records, today, 400, 3660);
+  const paid = paidTowards(expenses);
+  const returns = FORMS.map((form) => ({
+    form,
+    sheet: sheetFor(form, month, inputs, settings),
+    item: items.find((i) => i.form === form && i.period === month) ?? null,
+    paid: paid.get(`${form}|${month}`) ?? 0,
+  }));
+  const pdf = await buildMonthPack({ month, company: settings.company, today, returns });
+  return { pdf, name: `Month-end pack ${month}.pdf` };
+}
+
+/** The switch-over month and each supplier's WHT kind and TIN, for the expense form's "Tax to keep back". */
+export async function supplierTax(): Promise<SupplierTax> {
+  const { settings } = await readSettings();
+  return { payFrom: settings.payFrom, suppliers: settings.suppliers };
+}
+
+/** From which pay week Payday keeps the workers' tax back, and this month's PAYE bands for employees (Payday's page gets it at login). */
+export async function payTaxRules(): Promise<WorkerTaxRules> {
+  return workerTaxRules((await readSettings()).settings, ghanaDay().slice(0, 7));
+}
+
 /** One return's figures, for any month (a month before the start shows as practice). */
 export async function filingSheet(form: unknown, period: unknown): Promise<{ sheet: Sheet; company: Company | null }> {
   if (!FORMS.includes(form as FormKind)) throw new TodoError(400, "That return isn't known.");
@@ -244,7 +279,7 @@ function cleanAmount(value: unknown, message: string, max = 100_000_000): number
 
 /**
  *   { action: "company", company: { name, regNo, tin, incorporated, address, auditor } }
- *   { action: "dates", vatFrom?, payFrom?, dpcFrom? }          the day VAT starts, the first month the company pays the site, the DPC day
+ *   { action: "dates", vatFrom?, payFrom?, workersSsnitFrom?, dpcFrom? }   the day VAT starts, the switch-over month, Payday's workers on SSNIT from, the DPC day
  *   { action: "setup", id, done, note? }                       a one-off task done (or not)
  *   { action: "filed", rule, period, status, on, ref?, paid?, note? }
  *   { action: "unfiled", rule, period }
@@ -252,7 +287,7 @@ function cleanAmount(value: unknown, message: string, max = 100_000_000): number
  *   { action: "supplier", key, type, tin }                     a supplier's WHT kind (null: the guess) and TIN
  *   { action: "buyer", id, vat }                               this buyer's payments carry the company's VAT (null: the default)
  *   { action: "rate", key, rate }                              GH₵ for one US$ on a dollar payment's day
- *   { action: "worker", id, card }                             a Payday worker's Ghana Card number (null: take it off)
+ *   { action: "worker", id, card, noCard? }                    a Payday worker's Ghana Card number (null: take it off), or that they have none
  */
 export async function changeFilings(me: TodoMe, body: Data): Promise<void> {
   const by = me.name;
@@ -276,11 +311,22 @@ export async function changeFilings(me: TodoMe, body: Data): Promise<void> {
   }
   if (body.action === "dates") {
     const vatFrom = cleanDay(body.vatFrom, "Pick the day the company's VAT starts.");
-    const payFrom = cleanMonth(body.payFrom, "Pick the first month the company pays the site.");
+    const payFrom = cleanMonth(body.payFrom, "Pick the switch-over month.");
+    const workersSsnitFrom = cleanMonth(body.workersSsnitFrom, "Pick the month the workers start on SSNIT, or leave it empty.");
     const dpcFrom = cleanDay(body.dpcFrom, "Pick the day the company registered with the Data Protection Commission.");
     if (vatFrom && vatFrom < "2026-11-17") throw new TodoError(400, "The company's VAT can't start before the company (17 Nov 2026).");
     if (payFrom && payFrom < "2026-11") throw new TodoError(400, "The company started in November 2026.");
-    await changeSettings((s) => ({ ...s, ...(body.vatFrom !== undefined ? { vatFrom } : {}), ...(body.payFrom !== undefined ? { payFrom } : {}), ...(body.dpcFrom !== undefined ? { dpcFrom } : {}) }), by);
+    await changeSettings((s) => {
+      const next = {
+        ...s,
+        ...(body.vatFrom !== undefined ? { vatFrom } : {}),
+        ...(body.payFrom !== undefined ? { payFrom } : {}),
+        ...(body.workersSsnitFrom !== undefined ? { workersSsnitFrom } : {}),
+        ...(body.dpcFrom !== undefined ? { dpcFrom } : {}),
+      };
+      if (next.workersSsnitFrom && (!next.payFrom || next.workersSsnitFrom < next.payFrom)) throw new TodoError(400, "The workers' SSNIT can't start before the switch-over.");
+      return next;
+    }, by);
     return;
   }
   if (body.action === "setup") {
@@ -342,15 +388,17 @@ export async function changeFilings(me: TodoMe, body: Data): Promise<void> {
     return;
   }
   if (body.action === "worker") {
-    // A Payday worker's Ghana Card number (GRA's PAYE return lists every worker by it).
+    // A Payday worker's Ghana Card number (GRA's PAYE return lists every worker by it), or that they have none.
     if (typeof body.id !== "string" || !/^[A-Za-z0-9_-]{1,60}$/.test(body.id) || body.id === "typed") throw new TodoError(404, "That worker isn't known.");
     const id = body.id;
     const typed = cleanText(body.card, 20, "Ghana Card number");
     const card = typed ? cleanCard(typed) : null;
     if (typed && !card) throw new TodoError(400, "A Ghana Card number looks like GHA-123456789-0.");
+    const noCard = !card && body.noCard === true;
     await changeSettings((s) => {
       const workers = { ...s.workers };
       if (card) workers[id] = { card };
+      else if (noCard) workers[id] = { noCard: true };
       else delete workers[id];
       return { ...s, workers };
     }, by);

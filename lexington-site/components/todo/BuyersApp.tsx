@@ -2,7 +2,27 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { BUYER_METHODS, isEmail, MAX_NOTE, paymentText, usd, type BuyerMethod, type BuyerRow, type BuyersData } from "@/lib/buyers/shared";
+import {
+  BUYER_METHODS,
+  cleanEvat,
+  isEmail,
+  KYC_ID_TYPES,
+  KYC_SOURCES,
+  kycIdLabel,
+  kycSourceLabel,
+  MAX_ID_NUMBER,
+  MAX_KYC_NOTE,
+  MAX_NOTE,
+  paymentText,
+  usd,
+  type BuyerMethod,
+  type BuyerRow,
+  type BuyersData,
+  type BuyersTax,
+  type KycIdType,
+  type KycSource,
+} from "@/lib/buyers/shared";
+import { paymentHasVat } from "@/lib/filings/shared";
 import type { TodoMe } from "@/lib/todo/shared";
 import { AccessSheet } from "./AccessSheet";
 import b from "./Buyers.module.css";
@@ -18,6 +38,8 @@ import styles from "./Todo.module.css";
 type ToastData = { text: string; tone?: "error" };
 const todayGhana = () => new Date().toISOString().slice(0, 10);
 const methodLabel = (m: string | null) => BUYER_METHODS.find((x) => x.value === m)?.label ?? (m ? m : "—");
+const longDay = (iso: string) => new Date(`${iso}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+type Emailed = { ok: true; to: string } | { ok: false; error: string; noEmail?: boolean };
 
 export function BuyersApp({
   me,
@@ -40,6 +62,8 @@ export function BuyersApp({
   const [offline, setOffline] = useState(startedOffline);
   const [signedOut, setSignedOut] = useState(false);
   const [paying, setPaying] = useState<BuyerRow | null>(null);
+  const [evatFor, setEvatFor] = useState<{ buyer: BuyerRow; paymentKey: string; evat: string | null; receipt: string | null } | null>(null);
+  const [kycFor, setKycFor] = useState<BuyerRow | null>(null);
   const [open, setOpen] = useState<string | null>(null);
   const [toast, setToast] = useState<ToastData | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -87,6 +111,9 @@ export function BuyersApp({
   }, [active, refresh]);
 
   const totals = data.buyers.reduce((t, x) => ({ paid: t.paid + x.paidUSD, price: t.price + x.priceUSD }), { paid: 0, price: 0 });
+  // From the switch-over every buyer paying needs their ID and source of money written down (lib/buyers/shared.ts).
+  const from = data.tax?.from ?? null;
+  const kycDue = (x: BuyerRow) => !!from && x.payments.some((p) => !!p.date && p.date >= from);
 
   return (
     <>
@@ -140,6 +167,23 @@ export function BuyersApp({
                     {last.emailedAt ? " emailed ✓" : last.receipt && !last.noEmail ? " not emailed yet" : ""}
                   </p>
                 )}
+                {x.kyc ? (
+                  <p className={b.line}>
+                    {kycIdLabel(x.kyc.idType)} {x.kyc.idNumber} · money from {kycSourceLabel(x.kyc.source).toLowerCase()}
+                    {x.kyc.note ? ` (${x.kyc.note})` : ""}{" "}
+                    <button type="button" className={b.link} onClick={() => setKycFor(x)}>
+                      Change
+                    </button>
+                  </p>
+                ) : (
+                  <p className={kycDue(x) ? b.warn : b.muted}>
+                    Their ID and where the money comes from aren&rsquo;t written down yet{kycDue(x) ? ` (needed from ${longDay(from!)})` : ""}.{" "}
+                    <button type="button" className={b.link} onClick={() => setKycFor(x)}>
+                      Add them
+                    </button>
+                  </p>
+                )}
+                {x.payments.some((p) => p.vat && !p.evat) && <p className={b.warn}>{x.payments.filter((p) => p.vat && !p.evat).length === 1 ? "A payment has" : "Some payments have"} no E-VAT invoice number yet: open Payments.</p>}
                 <div className={b.buttons}>
                   <button type="button" className={b.pay} onClick={() => setPaying(x)}>
                     Log a payment
@@ -178,6 +222,14 @@ export function BuyersApp({
                               ? " · no email: open it and send it yourself"
                               : ""}
                         </span>
+                        {p.vat && (
+                          <span className={p.evat ? b.receipt : b.warnSmall}>
+                            {p.evat ? `E-VAT invoice ${p.evat}` : "No E-VAT invoice number yet"}{" "}
+                            <button type="button" className={b.link} onClick={() => setEvatFor({ buyer: x, paymentKey: p.key, evat: p.evat, receipt: p.receipt })}>
+                              {p.evat ? "Change" : "Add it"}
+                            </button>
+                          </span>
+                        )}
                       </li>
                     ))}
                   </ul>
@@ -193,14 +245,16 @@ export function BuyersApp({
         <PaymentSheet
           buyer={paying}
           lastRate={data.lastRate}
+          tax={data.tax}
           onClose={() => setPaying(null)}
-          onSaved={(next, receipt, emailed, tiedRef) => {
+          onSaved={(next, receipt, emailed, tiedRef, needsKyc) => {
             localAt.current = Date.now();
             setData(next);
             setPaying(null);
             setOpen(paying.id);
-            // The money in the bank's text made for it is this payment now (lib/buyers/payments.ts).
-            const tied = tiedRef ? ` ${tiedRef} in the expenses is this payment.` : "";
+            // The money in the bank's text made for it is this payment now (lib/buyers/payments.ts), and from the
+            // switch-over: their ID and source of money, when they aren't written down.
+            const tied = `${tiedRef ? ` ${tiedRef} in the expenses is this payment.` : ""}${needsKyc ? " Write down their ID and where the money comes from." : ""}`;
             showToast(
               emailed.ok
                 ? { text: `${receipt ?? "The receipt"} emailed to ${paying.name} (${emailed.to}); it's on their buyer page too.${tied}` }
@@ -212,6 +266,30 @@ export function BuyersApp({
         />
       )}
 
+      {evatFor && (
+        <EvatSheet
+          {...evatFor}
+          onClose={() => setEvatFor(null)}
+          onSaved={(next, evat) => {
+            localAt.current = Date.now();
+            setData(next);
+            setEvatFor(null);
+            showToast({ text: evat ? `E-VAT invoice ${evat} is on ${evatFor.receipt ?? "the receipt"} now.` : "The E-VAT number is off the receipt." });
+          }}
+        />
+      )}
+      {kycFor && (
+        <KycSheet
+          buyer={kycFor}
+          onClose={() => setKycFor(null)}
+          onSaved={(next) => {
+            localAt.current = Date.now();
+            setData(next);
+            setKycFor(null);
+            showToast({ text: `${kycFor.name}'s ID and source of money are written down.` });
+          }}
+        />
+      )}
       {menuOpen && <SiteMenu me={me} onClose={() => setMenuOpen(false)} onRefresh={() => void refresh()} onLogins={() => setAccessOpen(true)} />}
       {accessOpen && <AccessSheet onClose={() => setAccessOpen(false)} />}
       {toast && (
@@ -228,13 +306,15 @@ export function BuyersApp({
 function PaymentSheet({
   buyer,
   lastRate,
+  tax,
   onClose,
   onSaved,
 }: {
   buyer: BuyerRow;
   lastRate: number | null;
+  tax: BuyersTax | undefined;
   onClose: () => void;
-  onSaved: (data: BuyersData, receipt: string | null, emailed: { ok: true; to: string } | { ok: false; error: string; noEmail?: boolean }, tiedRef: string | null) => void;
+  onSaved: (data: BuyersData, receipt: string | null, emailed: Emailed, tiedRef: string | null, needsKyc: boolean) => void;
 }) {
   // A buyer with a username and no email: the receipt is made and kept for the office to send.
   const hasEmail = isEmail(buyer.email);
@@ -245,29 +325,36 @@ function PaymentSheet({
   const [date, setDate] = useState(todayGhana());
   const [method, setMethod] = useState<BuyerMethod>((previous?.method as BuyerMethod) ?? "bank-transfer");
   const [note, setNote] = useState("");
+  const [evat, setEvat] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
   const value = Number(amount.replace(/,/g, ""));
   const r = Number(rate.replace(/,/g, ""));
   const inUsd = currency === "USD" ? value : r > 0 ? value / r : null;
+  // From the switch-over: no cash (the money goes through the company's bank), and from the VAT date 1/6 of it is tax.
+  const noCash = !!tax?.from && date >= tax.from;
+  const payBy: BuyerMethod = noCash && method === "cash" ? "bank-transfer" : method;
+  const vatOn = !!tax && paymentHasVat({ id: buyer.id, payments: [...buyer.payments, { date }] }, date, tax);
 
   const save = async () => {
     if (!(value > 0)) return setError("Type the amount paid.");
     if (currency === "GHS" && !(r > 1)) return setError("Type the rate used: cedis per US dollar that day.");
+    if (vatOn && cleanEvat(evat) === undefined) return setError("The E-VAT invoice number is letters and figures (and - / .) only.");
     setSaving(true);
     setError("");
     try {
-      const result = await send<BuyersData & { receipt: string | null; emailed: { ok: true; to: string } | { ok: false; error: string; noEmail?: boolean }; tiedRef?: string | null }>("/api/buyers", "POST", {
+      const result = await send<BuyersData & { receipt: string | null; emailed: Emailed; tiedRef?: string | null; needsKyc?: boolean }>("/api/buyers", "POST", {
         buyerId: buyer.id,
         amount: value,
         currency,
         exchangeRate: currency === "GHS" ? r : undefined,
         date,
-        method,
+        method: payBy,
         note: note.trim(),
+        ...(vatOn && evat.trim() ? { evat: evat.trim() } : {}),
       });
-      onSaved({ buyers: result.buyers, lastRate: result.lastRate }, result.receipt, result.emailed, result.tiedRef ?? null);
+      onSaved({ buyers: result.buyers, lastRate: result.lastRate, tax: result.tax ?? tax }, result.receipt, result.emailed, result.tiedRef ?? null, result.needsKyc === true);
     } catch (e) {
       setError(errorText(e));
       setSaving(false);
@@ -309,12 +396,26 @@ function PaymentSheet({
         <input id="bp-date" className={styles.input} type="date" value={date} max={todayGhana()} onChange={(e) => e.target.value && setDate(e.target.value)} disabled={saving} />
         <span className={styles.label}>Paid by</span>
         <div className={styles.chips}>
-          {BUYER_METHODS.map((m) => (
-            <button key={m.value} type="button" className={method === m.value ? styles.chipOn : styles.chip} aria-pressed={method === m.value} onClick={() => setMethod(m.value)} disabled={saving}>
+          {BUYER_METHODS.filter((m) => !(noCash && m.value === "cash")).map((m) => (
+            <button key={m.value} type="button" className={payBy === m.value ? styles.chipOn : styles.chip} aria-pressed={payBy === m.value} onClick={() => setMethod(m.value)} disabled={saving}>
               {m.label}
             </button>
           ))}
         </div>
+        {noCash && <p className={styles.sheetNote}>No cash from {longDay(tax!.from!)}: buyers pay into the company&rsquo;s bank account. If they bring cash, have them pay it in at the bank first.</p>}
+        {vatOn && value > 0 && (
+          <p className={styles.sheetNote}>
+            It carries the company&rsquo;s VAT: {paymentText({ amount: Math.round((value / 6) * 100) / 100, currency })} of it is VAT, NHIL and GETFund. Issue its E-VAT invoice on GRA&rsquo;s system.
+          </p>
+        )}
+        {vatOn && (
+          <>
+            <label className={styles.label} htmlFor="bp-evat">
+              E-VAT invoice number (if it&rsquo;s issued already)
+            </label>
+            <input id="bp-evat" className={styles.input} value={evat} onChange={(e) => setEvat(e.target.value)} maxLength={40} placeholder="Add it later in Payments if not" disabled={saving} />
+          </>
+        )}
         <label className={styles.label} htmlFor="bp-note">
           Note on the receipt (optional)
         </label>
@@ -338,6 +439,160 @@ function PaymentSheet({
           </button>
           <button type="button" className={styles.sheetSave} onClick={() => void save()} disabled={saving}>
             {saving ? (hasEmail ? "Saving and emailing…" : "Saving…") : hasEmail ? "Save and email the receipt" : "Save and make the receipt"}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ---------- a payment's E-VAT invoice number ---------- */
+
+function EvatSheet({
+  buyer,
+  paymentKey,
+  evat: current,
+  receipt,
+  onClose,
+  onSaved,
+}: {
+  buyer: BuyerRow;
+  paymentKey: string;
+  evat: string | null;
+  receipt: string | null;
+  onClose: () => void;
+  onSaved: (data: BuyersData, evat: string | null) => void;
+}) {
+  const [evat, setEvat] = useState(current ?? "");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const payment = buyer.payments.find((p) => p.key === paymentKey);
+
+  const save = async (value: string) => {
+    const clean = cleanEvat(value);
+    if (clean === undefined) return setError("The E-VAT invoice number is letters and figures (and - / .) only.");
+    if (clean === null && !current) return setError("Type the E-VAT invoice number.");
+    setSaving(true);
+    setError("");
+    try {
+      const next = await send<BuyersData>("/api/buyers", "POST", { action: "evat", buyerId: buyer.id, key: paymentKey, evat: clean ?? "" });
+      onSaved(next, clean);
+    } catch (e) {
+      setError(errorText(e));
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className={styles.sheetBackdrop}>
+      <div className={styles.sheet} role="dialog" aria-label="E-VAT invoice number">
+        <h2 className={styles.sheetTitle}>E-VAT invoice</h2>
+        <p className={styles.sheetNote}>
+          {buyer.name}
+          {payment ? ` · ${paymentText(payment)}${payment.date ? ` on ${niceDate(payment.date)}` : ""}` : ""}
+          {receipt ? ` · ${receipt}` : ""}. Issue the invoice on GRA&rsquo;s E-VAT system, then type its number: it shows on the receipt.
+        </p>
+        <label className={styles.label} htmlFor="ev-number">
+          E-VAT invoice number
+        </label>
+        <input id="ev-number" className={styles.input} value={evat} onChange={(e) => setEvat(e.target.value)} maxLength={40} disabled={saving} autoFocus />
+        {error && <p className={styles.sheetError}>{error}</p>}
+        <div className={styles.sheetButtons}>
+          <button type="button" className={styles.sheetCancel} onClick={current ? () => void save("") : onClose} disabled={saving}>
+            {current ? "Take it off" : "Cancel"}
+          </button>
+          <button type="button" className={styles.sheetSave} onClick={() => void save(evat)} disabled={saving}>
+            {saving ? "Saving…" : "Save"}
+          </button>
+        </div>
+        {current && (
+          <button type="button" className={b.link} onClick={onClose} disabled={saving}>
+            Close without changing it
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/* ---------- a buyer's ID and source of money ---------- */
+
+function KycSheet({ buyer, onClose, onSaved }: { buyer: BuyerRow; onClose: () => void; onSaved: (data: BuyersData) => void }) {
+  const [idType, setIdType] = useState<KycIdType | null>(buyer.kyc?.idType ?? null);
+  const [idNumber, setIdNumber] = useState(buyer.kyc?.idNumber ?? "");
+  const [source, setSource] = useState<KycSource | null>(buyer.kyc?.source ?? null);
+  const [note, setNote] = useState(buyer.kyc?.note ?? "");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+
+  const save = async () => {
+    if (!idType) return setError("Pick the kind of ID.");
+    if (!idNumber.trim()) return setError("Type the number on their ID.");
+    if (!source) return setError("Pick where the money comes from.");
+    if (source === "other" && !note.trim()) return setError("Say where the money comes from.");
+    setSaving(true);
+    setError("");
+    try {
+      onSaved(await send<BuyersData>("/api/buyers", "POST", { action: "kyc", buyerId: buyer.id, idType, idNumber: idNumber.trim(), source, note: note.trim() }));
+    } catch (e) {
+      setError(errorText(e));
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className={styles.sheetBackdrop}>
+      <div className={styles.sheet} role="dialog" aria-label="ID and source of money">
+        <h2 className={styles.sheetTitle}>{buyer.name}: ID and money</h2>
+        <p className={styles.sheetNote}>
+          Once for each buyer: the ID you&rsquo;ve seen, and where the money for the home comes from. The anti-money-laundering rules ask it of property sellers. Only the office sees it, never their buyer page.
+        </p>
+        <span className={styles.label}>ID seen</span>
+        <div className={styles.chips}>
+          {KYC_ID_TYPES.map((t) => (
+            <button key={t.value} type="button" className={idType === t.value ? styles.chipOn : styles.chip} aria-pressed={idType === t.value} onClick={() => setIdType(t.value)} disabled={saving}>
+              {t.label}
+            </button>
+          ))}
+        </div>
+        <label className={styles.label} htmlFor="kyc-number">
+          Number on it
+        </label>
+        <input
+          id="kyc-number"
+          className={styles.input}
+          value={idNumber}
+          onChange={(e) => setIdNumber(e.target.value)}
+          maxLength={MAX_ID_NUMBER}
+          placeholder={idType === "ghana-card" ? "GHA-123456789-0" : ""}
+          autoCapitalize="characters"
+          disabled={saving}
+        />
+        <span className={styles.label}>The money comes from</span>
+        <div className={styles.chips}>
+          {KYC_SOURCES.map((t) => (
+            <button key={t.value} type="button" className={source === t.value ? styles.chipOn : styles.chip} aria-pressed={source === t.value} onClick={() => setSource(t.value)} disabled={saving}>
+              {t.label}
+            </button>
+          ))}
+        </div>
+        <label className={styles.label} htmlFor="kyc-note">
+          {source === "other" ? "Where from" : "More about it (optional)"}
+        </label>
+        <input id="kyc-note" className={styles.input} value={note} onChange={(e) => setNote(e.target.value)} maxLength={MAX_KYC_NOTE} placeholder="e.g. works abroad, savings from a business" disabled={saving} />
+        {buyer.kyc && (
+          <p className={styles.sheetNote}>
+            Written down by {buyer.kyc.by || "the office"}
+            {buyer.kyc.at ? ` on ${niceDate(buyer.kyc.at.slice(0, 10))}` : ""}.
+          </p>
+        )}
+        {error && <p className={styles.sheetError}>{error}</p>}
+        <div className={styles.sheetButtons}>
+          <button type="button" className={styles.sheetCancel} onClick={onClose} disabled={saving}>
+            Cancel
+          </button>
+          <button type="button" className={styles.sheetSave} onClick={() => void save()} disabled={saving}>
+            {saving ? "Saving…" : "Save"}
           </button>
         </div>
       </div>

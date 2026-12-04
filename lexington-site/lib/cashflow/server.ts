@@ -2,7 +2,8 @@ import "server-only";
 
 import { listBuyers } from "@/lib/buyers/payments";
 import { listExpenses } from "@/lib/expenses/server";
-import type { Expense } from "@/lib/expenses/shared";
+import { paidOut, type Expense } from "@/lib/expenses/shared";
+import { taxesDue } from "@/lib/filings/server";
 import { listOrders } from "@/lib/orders/server";
 import { linesText, ordersFrom } from "@/lib/orders/shared";
 import { getBuyersClient } from "@/lib/sanity/buyersClient";
@@ -62,17 +63,24 @@ export function leoWeeks(expenses: readonly Expense[], thisWeek: string): { week
   return { weeks: [...byWeek].map(([week, paid]) => ({ week, paid })).sort((a, b) => a.week.localeCompare(b.week)), day };
 }
 
-/** A pay week's payments in the roll call (wages and the steel machines): what it paid in all. */
-function weekPaid(json: string): number {
+/**
+ * A pay week's payments in the roll call (wages and the steel machines): what it paid in all, the tax kept back from
+ * the workers' pay included (from the switch-over): the weekly estimate is the full pay, its tax going out with it.
+ */
+export function weekPaid(json: string): number {
+  const n = (v: unknown) => (typeof v === "number" && v > 0 ? v : 0);
   try {
-    const paid = (JSON.parse(json) as { paid?: Record<string, { amount?: unknown }> }).paid ?? {};
-    return Math.round(Object.values(paid).reduce((n, p) => n + (p && typeof p.amount === "number" && p.amount > 0 ? p.amount : 0), 0) * 100) / 100;
+    const paid = (JSON.parse(json) as { paid?: Record<string, { amount?: unknown; tax?: unknown; ssnit?: unknown } | null> }).paid ?? {};
+    return Math.round(Object.values(paid).reduce((sum, p) => sum + (p && n(p.amount) > 0 ? n(p.amount) + n(p.tax) + n(p.ssnit) : 0), 0) * 100) / 100;
   } catch {
     return 0;
   }
 }
 
-/** What went out and came in since the money was typed: the company's entries logged after it (a payday's lines paid after it). */
+/**
+ * What went out and came in since the money was typed: the company's entries logged after it (a payday's lines paid
+ * after it). What left is what was paid: the tax kept back stays in the bank until its return (lib/filings taxesDue).
+ */
 export function sinceTyped(expenses: readonly Expense[], at: string): { out: number; in: number; count: number } {
   const day = ghanaDay(at);
   let out = 0;
@@ -81,7 +89,11 @@ export function sinceTyped(expenses: readonly Expense[], at: string): { out: num
   for (const x of expenses) {
     if (!COMPANY.has(x.forWho) || x.date < day) continue;
     // A payday's entry grows as each worker is paid: only the payments after the money was typed.
-    const amount = x.payday ? x.payday.lines.filter((l) => l.at > at).reduce((n, l) => n + l.amount, 0) : x.createdAt > at ? x.amount : 0;
+    const amount = x.payday
+      ? x.payday.lines.filter((l) => l.at > at).reduce((n, l) => n + l.amount - (l.tax ?? 0) - (l.ssnit ?? 0), 0)
+      : x.createdAt > at
+        ? paidOut(x)
+        : 0;
     if (!(amount > 0)) continue;
     if (x.kind === "inflow") inn += amount;
     else out += amount;
@@ -123,6 +135,8 @@ async function cashInputs(me: TodoMe | null): Promise<{ inputs: CashflowInputs; 
     client.fetch<number>(`count(*[_type == "bankText" && string::startsWith(_id, $prefix) && direction == "debit"][0...1])`, { prefix: BANK_TEXT_PREFIX }),
   ]);
 
+  // Tax & filings' returns to pay (none before the switch-over); a fault there never stops the cash flow.
+  const taxes = await taxesDue(expenses, buyersData, today).catch(() => []);
   const owed = suppliersFrom([], bills, expenses, today).bills.filter((b) => b.left > 0);
   const open = ordersFrom(orders, bills, expenses, today).filter((o) => !o.done && (o.status === "planned" || o.status === "ordered"));
   const paid: WageWeek[] = paydays.map((d) => ({ week: d.key, paid: weekPaid(d.json) }));
@@ -139,6 +153,7 @@ async function cashInputs(me: TodoMe | null): Promise<{ inputs: CashflowInputs; 
     leo: { weeks: leo.weeks.filter((w) => w.week !== thisWeek), thisWeek: leo.weeks.find((w) => w.week === thisWeek)?.paid ?? 0, typed: settings?.leoWeekly ?? null, day: leo.day },
     buyers: buyersData.buyers.filter((b) => b.balanceUSD > 0.005).map((b) => ({ id: b.id, name: b.name, balanceUSD: Math.round(b.balanceUSD * 100) / 100 })),
     rate: { typed: settings?.rate ?? null, last: buyersData.lastRate ?? null },
+    taxes,
   };
   return {
     inputs,

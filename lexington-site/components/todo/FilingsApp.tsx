@@ -6,6 +6,7 @@ import { money } from "@/lib/expenses/shared";
 import type { FilingsPage } from "@/lib/filings/server";
 import {
   daysBetween,
+  firstMondayOf,
   graCsv,
   MONTH_RE,
   monthName,
@@ -100,6 +101,8 @@ export function FilingsApp({
   const [showLater, setShowLater] = useState(false);
   const [showFiled, setShowFiled] = useState(false);
   const [showDone, setShowDone] = useState(false);
+  // The month-end pack's month (last month, at first).
+  const [packMonth, setPackMonth] = useState<string | null>(null);
   const inFlight = useRef(false);
   const lastLoadedAt = useRef(0);
   /** Bumped by each save: a load that started before it doesn't overwrite what the save answered. */
@@ -170,6 +173,7 @@ export function FilingsApp({
   const next =
     nextSetup && (!nextItem || nextSetup.rule.by! < nextItem.by) ? { name: nextSetup.rule.name, by: nextSetup.rule.by! } : nextItem ? { name: nextItem.title, by: nextItem.by } : null;
   const lastMonth = prevMonth(today.slice(0, 7));
+  const pack = packMonth ?? lastMonth;
 
   const sub = !data ? "Loading…" : late.length ? `${late.length} late` : next ? `Next: ${next.name.split(" · ")[0]}, ${dayWords(next.by, today)}` : "Nothing due";
 
@@ -321,6 +325,26 @@ export function FilingsApp({
               ))}
             </div>
 
+            <h2 className={styles.groupTitle}>Month-end pack</h2>
+            <section className={fin.week} aria-label="Month-end pack">
+              <p className={fs.basis} style={{ margin: "0 0 10px" }}>
+                Everything for the monthly sitting in one PDF, for you and the accountant: what to file and pay and by when, what to fix first, who gets a WHT statement, and each return&rsquo;s
+                figures.
+              </p>
+              <div className={fs.monthNav}>
+                <button type="button" aria-label="The month before" onClick={() => setPackMonth(prevMonth(pack))} disabled={pack <= "2026-01"}>
+                  ‹
+                </button>
+                <b>{monthName(pack)}</b>
+                <button type="button" aria-label="The month after" onClick={() => setPackMonth(nextMonth(pack))} disabled={pack >= today.slice(0, 7)}>
+                  ›
+                </button>
+              </div>
+              <a className={styles.sheetSave} style={{ display: "flex", alignItems: "center", justifyContent: "center", textDecoration: "none" }} href={`/api/filings/pack?month=${pack}`} download>
+                Download the {monthName(pack)} pack (PDF)
+              </a>
+            </section>
+
             <h2 className={styles.groupTitle}>Company details</h2>
             <section className={fin.week} aria-label="Company details">
               <dl className={fs.facts}>
@@ -349,8 +373,14 @@ export function FilingsApp({
                 </div>
                 <div className={fs.fact}>
                   <div>
-                    <dt>The company pays the site from</dt>
-                    <dd>{data.settings.payFrom ? monthName(data.settings.payFrom) : "Not yet"}</dd>
+                    <dt>Switch-over: the company pays everything itself from</dt>
+                    <dd>{data.settings.payFrom ? longDay(`${data.settings.payFrom}-01`) : "Not set yet"}</dd>
+                    {data.settings.payFrom && (
+                      <dt>
+                        Payday keeps 5% back from the week of {longDay(firstMondayOf(data.settings.payFrom))}
+                        {data.settings.workersSsnitFrom ? ` · workers on SSNIT from ${monthName(data.settings.workersSsnitFrom)}` : " · workers not on SSNIT"}
+                      </dt>
+                    )}
                   </div>
                   <button type="button" onClick={() => setSheet({ kind: "dates" })}>
                     Change
@@ -743,6 +773,11 @@ function FormSheet({ form, initialPeriod, today, data, onClose, onSave }: { form
                                   {r.action.label}
                                 </button>
                               )}
+                              {r.link && (
+                                <a className={fs.rowButton} href={r.link.href} download>
+                                  {r.link.label}
+                                </a>
+                              )}
                             </td>
                           </tr>
                         ))}
@@ -779,7 +814,16 @@ function FormSheet({ form, initialPeriod, today, data, onClose, onSave }: { form
       {editor?.kind === "buyer" && <BuyerVatSheet buyer={data.buyers.find((b) => b.id === editor.id) ?? null} id={editor.id} onClose={() => setEditor(null)} onSave={saved} />}
       {editor?.kind === "rate" && <RateSheet payment={editor.key} rate={data.settings.rates[editor.key] ?? null} last={data.lastRate} onClose={() => setEditor(null)} onSave={saved} />}
       {editor?.kind === "supplier" && <SupplierSheet keyName={editor.key} name={editor.name} set={data.settings.suppliers[editor.key] ?? {}} onClose={() => setEditor(null)} onSave={saved} />}
-      {editor?.kind === "worker" && <WorkerCardSheet id={editor.id} name={editor.name} card={data.settings.workers?.[editor.id]?.card ?? null} onClose={() => setEditor(null)} onSave={saved} />}
+      {editor?.kind === "worker" && (
+        <WorkerCardSheet
+          id={editor.id}
+          name={editor.name}
+          card={data.settings.workers?.[editor.id]?.card ?? null}
+          noCard={data.settings.workers?.[editor.id]?.noCard === true}
+          onClose={() => setEditor(null)}
+          onSave={saved}
+        />
+      )}
     </div>
   );
 }
@@ -876,17 +920,21 @@ function RateSheet({ payment, rate, last, onClose, onSave }: { payment: string; 
   );
 }
 
-/** A Payday worker's Ghana Card number: GRA's PAYE return lists every worker by it. */
-function WorkerCardSheet({ id, name, card, onClose, onSave }: { id: string; name: string; card: string | null; onClose: () => void; onSave: Save }) {
+/**
+ * A Payday worker's Ghana Card number: GRA's PAYE return lists every worker by it. Or that they have none (Niko, 4 Dec
+ * 2026: "some of them are undocumented"): their tax is kept back and paid all the same, and the return's note says so.
+ */
+function WorkerCardSheet({ id, name, card, noCard, onClose, onSave }: { id: string; name: string; card: string | null; noCard: boolean; onClose: () => void; onSave: Save }) {
   const [value, setValue] = useState(card ?? "");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
-  const go = async (clear: boolean) => {
-    if (!clear && !value.trim()) return setError("Type the number on their Ghana Card, e.g. GHA-123456789-0.");
+  const go = async (what: "save" | "clear" | "none") => {
+    if (what === "save" && !value.trim()) return setError("Type the number on their Ghana Card, e.g. GHA-123456789-0.");
     setSaving(true);
     setError("");
     try {
-      await onSave({ action: "worker", id, card: clear ? null : value }, clear ? `${name}: card number taken off` : `Saved: ${name}'s Ghana Card`);
+      if (what === "none") await onSave({ action: "worker", id, card: null, noCard: true }, `${name}: no Ghana Card`);
+      else await onSave({ action: "worker", id, card: what === "clear" ? null : value }, what === "clear" ? `${name}: ${card ? "card number" : "the mark"} taken off` : `Saved: ${name}'s Ghana Card`);
     } catch (e) {
       setError(errorText(e));
       setSaving(false);
@@ -896,6 +944,11 @@ function WorkerCardSheet({ id, name, card, onClose, onSave }: { id: string; name
     <Over label={`${name}: Ghana Card`}>
       <h2 className={styles.sheetTitle}>{name}</h2>
       <p className={styles.sheetNote}>GRA&rsquo;s PAYE return lists every worker by their Ghana Card number (a person&rsquo;s TIN since 2021). Typed once, it&rsquo;s kept for every month.</p>
+      {noCard && (
+        <p className={styles.sheetNote}>
+          <b>Marked: no Ghana Card.</b> Their tax is still kept back and paid. Ask the accountant how GRA wants them listed.
+        </p>
+      )}
       <label className={styles.label} htmlFor="wk-card">
         Ghana Card number
       </label>
@@ -905,12 +958,17 @@ function WorkerCardSheet({ id, name, card, onClose, onSave }: { id: string; name
           {error}
         </p>
       )}
-      {card && (
-        <button type="button" className={styles.linkButton} onClick={() => void go(true)} disabled={saving}>
-          Take the number off
+      {(card || noCard) && (
+        <button type="button" className={styles.linkButton} onClick={() => void go("clear")} disabled={saving}>
+          {card ? "Take the number off" : "Take the mark off"}
         </button>
       )}
-      <SheetButtons saving={saving} onClose={onClose} label="Save" onSave={() => void go(false)} />
+      {!card && !noCard && (
+        <button type="button" className={styles.linkButton} onClick={() => void go("none")} disabled={saving}>
+          They have no Ghana Card
+        </button>
+      )}
+      <SheetButtons saving={saving} onClose={onClose} label="Save" onSave={() => void go("save")} />
     </Over>
   );
 }
@@ -963,15 +1021,17 @@ function DatesSheet({ data, onClose, onSave }: { data: FilingsPage; onClose: () 
   const s = data.settings;
   const [vatFrom, setVatFrom] = useState(s.vatFrom ?? "");
   const [payFrom, setPayFrom] = useState(s.payFrom ?? "");
+  const [ssnitFrom, setSsnitFrom] = useState(s.workersSsnitFrom ?? "");
   const [dpcFrom, setDpcFrom] = useState(s.dpcFrom ?? "");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const go = async () => {
-    if (payFrom && !MONTH_RE.test(payFrom)) return setError("Pick the month, e.g. 2026-12.");
+    if (payFrom && !MONTH_RE.test(payFrom)) return setError("Pick the month, e.g. 2027-01.");
+    if (ssnitFrom && (!payFrom || ssnitFrom < payFrom)) return setError("The workers' SSNIT can't start before the switch-over.");
     setSaving(true);
     setError("");
     try {
-      await onSave({ action: "dates", vatFrom: vatFrom || null, payFrom: payFrom || null, dpcFrom: dpcFrom || null }, "Dates saved");
+      await onSave({ action: "dates", vatFrom: vatFrom || null, payFrom: payFrom || null, workersSsnitFrom: ssnitFrom || null, dpcFrom: dpcFrom || null }, "Dates saved");
       onClose();
     } catch (e) {
       setError(errorText(e));
@@ -988,10 +1048,18 @@ function DatesSheet({ data, onClose, onSave }: { data: FilingsPage; onClose: () 
         <input id="dt-vat" className={styles.input} type="date" value={vatFrom} min="2026-11-17" onChange={(e) => setVatFrom(e.target.value)} disabled={saving} />
         <p className={styles.sheetNote}>The monthly VAT returns start from that month.</p>
         <label className={styles.label} htmlFor="dt-pay">
-          The company pays the site&rsquo;s wages and suppliers from
+          Switch-over: the company pays the site&rsquo;s wages and suppliers itself from
         </label>
-        <input id="dt-pay" className={styles.input} type="month" value={payFrom} min="2026-11" onChange={(e) => setPayFrom(e.target.value)} placeholder="2026-12" disabled={saving} />
-        <p className={styles.sheetNote}>From the company&rsquo;s own bank account: PAYE, withholding tax and SSNIT start that month.</p>
+        <input id="dt-pay" className={styles.input} type="month" value={payFrom} min="2026-11" onChange={(e) => setPayFrom(e.target.value)} placeholder="2027-01" disabled={saving} />
+        <p className={styles.sheetNote}>
+          From the 1st of that month, from the company&rsquo;s own bank accounts: no cash, suppliers&rsquo; tax kept back in Expenses, 5% off the workers&rsquo; pay in Payday
+          {payFrom && MONTH_RE.test(payFrom) ? ` (from the week of ${longDay(firstMondayOf(payFrom))})` : ""}, and the PAYE, withholding tax and SSNIT returns.
+        </p>
+        <label className={styles.label} htmlFor="dt-ssnit">
+          Payday&rsquo;s workers on SSNIT from (leave empty until the accountant says)
+        </label>
+        <input id="dt-ssnit" className={styles.input} type="month" value={ssnitFrom} min={payFrom || "2026-11"} onChange={(e) => setSsnitFrom(e.target.value)} disabled={saving} />
+        <p className={styles.sheetNote}>Then Payday keeps 5.5% back for SSNIT too, and the company adds 13%.</p>
         <label className={styles.label} htmlFor="dt-dpc">
           Registered with the Data Protection Commission on
         </label>

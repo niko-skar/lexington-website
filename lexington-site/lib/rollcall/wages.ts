@@ -67,6 +67,7 @@ export async function syncWages(week: string): Promise<void> {
           ? {
               date: figures.date,
               amount: figures.amount,
+              taxKept: figures.taxKept,
               method: g.method,
               supplier: machines ? g.lines[0].name : "Site workers",
               description: machines

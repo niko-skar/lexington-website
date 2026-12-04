@@ -98,7 +98,7 @@
       if (!me || !confirmed) return;
       try {
         const docs = [...store].map(([p, d]) => ({ col: colOf(p), key: p.slice(p.indexOf("/") + 1), rev: d.rev, data: d.data }));
-        const copy = { v: 1, me, cdn: window.__rcCdn, locations: window.__rcLocations || [], links: window.__rcLinks || [], cursor, docs };
+        const copy = { v: 1, me, cdn: window.__rcCdn, locations: window.__rcLocations || [], links: window.__rcLinks || [], tax: window.__rcTax || null, cursor, docs };
         localStorage.setItem(keyFor(me), JSON.stringify(copy));
         localStorage.setItem(CACHE + "last", keyFor(me));
       } catch (e) {}
@@ -204,6 +204,7 @@
     window.__rcCdn = c.cdn;
     window.__rcLocations = c.locations || [];
     window.__rcLinks = c.links || [];
+    window.__rcTax = c.tax || null;
     outbox = readOutbox(me.id).map((x) => ({ ...x, kept: true }));
     apply(c.docs);
     cursor = c.cursor || cursor;
@@ -219,6 +220,8 @@
     window.__rcLocations = who.locations || [];
     // A laptop's rail: the app's other parts this login opens.
     window.__rcLinks = who.links || [];
+    // From which pay week the workers' tax is kept back (the switch-over, set on Tax & filings).
+    window.__rcTax = who.tax || null;
     forget(keyFor(me));
   };
 
@@ -270,7 +273,10 @@
         window.location.reload();
         return;
       }
+      const taxWas = JSON.stringify(window.__rcTax || null);
       useLogin(who);
+      // The workers' tax rules changed since this phone's copy: Payday's figures are drawn again.
+      if (JSON.stringify(window.__rcTax || null) !== taxWas) window.dispatchEvent(new Event("rc-tax"));
       if (typeof window.appLinks === "function") window.appLinks(window.__rcLinks);
       confirmed = true;
       signal(true);

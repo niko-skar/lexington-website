@@ -61,6 +61,7 @@ export function CashflowApp({
   tabs,
   onBill,
   onOrder,
+  onFilings,
 }: {
   me: TodoMe;
   active: boolean;
@@ -73,6 +74,8 @@ export function CashflowApp({
   onBill: (vendorId: string) => void;
   /** An order on the list: the order. */
   onOrder: (orderId: string) => void;
+  /** A tax return on the list: Tax & filings. */
+  onFilings?: () => void;
 }) {
   const [data, setData] = useState<CashflowPage | null>(initial);
   const [weeks, setWeeks] = useState(WEEKS);
@@ -143,6 +146,7 @@ export function CashflowApp({
       const bill = data?.inputs.bills.find((b) => b.id === item.id);
       if (bill) onBill(bill.vendorId);
     } else if (item.kind === "order" && item.id) onOrder(item.id);
+    else if (item.kind === "tax") onFilings?.();
     else if (item.kind === "plan") {
       const plan = data?.inputs.plans.find((p) => p.id === item.id) ?? null;
       const buyer = plan?.buyerId ? (data?.inputs.buyers.find((b) => b.id === plan.buyerId) ?? null) : null;
@@ -270,7 +274,7 @@ export function CashflowApp({
                             {dayWords(item.date, today)}
                             {item.late ? ` · was due ${short(item.late)}` : ""}
                             {item.noDate ? " · no due date" : ""}
-                            {item.kind === "order" ? " · order" : item.kind === "bill" ? " · bill" : item.kind === "plan" ? " · expected" : ""}
+                            {item.kind === "order" ? " · order" : item.kind === "bill" ? " · bill" : item.kind === "plan" ? " · expected" : item.kind === "tax" ? " · tax" : ""}
                             {item.kind === "plan" && f.rate && data.inputs.plans.find((p) => p.id === item.id)?.currency === "USD" ? ` · ${usd(item.amount / f.rate)}` : ""}
                           </small>
                         </span>

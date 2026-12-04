@@ -3,7 +3,8 @@ import { createHash, randomBytes } from "node:crypto";
 
 import { BUYER_MARK } from "@/lib/buyers/shared";
 import { FIELDS } from "@/lib/expenses/server";
-import { CATEGORIES, materialWords, METHODS, receiptFileName, todayISO, vatParts, type Expense } from "@/lib/expenses/shared";
+import { CATEGORIES, materialWords, METHODS, paidOut, receiptFileName, taxPaidLabel, todayISO, vatParts, type Expense } from "@/lib/expenses/shared";
+import { monthName, SSNIT_EMPLOYER } from "@/lib/filings/shared";
 import { getBuyersClient } from "@/lib/sanity/buyersClient";
 import { BILL_PREFIX, EXPENSE_PREFIX, QBO_FEED_ID, QBO_GONE_PREFIX } from "@/lib/site/ids";
 
@@ -12,6 +13,7 @@ import { BOOK_LISTS_STALE_MS, cachedBookLists, saveBookLists } from "./booksCach
 import { fetchCompany, qboApi, QboError } from "./client";
 import { loadConnection, writeLog, type QboConnection } from "./store";
 import { syncHistory } from "./history";
+import { findTaxAccount, MAX_ACCOUNT_DESCRIPTION, TAX_ACCOUNT_TYPE, TAX_ACCOUNTS, TAX_KINDS, type TaxKind } from "./taxAccounts";
 import { refreshVendors } from "./vendors";
 
 // Site expenses into QuickBooks (Niko, 27 Oct 2026: "automate the expenses going into the site app
@@ -186,7 +188,9 @@ type TxnType = "Purchase" | "Deposit" | "BillPayment";
 interface FeedState {
   hash?: string;
   /** "Bill" on a supplier's bill (lib/suppliers). */
-  txnType?: TxnType | "Bill";
+  txnType?: TxnType | "Bill" | "VendorCredit";
+  /** A bill payment with the supplier's tax kept back: the supplier's credit (Vendor Credit) that holds the tax, applied in it. */
+  creditId?: string | null;
   /** The entry's more photos already attached in QuickBooks (3 Nov 2026). */
   moreAttached?: string[];
   txnId?: string;
@@ -210,11 +214,33 @@ export interface BillLink {
 }
 type Lists = Pick<QboLists, "accounts" | "classes" | "locations"> & { bills?: ReadonlyMap<string, BillLink> };
 
+/** A supplier's credit (Vendor Credit) for the tax kept back from a bill payment: it goes in first, and the payment applies it. */
+export interface CreditPlan {
+  amount: number;
+  build: () => Record<string, unknown>;
+}
+
 export type Plan =
   | { send: false; reason: string; /** Shown on the QuickBooks page: Niko has to choose something. */ needsYou: boolean }
-  | { send: true; type: TxnType; hash: string; vendor: string | null; build: (vendorId: string | null) => Record<string, unknown>; summary: string };
+  | {
+      send: true;
+      type: TxnType;
+      hash: string;
+      vendor: string | null;
+      build: (vendorId: string | null, creditId?: string | null) => Record<string, unknown>;
+      summary: string;
+      credit?: CreditPlan;
+    };
 
 const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
+const round2 = (n: number) => Math.round(n * 100) / 100;
+
+/** An entry with tax owed whose account isn't in the books yet: made by itself with the next run (withTaxAccounts). */
+const waitForTaxAccount = (kind: TaxKind): Plan => ({
+  send: false,
+  reason: `Waiting for the account "${TAX_ACCOUNTS[kind].name}" in QuickBooks (it's made by itself with the next run)`,
+  needsYou: true,
+});
 const amountText = (n: number) => (Number(n) || 0).toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 /** What decides the transaction: when any of it changes the transaction is updated. */
@@ -243,6 +269,10 @@ function contentHash(x: FeedDoc): string {
         // Only an entry that has them: every other entry keeps the check it had (nothing is sent again for nothing).
         ...(x.moreLines?.length ? [x.moreLines.map((l) => [l.material, l.qty])] : []),
         ...(x.moreReceipts?.length ? [x.moreReceipts.map((r) => r.id)] : []),
+        // The tax kept back, and what a tax payment pays (from the switch-over): likewise only on the entries with them.
+        ...(x.taxKept ? [["kept", x.taxKept]] : []),
+        ...(x.payday?.lines?.some((l) => l.tax || l.ssnit) ? [["payTax", x.payday.lines.map((l) => [l.tax ?? 0, l.ssnit ?? 0])]] : []),
+        ...(x.taxPaid ? [["taxPaid", x.taxPaid.form, x.taxPaid.month]] : []),
       ])
     )
     .digest("hex");
@@ -312,6 +342,34 @@ export function planFor(x: FeedDoc, s: FeedSettings, lists: Lists, conn: QboConn
     };
   }
 
+  // A payment of the company's own taxes (to GRA, SSNIT or the pension trustee, from the switch-over): it pays what the
+  // books hold as owed (lib/quickbooks/taxAccounts.ts), so it's booked there, not as a cost of the building.
+  if (x.taxPaid) {
+    const owedTo = findTaxAccount(x.taxPaid.form, lists.accounts);
+    if (!owedTo) return waitForTaxAccount(x.taxPaid.form);
+    const what = `${taxPaidLabel(x.taxPaid.form)}, ${monthName(x.taxPaid.month)} return`;
+    const note = [`${ref} from the site app`, `pays ${what}`, `paid by ${x.method ?? "?"}`, x.description, x.createdBy ? `entered by ${x.createdBy}` : ""]
+      .filter(Boolean)
+      .join(" · ");
+    return {
+      send: true,
+      type: "Purchase",
+      hash,
+      vendor: x.supplier.trim() || null,
+      summary: `Expense from ${payAccount.name}, to ${owedTo.name}`,
+      build: (vendorId) => ({
+        TxnDate: x.date,
+        PaymentType: payAccount.type === "Credit Card" ? "CreditCard" : "Cash",
+        AccountRef: { value: payAccount.id },
+        DocNumber: clip(ref, 21),
+        PrivateNote: clip(note, 4000),
+        ...(vendorId ? { EntityRef: { value: vendorId, type: "Vendor" } } : {}),
+        ...noTax,
+        Line: [{ Amount: paidOut(x), DetailType: "AccountBasedExpenseLineDetail", Description: clip(what, 4000), AccountBasedExpenseLineDetail: { AccountRef: { value: owedTo.id } } }],
+      }),
+    };
+  }
+
   // A payment of a supplier's bill (lib/suppliers): its Bill Payment, linked to the bill, which holds the cost (so
   // nothing counts twice). It waits until the bill itself is in QuickBooks.
   const bill = x.billId ? lists.bills?.get(x.billId) : undefined;
@@ -319,7 +377,19 @@ export function planFor(x: FeedDoc, s: FeedSettings, lists: Lists, conn: QboConn
     if (!bill.txnId || bill.realmId !== conn.realmId) return { send: false, reason: "Waiting for its bill to go into QuickBooks", needsYou: false };
     const billTxn = bill.txnId;
     const card = payAccount.type === "Credit Card";
-    const note = [`${ref} from the site app`, `pays a bill of ${x.supplier || "?"}`, `paid by ${x.method ?? "?"}`, x.description, x.createdBy ? `entered by ${x.createdBy}` : ""]
+    // The supplier's tax kept back (from the switch-over): the bill is paid in full, the supplier gets the price less the
+    // tax, and the tax goes on a supplier's credit to the WHT account, which the payment applies.
+    const kept = x.taxKept && x.taxKept > 0 ? x.taxKept : 0;
+    const whtAccount = kept ? findTaxAccount("wht", lists.accounts) : null;
+    if (kept && !whtAccount) return waitForTaxAccount("wht");
+    const note = [
+      `${ref} from the site app`,
+      `pays a bill of ${x.supplier || "?"}`,
+      `paid by ${x.method ?? "?"}`,
+      kept ? `paid out GHS ${amountText(paidOut(x))}, withholding tax GHS ${amountText(kept)} kept back for GRA` : "",
+      x.description,
+      x.createdBy ? `entered by ${x.createdBy}` : "",
+    ]
       .filter(Boolean)
       .join(" · ");
     return {
@@ -327,17 +397,45 @@ export function planFor(x: FeedDoc, s: FeedSettings, lists: Lists, conn: QboConn
       type: "BillPayment",
       hash: createHash("sha1").update(`${hash}:${billTxn}`).digest("hex"),
       vendor: null,
-      summary: `Bill payment from ${payAccount.name}`,
-      build: () => ({
-        VendorRef: { value: bill.vendorId },
-        TxnDate: x.date,
-        PayType: card ? "CreditCard" : "Check",
-        ...(card ? { CreditCardPayment: { CCAccountRef: { value: payAccount.id } } } : { CheckPayment: { BankAccountRef: { value: payAccount.id } } }),
-        TotalAmt: x.amount,
-        DocNumber: clip(ref, 21),
-        PrivateNote: clip(note, 4000),
-        Line: [{ Amount: x.amount, LinkedTxn: [{ TxnId: billTxn, TxnType: "Bill" }] }],
-      }),
+      summary: `Bill payment from ${payAccount.name}${kept ? ", with the tax kept back on a supplier's credit" : ""}`,
+      ...(kept && whtAccount
+        ? {
+            credit: {
+              amount: kept,
+              build: () => ({
+                VendorRef: { value: bill.vendorId },
+                TxnDate: x.date,
+                DocNumber: clip(ref, 21),
+                PrivateNote: clip(`${ref} from the site app · withholding tax kept back from paying a bill of ${x.supplier || "?"}, owed to GRA`, 4000),
+                ...noTax,
+                Line: [
+                  {
+                    Amount: kept,
+                    DetailType: "AccountBasedExpenseLineDetail",
+                    Description: "Withholding tax kept back for GRA",
+                    AccountBasedExpenseLineDetail: { AccountRef: { value: whtAccount.id } },
+                  },
+                ],
+              }),
+            },
+          }
+        : {}),
+      build: (_vendorId, creditId) => {
+        const credit = kept && creditId ? kept : 0;
+        return {
+          VendorRef: { value: bill.vendorId },
+          TxnDate: x.date,
+          PayType: card ? "CreditCard" : "Check",
+          ...(card ? { CreditCardPayment: { CCAccountRef: { value: payAccount.id } } } : { CheckPayment: { BankAccountRef: { value: payAccount.id } } }),
+          TotalAmt: round2(x.amount - credit),
+          DocNumber: clip(ref, 21),
+          PrivateNote: clip(note, 4000),
+          Line: [
+            { Amount: x.amount, LinkedTxn: [{ TxnId: billTxn, TxnType: "Bill" }] },
+            ...(credit && creditId ? [{ Amount: credit, LinkedTxn: [{ TxnId: creditId, TxnType: "VendorCredit" }] }] : []),
+          ],
+        };
+      },
     };
   }
 
@@ -354,6 +452,32 @@ export function planFor(x: FeedDoc, s: FeedSettings, lists: Lists, conn: QboConn
   const paid = x.payday?.lines?.length ? x.payday : null;
   const what = [x.moreLines?.length ? materialWords(x) : x.material ? `${x.material}${x.qty ? ` x ${x.qty}` : ""}` : "", x.description].filter(Boolean).join(" · ");
   const vat = x.vat ? vatParts(x.amount, x.vatRate) : null;
+
+  // The tax kept back (from the switch-over) is owed to GRA or SSNIT, not paid out: a line on its account takes it off
+  // what left the bank, so the expense still costs the full price (lib/quickbooks/taxAccounts.ts). Wages: the workers'
+  // tax and SSNIT kept back from their pay, and the company's own 13% SSNIT on the pay of those on SSNIT (a cost of the
+  // wages, owed to SSNIT with theirs). Any other expense: the supplier's withholding tax.
+  const owed: Array<{ kind: TaxKind; amount: number; words: string }> = [];
+  let employer = 0;
+  if (paid) {
+    const tax = round2(paid.lines.reduce((n, l) => n + (l.tax ?? 0), 0));
+    const ssnit = round2(paid.lines.reduce((n, l) => n + (l.ssnit ?? 0), 0));
+    employer = round2(paid.lines.reduce((n, l) => n + ((l.ssnit ?? 0) > 0 ? round2((l.amount * SSNIT_EMPLOYER) / 100) : 0), 0));
+    if (tax > 0) owed.push({ kind: "paye", amount: tax, words: "Workers' tax (5%) kept back from their pay, owed to GRA" });
+    if (ssnit + employer > 0) {
+      owed.push({ kind: "ssnit", amount: round2(ssnit + employer), words: `SSNIT owed: GHS ${amountText(ssnit)} kept back from their pay and the company's ${SSNIT_EMPLOYER}%, GHS ${amountText(employer)}` });
+    }
+  } else if (x.taxKept && x.taxKept > 0) {
+    owed.push({ kind: "wht", amount: x.taxKept, words: "Withholding tax kept back from the payment, owed to GRA" });
+  }
+  const owedLines: Record<string, unknown>[] = [];
+  for (const o of owed) {
+    const account = findTaxAccount(o.kind, lists.accounts);
+    if (!account) return waitForTaxAccount(o.kind);
+    owedLines.push({ Amount: -o.amount, DetailType: "AccountBasedExpenseLineDetail", Description: clip(o.words, 4000), AccountBasedExpenseLineDetail: { AccountRef: { value: account.id } } });
+  }
+  const kept = round2(owed.reduce((n, o) => n + o.amount, 0) - employer);
+
   const note = [
     `${ref} from the site app`,
     event ? "Marketing event" : "",
@@ -361,6 +485,7 @@ export function planFor(x: FeedDoc, s: FeedSettings, lists: Lists, conn: QboConn
     x.floor ?? "",
     `paid by ${x.method ?? "?"}`,
     vat ? `VAT GHS ${amountText(vat.vat)} included (${x.vatRate}%)` : "",
+    kept > 0 ? `paid out GHS ${amountText(round2(x.amount - kept))}, tax kept back GHS ${amountText(kept)}` : "",
     x.createdBy ? `entered by ${x.createdBy}` : "",
   ]
     .filter(Boolean)
@@ -370,7 +495,7 @@ export function planFor(x: FeedDoc, s: FeedSettings, lists: Lists, conn: QboConn
     type: "Purchase",
     hash,
     vendor: x.supplier.trim() || null,
-    summary: `Expense from ${payAccount.name}, to ${name(costAccount)}`,
+    summary: `Expense from ${payAccount.name}, to ${name(costAccount)}${owed.length ? `, the tax kept back to ${owed.map((o) => findTaxAccount(o.kind, lists.accounts)?.name).join(" and ")}` : ""}`,
     build: (vendorId) => ({
       TxnDate: x.date,
       PaymentType: payAccount.type === "Credit Card" ? "CreditCard" : "Cash",
@@ -380,29 +505,88 @@ export function planFor(x: FeedDoc, s: FeedSettings, lists: Lists, conn: QboConn
       ...(vendorId ? { EntityRef: { value: vendorId, type: "Vendor" } } : {}),
       ...location,
       ...noTax,
-      Line: paid
-        ? paid.lines.map((l) => {
-            const lc = lineClass(l.group);
-            return {
-              Amount: l.amount,
-              DetailType: "AccountBasedExpenseLineDetail",
-              Description: clip(`${l.name}: ${paid.kind === "machines" ? "steel machines" : "wages"}, week from ${paid.week}${l.ref ? ` (${l.ref})` : ""}`, 4000),
-              AccountBasedExpenseLineDetail: { AccountRef: { value: costAccount }, ...(lc ? { ClassRef: { value: lc } } : {}) },
-            };
-          })
-        : [
-            {
-              Amount: x.amount,
-              DetailType: "AccountBasedExpenseLineDetail",
-              Description: clip(what || x.supplier || ref, 4000),
-              AccountBasedExpenseLineDetail: {
-                AccountRef: { value: costAccount },
-                ...(classId ? { ClassRef: { value: classId } } : {}),
+      Line: [
+        ...(paid
+          ? paid.lines.map((l) => {
+              const lc = lineClass(l.group);
+              return {
+                Amount: l.amount,
+                DetailType: "AccountBasedExpenseLineDetail",
+                Description: clip(`${l.name}: ${paid.kind === "machines" ? "steel machines" : "wages"}, week from ${paid.week}${l.ref ? ` (${l.ref})` : ""}`, 4000),
+                AccountBasedExpenseLineDetail: { AccountRef: { value: costAccount }, ...(lc ? { ClassRef: { value: lc } } : {}) },
+              };
+            })
+          : [
+              {
+                Amount: x.amount,
+                DetailType: "AccountBasedExpenseLineDetail",
+                Description: clip(what || x.supplier || ref, 4000),
+                AccountBasedExpenseLineDetail: {
+                  AccountRef: { value: costAccount },
+                  ...(classId ? { ClassRef: { value: classId } } : {}),
+                },
               },
-            },
-          ],
+            ]),
+        ...(employer > 0
+          ? [
+              {
+                Amount: employer,
+                DetailType: "AccountBasedExpenseLineDetail",
+                Description: `The company's SSNIT, ${SSNIT_EMPLOYER}% of the pay of those on SSNIT, week from ${paid?.week ?? x.date}`,
+                AccountBasedExpenseLineDetail: { AccountRef: { value: costAccount }, ...(classId ? { ClassRef: { value: classId } } : {}) },
+              },
+            ]
+          : []),
+        ...owedLines,
+      ],
     }),
   };
+}
+
+/* ---------- the tax owed (from the switch-over) ---------- */
+
+/** The kinds of tax owed an entry books (lib/quickbooks/taxAccounts.ts): none for most. */
+export function taxKindsOf(x: Pick<FeedDoc, "kind" | "forWho" | "taxKept" | "taxPaid" | "payday">): TaxKind[] {
+  if (x.kind === "inflow" || !forCompany(x)) return [];
+  if (x.taxPaid) return [x.taxPaid.form];
+  const lines = x.payday?.lines ?? [];
+  if (lines.length) {
+    const kinds: TaxKind[] = [];
+    if (lines.some((l) => (l.tax ?? 0) > 0)) kinds.push("paye");
+    if (lines.some((l) => (l.ssnit ?? 0) > 0)) kinds.push("ssnit");
+    return kinds;
+  }
+  return x.taxKept && x.taxKept > 0 ? ["wht"] : [];
+}
+
+/** The books' accounts for the tax owed that these entries need: made in QuickBooks the first time one is needed. */
+async function withTaxAccounts(lists: Lists, entries: readonly FeedDoc[]): Promise<void> {
+  const needed = new Set(entries.flatMap(taxKindsOf));
+  for (const kind of TAX_KINDS) {
+    if (!needed.has(kind) || findTaxAccount(kind, lists.accounts)) continue;
+    const { name: accountName, description } = TAX_ACCOUNTS[kind];
+    try {
+      const made = (
+        await qboApi<{ Account: { Id: string; Name: string; FullyQualifiedName?: string; AccountType: string } }>("account", {
+          method: "POST",
+          body: { Name: accountName, AccountType: TAX_ACCOUNT_TYPE, AccountSubType: "OtherCurrentLiabilities", Description: clip(description, MAX_ACCOUNT_DESCRIPTION) },
+        })
+      ).Account;
+      lists.accounts.push({ id: made.Id, name: made.FullyQualifiedName || made.Name, type: made.AccountType });
+      await writeLog({ action: "feed", ok: true, httpStatus: 200, intuitTid: null, message: `Made the account "${accountName}" in QuickBooks for the tax the company owes.` });
+    } catch (error) {
+      // The entries that need it then wait on the QuickBooks page, and the next run tries again.
+      const message = error instanceof Error ? error.message : String(error);
+      console.error("[quickbooks feed] the tax account", accountName, message);
+      await writeLog({
+        action: "feed",
+        ok: false,
+        httpStatus: error instanceof QboError ? error.httpStatus : null,
+        intuitTid: error instanceof QboError ? error.intuitTid : null,
+        message: `The account "${accountName}" couldn't be made in QuickBooks: ${message}`,
+      }).catch(() => {});
+    }
+  }
 }
 
 /* ---------- talking to QuickBooks ---------- */
@@ -433,9 +617,9 @@ export async function vendorFor(name: string, cache: Map<string, string>): Promi
 }
 
 /** A transaction this entry already made, should a save of its id have been lost on the way back. */
-async function findExisting(type: TxnType, x: FeedDoc): Promise<{ Id: string } | null> {
+async function findExisting(type: TxnType | "VendorCredit", x: FeedDoc): Promise<{ Id: string } | null> {
   const ref = x.ref ?? x.id;
-  if (type === "Purchase" || type === "BillPayment") {
+  if (type === "Purchase" || type === "BillPayment" || type === "VendorCredit") {
     const rows = await query<{ Id: string; PrivateNote?: string }>(`select Id, PrivateNote from ${type} where DocNumber = '${quote(clip(ref, 21))}'`, type);
     return rows.find((r) => (r.PrivateNote ?? "").startsWith(`${ref} from the site app`)) ?? null;
   }
@@ -538,15 +722,40 @@ async function markGone(x: Pick<FeedDoc, "id" | "ref">, state: FeedState, reason
 
 type Outcome = "sent" | "same" | "skipped" | "busy" | "failed";
 
+/**
+ * A bill payment's supplier's credit (the tax kept back) brought up to date. Less tax than before: the change waits
+ * (`after`) until the payment applies less of it, as a credit can't be cut below what's applied. Deleted in QuickBooks
+ * by hand: it goes in again as new.
+ */
+async function putCredit(creditId: string, credit: CreditPlan): Promise<{ id: string; after: (() => Promise<void>) | null }> {
+  let current: QboTxn;
+  try {
+    current = (await qboApi<{ VendorCredit: QboTxn }>(`vendorcredit/${creditId}`)).VendorCredit;
+  } catch (error) {
+    if (!(error instanceof QboError && error.httpStatus === 400 && /not found|deleted/i.test(error.message))) throw error;
+    return { id: (await qboApi<{ VendorCredit: { Id: string } }>("vendorcredit", { method: "POST", body: credit.build() })).VendorCredit.Id, after: null };
+  }
+  const update = async () => {
+    await qboApi("vendorcredit", { method: "POST", body: { ...credit.build(), Id: current.Id, SyncToken: current.SyncToken, sparse: true } });
+  };
+  if (credit.amount < (Number(current.TotalAmt) || 0)) return { id: creditId, after: update };
+  await update();
+  return { id: creditId, after: null };
+}
+
 async function sendOne(x: FeedDoc, s: FeedSettings, lists: QboLists, conn: QboConnection, vendors: Map<string, string>): Promise<Outcome> {
   const client = getBuyersClient();
   let state: FeedState = x.qbo?.realmId === conn.realmId ? (x.qbo ?? {}) : {};
   const plan = planFor(x, s, lists, conn);
 
+  // A supplier's credit that held the tax kept back from a bill payment: no longer applied, so it's removed by hand.
+  const creditGone = (reason: string) => (state.creditId ? markGone(x, { txnId: state.creditId, txnType: "VendorCredit", realmId: state.realmId }, reason) : Promise.resolve());
+
   if (!plan.send) {
     // It went before, and now isn't the company's any more: QuickBooks still has it.
     if (state.txnId && !forCompany(x)) {
       await markGone(x, state, `Changed to "${x.forWho}" in the site app`);
+      await creditGone(`Its bill payment changed to "${x.forWho}" in the site app`);
       await client.patch(x.id).unset(["qbo"]).commit();
     }
     return "skipped";
@@ -557,11 +766,31 @@ async function sendOne(x: FeedDoc, s: FeedSettings, lists: QboLists, conn: QboCo
     // Switched between expense and money in: the old transaction is the wrong kind now.
     if (state.txnId && state.txnType !== plan.type) {
       await markGone(x, state, `Changed from ${state.txnType === "Deposit" ? "money in" : state.txnType === "BillPayment" ? "a bill payment" : "an expense"} in the site app`);
+      await creditGone("Its bill payment changed into another kind of entry in the site app");
       state = {};
     }
     const vendorId = plan.vendor ? await vendorFor(plan.vendor, vendors) : null;
-    const body = plan.build(vendorId);
     const path = plan.type.toLowerCase();
+
+    // The supplier's credit for the tax kept back from a bill payment goes in first: the payment applies it. A new one
+    // only once the entry is claimed (as for the payment itself), so two runs at once can't both add it.
+    let claimed = false;
+    let creditId: string | null = plan.credit ? (state.creditId ?? null) : null;
+    let creditAfter: (() => Promise<void>) | null = null;
+    if (plan.credit) {
+      if (creditId) {
+        const put = await putCredit(creditId, plan.credit);
+        creditId = put.id;
+        creditAfter = put.after;
+      } else {
+        if (!state.txnId) {
+          if (!(await claim(x, state, conn.realmId))) return "busy";
+          claimed = true;
+        }
+        creditId = (await findExisting("VendorCredit", x))?.Id ?? (await qboApi<{ VendorCredit: { Id: string } }>("vendorcredit", { method: "POST", body: plan.credit.build() })).VendorCredit.Id;
+      }
+    }
+    const body = plan.build(vendorId, creditId);
 
     let txnId: string | null = null;
     if (state.txnId) {
@@ -572,14 +801,18 @@ async function sendOne(x: FeedDoc, s: FeedSettings, lists: QboLists, conn: QboCo
       } catch (error) {
         // Deleted in QuickBooks by hand: it goes in again as new.
         if (!(error instanceof QboError && error.httpStatus === 400 && /not found|deleted/i.test(error.message))) throw error;
-        state = {};
+        state = { creditId: state.creditId };
       }
     }
     if (!txnId) {
-      if (!(await claim(x, state, conn.realmId))) return "busy";
+      if (!claimed && !(await claim(x, state, conn.realmId))) return "busy";
       const existing = await findExisting(plan.type, x);
       txnId = existing ? existing.Id : (await qboApi<Record<TxnType, { Id: string }>>(path, { method: "POST", body }))[plan.type].Id;
     }
+    // Less tax kept back than before: the credit is cut only now that the payment applies less of it.
+    if (creditAfter) await creditAfter();
+    // No tax kept back any more (or no longer a bill payment): the old credit isn't applied now.
+    if (!creditId) await creditGone("The tax kept back was taken off its bill payment in the site app: delete this supplier credit");
 
     // The receipt photo goes with it when it's new (QuickBooks keeps an old one attached: nothing is deleted).
     let attachableId = state.txnId === txnId ? (state.attachableId ?? null) : null;
@@ -607,6 +840,7 @@ async function sendOne(x: FeedDoc, s: FeedSettings, lists: QboLists, conn: QboCo
           receiptId: x.receiptId ?? null,
           attachableId,
           ...(moreAttached.size ? { moreAttached: [...moreAttached] } : {}),
+          ...(creditId ? { creditId } : {}),
           syncedAt: new Date().toISOString(),
           error: null,
         },
@@ -617,7 +851,7 @@ async function sendOne(x: FeedDoc, s: FeedSettings, lists: QboLists, conn: QboCo
       ok: true,
       httpStatus: 200,
       intuitTid: null,
-      message: `${x.ref ?? x.id}: ${state.txnId ? "updated" : "sent"} as ${plan.type === "Deposit" ? "a deposit" : plan.type === "BillPayment" ? "a bill payment" : "an expense"} (QuickBooks ${plan.type} ${txnId}), GHS ${amountText(x.amount)}.`,
+      message: `${x.ref ?? x.id}: ${state.txnId ? "updated" : "sent"} as ${plan.type === "Deposit" ? "a deposit" : plan.type === "BillPayment" ? "a bill payment" : "an expense"} (QuickBooks ${plan.type} ${txnId}), GHS ${amountText(x.amount)}${creditId ? `, the tax kept back on supplier's credit ${creditId}` : ""}.`,
     });
     // A bill paid down: the supplier's balance in QuickBooks has changed.
     if (plan.type === "BillPayment") await refreshVendors(true);
@@ -905,6 +1139,7 @@ export async function feedExpense(id: string): Promise<void> {
       const [x] = await loadEntries([id], null);
       if (!x) return;
       settings = await withBuyerRule(settings, lists, [x]);
+      await withTaxAccounts(lists, [x]);
       if ((await sendOne(x, settings, lists, r.conn, new Map())) !== "busy") return;
       await new Promise((resolve) => setTimeout(resolve, 3000));
     }
@@ -923,6 +1158,7 @@ export async function feedPending(limit = 25): Promise<{ sent: number; failed: n
   const all = await loadEntries(null, r.settings.startDate);
   const lists = { ...qbo, bills: await billLinks() };
   const settings = await withBuyerRule(r.settings, lists, all);
+  await withTaxAccounts(lists, all);
   const due = all.filter((x) => {
     const plan = planFor(x, settings, lists, r.conn);
     const state = x.qbo?.realmId === r.conn.realmId ? (x.qbo ?? {}) : {};

@@ -5,6 +5,8 @@ import { SiteApp } from "@/components/todo/SiteApp";
 import { TodoSignIn } from "@/components/todo/TodoSignIn";
 import { listPendingDebits } from "@/lib/expenses/bankDebit";
 import { listExpenses } from "@/lib/expenses/server";
+import { supplierTax } from "@/lib/filings/server";
+import type { SupplierTax } from "@/lib/filings/shared";
 import type { BookLists } from "@/lib/quickbooks/books";
 import { cachedBookLists } from "@/lib/quickbooks/booksCache";
 import { cachedVendors } from "@/lib/quickbooks/vendors";
@@ -39,9 +41,11 @@ export default async function ExpensesPage({ searchParams }: { searchParams: Pro
   let books: BookLists | undefined;
   let bills: OpenBill[] = [];
   let vendors: string[] = [];
+  let tax: SupplierTax | null = null;
   let failed = false;
   try {
-    const [x, store, debits, lists, allBills, vendorList] = await Promise.all([listExpenses(), getStore(me), listPendingDebits(), cachedBookLists(), listBills(), cachedVendors()]);
+    const [x, store, debits, lists, allBills, vendorList, taxSet] = await Promise.all([listExpenses(), getStore(me), listPendingDebits(), cachedBookLists(), listBills(), cachedVendors(), supplierTax().catch(() => null)]);
+    tax = taxSet;
     [expenses, items, pending, books] = [x, store.items, debits, lists];
     arrivals = store.arrivals ?? [];
     bills = openBillsOf(allBills, x, ghanaDay());
@@ -50,5 +54,5 @@ export default async function ExpensesPage({ searchParams }: { searchParams: Pro
     console.error("[expenses] load failed:", error instanceof Error ? error.message : error);
     failed = true;
   }
-  return <SiteApp me={me} section="expenses" initial={{ expenses: { expenses, items, arrivals, pending, books, bills, vendors } }} openEntry={openEntry} openDebit={openDebit} seenAlert={seenAlert} startedOffline={failed} />;
+  return <SiteApp me={me} section="expenses" initial={{ expenses: { expenses, items, arrivals, pending, books, bills, vendors, tax } }} openEntry={openEntry} openDebit={openDebit} seenAlert={seenAlert} startedOffline={failed} />;
 }

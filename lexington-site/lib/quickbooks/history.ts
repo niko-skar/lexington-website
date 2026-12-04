@@ -3,11 +3,12 @@ import { createHash } from "node:crypto";
 
 import { getBuyersClient } from "@/lib/sanity/buyersClient";
 import { QBO_HISTORY_ID, QBO_TXN_MONTH_PREFIX } from "@/lib/site/ids";
-import type { QboTxn } from "@/lib/spending/shared";
+import { costOf, type QboTxn } from "@/lib/spending/shared";
 import type { BookNamed } from "./books";
 import { cachedBookLists } from "./booksCache";
 import { qboApi } from "./client";
 import { loadConnection } from "./store";
+import { findTaxAccount, TAX_KINDS } from "./taxAccounts";
 
 // Every QuickBooks transaction the spending needs (Niko, 3 Nov 2026: "yes do the quickbooks import"): expenses
 // (Purchase, with refunds as Credit), bills, suppliers' credits and bill payments, READ from the books and kept in
@@ -45,14 +46,23 @@ type Raw = {
 const APP_REF = /^((?:EXP|IN|BILL)-\d{4,}) from the site app/;
 const money = (n: unknown) => Math.round((Number(n) || 0) * 100) / 100;
 
-/** One transaction as the spending keeps it (class and location names from the books' own lists). */
-export function toTxn(type: QboTxn["type"], raw: Raw, classes: ReadonlyMap<string, string>, locations: ReadonlyMap<string, string>): QboTxn {
+/**
+ * One transaction as the spending keeps it (class and location names from the books' own lists). A line on one of the
+ * books' accounts for tax owed (`taxAccounts`, by id: lib/quickbooks/taxAccounts.ts) isn't a cost: it's kept apart.
+ */
+export function toTxn(
+  type: QboTxn["type"],
+  raw: Raw,
+  classes: ReadonlyMap<string, string>,
+  locations: ReadonlyMap<string, string>,
+  taxAccounts: ReadonlySet<string> = new Set()
+): QboTxn {
   // A refund on an expense, and a supplier's credit, come off what was spent.
   const sign = type === "VendorCredit" || (type === "Purchase" && raw.Credit === true) ? -1 : 1;
   const who = type === "Purchase" ? raw.EntityRef : raw.VendorRef;
   const isVendor = type !== "Purchase" || who?.type === "Vendor";
   const paidFrom = type === "BillPayment" ? (raw.CheckPayment?.BankAccountRef?.name ?? raw.CreditCardPayment?.CCAccountRef?.name ?? null) : (raw.AccountRef?.name ?? null);
-  const lines =
+  const all =
     type === "BillPayment"
       ? []
       : (raw.Line ?? [])
@@ -61,8 +71,12 @@ export function toTxn(type: QboTxn["type"], raw: Raw, classes: ReadonlyMap<strin
             const d = l.AccountBasedExpenseLineDetail ?? l.ItemBasedExpenseLineDetail;
             const cls = d?.ClassRef?.value ?? null;
             const account = l.AccountBasedExpenseLineDetail?.AccountRef?.name ?? l.ItemBasedExpenseLineDetail?.ItemRef?.name ?? null;
-            return { amount: sign * money(l.Amount), account, classId: cls, className: cls ? (classes.get(cls) ?? d?.ClassRef?.name ?? null) : null, description: (l.Description ?? "").slice(0, 200) };
+            const tax = taxAccounts.has(l.AccountBasedExpenseLineDetail?.AccountRef?.value ?? "");
+            return { tax, line: { amount: sign * money(l.Amount), account, classId: cls, className: cls ? (classes.get(cls) ?? d?.ClassRef?.name ?? null) : null, description: (l.Description ?? "").slice(0, 200) } };
           });
+  const lines = all.filter((l) => !l.tax).map((l) => l.line);
+  const taxLines = all.filter((l) => l.tax).map((l) => l.line);
+  const kept = money(taxLines.reduce((n, l) => n + l.amount, 0));
   const loc = raw.DepartmentRef?.value ?? null;
   const memo = (raw.PrivateNote ?? "").slice(0, 300);
   return {
@@ -83,7 +97,17 @@ export function toTxn(type: QboTxn["type"], raw: Raw, classes: ReadonlyMap<strin
     ...(type === "BillPayment"
       ? { paysBills: (raw.Line ?? []).flatMap((l) => ((l as { LinkedTxn?: { TxnId?: string; TxnType?: string }[] }).LinkedTxn ?? []).filter((t) => t.TxnType === "Bill" && t.TxnId).map((t) => t.TxnId!)) }
       : {}),
+    ...(taxLines.length && !lines.length ? { taxOnly: taxLines[0].account ?? "tax owed" } : kept ? { kept } : {}),
   };
+}
+
+/** The ids of the books' accounts for tax owed (lib/quickbooks/taxAccounts.ts): their lines aren't costs. */
+async function taxAccountIds(): Promise<Set<string>> {
+  const reply = await qboApi<{ QueryResponse?: { Account?: { Id: string; Name: string; FullyQualifiedName?: string; AccountType: string }[] } }>("query", {
+    query: { query: "select Id, Name, FullyQualifiedName, AccountType from Account maxresults 1000" },
+  });
+  const accounts = (reply.QueryResponse?.Account ?? []).map((a) => ({ id: a.Id, name: a.FullyQualifiedName || a.Name, type: a.AccountType }));
+  return new Set(TAX_KINDS.map((kind) => findTaxAccount(kind, accounts)?.id).filter((id): id is string => !!id));
 }
 
 /** Everything of one kind in the books, a thousand at a time. */
@@ -145,8 +169,9 @@ export async function syncHistory(force: boolean | "now" = false): Promise<Histo
     const lists = await cachedBookLists();
     const classes = names(lists.classes);
     const locations = names(lists.locations);
+    const taxAccounts = await taxAccountIds();
     const all: QboTxn[] = [];
-    for (const type of TYPES) for (const raw of await readAll(type)) all.push(toTxn(type, raw, classes, locations));
+    for (const type of TYPES) for (const raw of await readAll(type)) all.push(toTxn(type, raw, classes, locations, taxAccounts));
     const byMonth = new Map<string, QboTxn[]>();
     for (const t of all) {
       const month = /^\d{4}-\d{2}/.test(t.date) ? t.date.slice(0, 7) : "0000-00";
@@ -160,8 +185,8 @@ export async function syncHistory(force: boolean | "now" = false): Promise<Histo
       const json = JSON.stringify(txns);
       const hash = createHash("sha1").update(json).digest("hex");
       const id = QBO_TXN_MONTH_PREFIX + month;
-      // What the month cost (bill payments only pay bills), for the home page's tile.
-      const costs = Math.round(txns.filter((t) => t.type !== "BillPayment").reduce((n, t) => n + t.total, 0) * 100) / 100;
+      // What the month cost (bill payments only pay bills; tax kept back is part of a price, a tax payment no cost), for the home page's tile.
+      const costs = Math.round(txns.filter((t) => t.type !== "BillPayment").reduce((n, t) => n + costOf(t), 0) * 100) / 100;
       if (hashes.get(id) !== hash) tx.createOrReplace({ _id: id, _type: "qboTxnMonth", month, count: txns.length, costs, hash, json });
       hashes.delete(id);
     }

@@ -474,6 +474,45 @@ function awayInfo(w, date, slot, last){
   return l && l.s === "out" ? {since:l.date} : null;
 }
 
+/* ---------- tax kept back from the switch-over ---------- */
+// Niko, 3 Dec 2026: from the switch-over the company keeps 5% of each worker's pay back for GRA ("Take it off their
+// pay"), and SSNIT's 5.5% once they're on it. Niko, 4 Dec 2026: "i have to be able to choose between making a person a
+// taxable employee or just a casual worker": an employee (Workers: Paid as) has SSNIT's 5.5% and PAYE kept back
+// instead. The website says from which pay week, and this month's PAYE bands (window.__rcTax, at login).
+// lib/filings/shared.ts workerTax and employeeTax do the same sums for the tax returns: change them together.
+function taxRules(){ const t = window.__rcTax; return t && typeof t === "object" ? t : {from:null, ssnitFrom:null}; }
+function payeOn(chargeable){
+  let left = Math.max(0, chargeable), tax = 0;
+  for (const [width, pct] of taxRules().bands || []){ const part = width == null ? left : Math.min(left, width); tax += part*pct/100; left -= part; if (left <= 0) break; }
+  return r2(tax);
+}
+const chargeableOf = pay => r2(pay - r2(pay*5.5/100));
+/** An employee's pay earlier in a month (by the day it was paid, tax included) and the PAYE and SSNIT kept back from it. */
+function employeeMonth(wid, month){
+  let pay = 0, tax = 0, ssnit = 0;
+  for (const p of Object.values(S.pays)){ const x = p?.paid?.[wid];
+    if (!x || x.employee !== true || typeof x.at !== "string" || ymd(new Date(x.at)).slice(0, 7) !== month) continue;
+    pay += (Number(x.amount)||0) + (Number(x.tax)||0) + (Number(x.ssnit)||0); tax += Number(x.tax)||0; ssnit += Number(x.ssnit)||0; }
+  return {pay:r2(pay), tax:r2(tax), ssnit:r2(ssnit)};
+}
+// An employee's PAYE is GRA's monthly bands on their pay so far this month (after the 5.5%), less what was kept back
+// this month already, and SSNIT the same way (5.5% of the month's pay, less what was kept): the month then adds up to
+// what the PAYE and SSNIT returns work out, to the pesewa. paid: the week's payment, if made.
+function workerTax(ws, earned, w, paid){
+  const t = taxRules(), taxed = !!t.from && ws >= t.from && earned > 0;
+  if (taxed && w?.employee === true && Array.isArray(t.bands) && t.bands.length){
+    // Paid already: what was kept back then (the month's sums have moved on since).
+    if (paid && paid.employee === true){ const tax = r2(Number(paid.tax)||0), ssnit = r2(Number(paid.ssnit)||0); return {ssnit, tax, take:r2(earned - ssnit - tax), employee:true}; }
+    const so = employeeMonth(w.id, todayStr().slice(0, 7)), pay = r2(so.pay + earned);
+    const ssnit = Math.max(0, r2(r2(pay*5.5/100) - so.ssnit));
+    const tax = Math.max(0, r2(payeOn(chargeableOf(pay)) - so.tax));
+    return {ssnit, tax, take:r2(earned - ssnit - tax), employee:true};
+  }
+  const ssnit = taxed && t.ssnitFrom && ws >= t.ssnitFrom ? r2(earned*5.5/100) : 0;
+  const tax = taxed ? r2((earned - ssnit)*5/100) : 0;
+  return {ssnit, tax, take:r2(earned - ssnit - tax)};
+}
+
 /* ---------- week maths ---------- */
 function weekData(ws){
   const dates = weekDates(ws), pay = S.pays[ws] || {}, waived = pay.waived || {}, paid = pay.paid || {};
@@ -494,7 +533,9 @@ function weekData(ws){
     });
     const otPay = r2(otH * Number(S.settings.otRate)), cure = curing[w.id] || null;
     const curePay = cure ? r2(cure.pay) : 0, cureDed = cure ? r2(cure.ded) : 0;
-    rows.push({w, cells, sixths, pays, gross:r2(gross), ded:r2(ded), otH, otPay, otDays, cure, curePay, cureDed, net:r2(gross-ded+otPay+curePay-cureDed), lates, paid:paid[w.id]||null});
+    // earned: their pay for the week; net: what they're paid, after the tax kept back (from the switch-over).
+    const earned = r2(gross-ded+otPay+curePay-cureDed), t = workerTax(ws, earned, w, paid[w.id]);
+    rows.push({w, cells, sixths, pays, gross:r2(gross), ded:r2(ded), otH, otPay, otDays, cure, curePay, cureDed, earned, tax:t.tax, ssnit:t.ssnit, net:t.take, employee:!!t.employee, lates, paid:paid[w.id]||null});
   }
   const machines = MACHINES.map(m => { const used = dates.filter(d => machineAmt(d, m.id) > 0);
     return {m, used, total:r2(used.reduce((s, d) => s + machineAmt(d, m.id), 0))}; });
@@ -502,10 +543,13 @@ function weekData(ws){
   // The steel machines are paid apart from the wages (Niko, 30 Nov 2026: "remove this from the weekly pay calculations,
   // i take care of it separately"): their card keeps its own total and Pay buttons; To pay, Paid and Left are the workers'.
   const due = r2(rows.reduce((s, r) => s + r.net, 0));
+  const taxTotal = r2(rows.reduce((s, r) => s + r.tax, 0)), ssnitTotal = r2(rows.reduce((s, r) => s + r.ssnit, 0));
+  // Of the tax, the employees' PAYE (the rest is the casual workers' 5%).
+  const payeTotal = r2(rows.reduce((s, r) => s + (r.employee ? r.tax : 0), 0)), employees = rows.filter(r => r.employee).length;
   const paidList = workerPays(pay);
   const paidTotal = r2(paidList.reduce((s, p) => s + Number(p.amount||0), 0));
   const byMethod = {}; paidList.forEach(p => byMethod[p.method] = r2((byMethod[p.method]||0) + Number(p.amount||0)));
-  return {dates, rows, steelRows, machines, machineTotal, due, paidTotal, byMethod, pay};
+  return {dates, rows, steelRows, machines, machineTotal, due, taxTotal, ssnitTotal, payeTotal, employees, paidTotal, byMethod, pay};
 }
 /** A pay week's payments to the workers: the steel machines' payment (paid apart from the wages) left out. */
 function workerPays(pay){ return Object.entries(pay?.paid || {}).filter(([k, p]) => k !== "machines" && p).map(([, p]) => p); }
@@ -951,6 +995,15 @@ function newWorkerHtml(){
     <div class="row"><button class="btn primary" data-act="savenewworker">Save worker</button><button class="btn" data-act="cancelnewworker">Cancel</button></div>
   </div>`;
 }
+// Paid as (Niko, 4 Dec 2026: "i have to be able to choose between making a person a taxable employee or just a casual
+// worker. many of the workers come and go and aren't permanent, another issue is some of them are undocumented").
+function paidAsHtml(emp){
+  return `<div class="paidas"><span class="calc">Paid as</span>
+    <div class="chips"><button data-act="edemp" data-v="0" class="${emp ? "" : "on"}" aria-pressed="${!emp}">Casual worker</button><button data-act="edemp" data-v="1" class="${emp ? "on" : ""}" aria-pressed="${emp}">Employee</button></div>
+    <p class="calc">${emp
+      ? "From the switch-over, PAYE and SSNIT's 5.5% come off their pay, and the company adds 13% for SSNIT. GRA and SSNIT take an employee by their Ghana Card: type the number on Tax &amp; filings."
+      : "From the switch-over, 5% of their pay comes off for GRA. For workers who come and go, and anyone without a Ghana Card: SSNIT and GRA take an employee by it."}</p></div>`;
+}
 function rowHtml(w, date, away, held){
   // held: the marks as they were when the tapping started (holdRows). Until it settles, the row's line of details stays
   // as it was, so the row keeps its height; only its buttons (and its dots) show the new mark.
@@ -1001,6 +1054,7 @@ function viewWeek(){
       <div><small>Left</small><b class="num">${tile(Math.max(0, remaining))}</b></div></div>
     <p class="bymethod">${Object.keys(W.byMethod).length ? "Paid so far: "+Object.entries(W.byMethod).map(([k,v]) => METHODS[k]+" "+ghs(v)).join(" · ") : "Nothing paid yet this week."}
       ${isCur ? " Figures update as you mark attendance." : ""} Tap a day under a name to pay it as a half or full day.</p>
+    ${taxWeekHtml(W, ws)}
     ${locationsHtml(ws)}
     ${momoWeekHtml(W)}
     <div class="actions"><button class="btn" data-act="copy" aria-expanded="${!!S.copyOpen}">Copy report for WhatsApp</button>
@@ -1045,6 +1099,18 @@ function viewWeek(){
   return h;
 }
 
+/** The tax kept back this week, or (in the four weeks before the switch-over) when it starts. */
+function taxWeekHtml(W, ws){
+  const t = taxRules();
+  if ((W.taxTotal || W.ssnitTotal) && !W.employees) return `<p class="bymethod">Kept back from their pay for GRA (5%): <b class="num">${ghs(W.taxTotal)}</b>${W.ssnitTotal ? ` · for SSNIT (5.5%): <b class="num">${ghs(W.ssnitTotal)}</b>` : ""}. The company pays it by the 15th of next month: it's on Tax &amp; filings.</p>`;
+  if (W.taxTotal || W.ssnitTotal){ const casual = r2(W.taxTotal - W.payeTotal);
+    return `<p class="bymethod">Kept back from their pay for GRA: <b class="num">${ghs(W.taxTotal)}</b> (${casual ? `5% from casual workers ${ghs(casual)}, ` : ""}PAYE from ${W.employees === 1 ? "the employee" : W.employees+" employees"} ${ghs(W.payeTotal)})${W.ssnitTotal ? ` · for SSNIT (5.5%): <b class="num">${ghs(W.ssnitTotal)}</b>` : ""}. The company pays GRA by the 15th of next month and SSNIT by the 14th: it's on Tax &amp; filings.</p>`; }
+  if (t.from && ws < t.from && (parseYmd(t.from) - parseYmd(ws)) <= 28*864e5){
+    const emp = Object.values(S.workers).filter(w => w.active !== false && w.employee === true && w.trade !== "steel").length;
+    return `<p class="bymethod"><span class="pill late">Tax</span> From the week of ${dayLabel(t.from)}, ${emp ? `tax is kept back from the workers' pay: 5% from each casual worker, PAYE and SSNIT from the ${emp === 1 ? "employee" : emp+" employees"}` : "5% of each worker's pay is kept back for GRA"}. Tell the workers before then.</p>`; }
+  return "";
+}
+
 function machinesPayHtml(W, ws){
   return `<section class="group"><div class="ghead"><h2>Steel machines</h2><small class="num">${ghs(W.machineTotal)}</small></div><div class="rows"><div class="pcard">` +
     W.machines.map(x => { const each = [...new Set(x.used.map(d => machineAmt(d, x.m.id)))];
@@ -1058,7 +1124,7 @@ function machinesPayHtml(W, ws){
 function payCard(r, W, ws){
   const w = r.w;
   return `<div class="pcard">
-    <div class="pline"><b>${nameHtml(w)} <span class="calc">${TRADES[w.trade].label}</span></b><span class="amount num">${ghs(r.net)}</span></div>
+    <div class="pline"><b>${nameHtml(w)} <span class="calc">${TRADES[w.trade].label}${w.employee === true ? " · Employee" : ""}</span></b><span class="amount num">${ghs(r.net)}</span></div>
     <div class="week6">${W.dates.map((d,i) => { const po = r.pays[i], sel = S.dayEdit?.w === w.id && S.dayEdit?.d === d;
       return `<button class="dcell${po != null ? " ov" : ""}${sel ? " sel" : ""}" data-act="dayedit" data-w="${w.id}" data-v="${d}" aria-expanded="${sel}" aria-label="${dayLabel(d)}: change pay">${DOW[parseYmd(d).getDay()]}<div class="bars">${r.cells[i].map(s => `<i class="${s}"></i>`).join("")}</div>${po != null ? `<span class="paymark">${payTxt(po)}</span>` : ""}${r.otDays[i] ? `<span class="otmark num">+${hrs(r.otDays[i])}</span>` : ""}</button>`; }).join("")}</div>
     ${dayEditHtml(r, W)}
@@ -1066,6 +1132,7 @@ function payCard(r, W, ws){
     ${r.lates.length ? `<ul class="lates">${r.lates.map(l => `<li class="${l.off?"waived":""}"><span class="num">${dayLabel(l.date).slice(0,3)} marked ${l.time} · ${l.min} min late · −${ghs(l.amt)}</span>
       <button data-act="waive" data-v="${l.key}">${l.off ? "Deduct" : "Waive"}</button></li>`).join("")}</ul>` : ""}
     ${r.cure ? cureHtml(r) : ""}
+    ${r.tax || r.ssnit ? `<p class="calc num">Pay ${ghs(r.earned)} − ${r.employee ? "PAYE" : "tax 5%"} ${ghs(r.tax)}${r.ssnit ? ` − SSNIT 5.5% ${ghs(r.ssnit)}` : ""} = <b>${ghs(r.net)}</b> to them</p>` : ""}
     ${payControls(w.id, r.paid, r.net, ws)}
   </div>`;
 }
@@ -1079,7 +1146,7 @@ function dayEditHtml(r, W){
 }
 
 function payControls(id, paid, amount, ws, steel){
-  if (paid) return `<div class="paid"><span>Paid ${ghs(paid.amount)} by ${METHODS[paid.method]}${paid.to?" to "+esc(paid.to):""} · ${dayLabel(ymd(new Date(paid.at))).slice(0,3)} ${hm(new Date(paid.at))}${paid.ref?" · Ref "+esc(paid.ref):""}</span>
+  if (paid) return `<div class="paid"><span>Paid ${ghs(paid.amount)} by ${METHODS[paid.method]}${paid.to?" to "+esc(paid.to):""}${paid.tax?" · tax "+ghs(paid.tax)+" kept back":""}${paid.ssnit?" · SSNIT "+ghs(paid.ssnit):""} · ${dayLabel(ymd(new Date(paid.at))).slice(0,3)} ${hm(new Date(paid.at))}${paid.ref?" · Ref "+esc(paid.ref):""}</span>
     <button data-act="unpay" data-w="${id}">Undo</button></div>`;
   const pf = S.payForm;
   if (pf && pf.id === id && pf.ws === ws){
@@ -1171,6 +1238,7 @@ function viewWorkers(){
         <div class="chips">${Object.entries(TRADES).map(([k,t]) => `<button data-act="edtrade" data-v="${k}" class="${(S.draft.edTrade||w.trade)===k?"on":""}">${t.label}</button>`).join("")}</div>
         <label for="ed-nick">Nickname (what the site calls them)<input class="field" id="ed-nick" autocomplete="off" value="${esc(S.draft["ed-nick"] ?? w.nick ?? "")}"></label>
         ${(S.draft.edTrade||w.trade) !== "steel" && money() ? `<label for="ed-rate">Special day rate, GH₵ (leave empty for the normal ${ghs(S.settings.rates[S.draft.edTrade||w.trade]).replace(".00","")})<input class="field num" id="ed-rate" inputmode="decimal" autocomplete="off" placeholder="Normal rate" value="${esc(S.draft["ed-rate"] ?? (w.rate || ""))}"></label>` : ""}
+        ${(S.draft.edTrade||w.trade) !== "steel" && money() ? paidAsHtml(S.draft.edEmp ?? (w.employee === true)) : ""}
         <div class="row">
           <label for="ed-phone">Phone number<input class="field num" id="ed-phone" type="tel" inputmode="tel" autocomplete="off" value="${esc(S.draft["ed-phone"] ?? w.phone ?? "")}"></label>
           <label for="ed-momo">MoMo number<input class="field num" id="ed-momo" type="tel" inputmode="tel" autocomplete="off" value="${esc(S.draft["ed-momo"] ?? w.momo ?? "")}"></label></div>
@@ -1187,7 +1255,7 @@ function viewWorkers(){
         <button class="btn" data-act="toggleactive" data-w="${w.id}">${w.active===false?"Bring back":"Stopped working"}</button>
         <button class="btn" data-act="canceledit">Cancel</button></div></div></div>`;
       const contact = [w.phone ? "☎ "+esc(w.phone) : "", w.momo ? "MoMo "+esc(w.momo)+(w.momoName ? " ("+esc(w.momoName)+")" : "") : ""].filter(Boolean).join(" · ");
-      return `<div class="wrow"><div class="wname"><b>${nameHtml(w)}</b><span class="meta">${TRADES[w.trade].label}${w.trade!=="steel" && money()?" · "+ghs(rate(w)).replace(".00","")+"/day":""}${special(w) && money()?' <span class="pill late">Special rate</span>':""}${w.active===false?' <span class="pill">Not on site</span>':""}${w.idPhoto?' <span class="pill ok">ID</span>':""}${momoPill(w)}</span>
+      return `<div class="wrow"><div class="wname"><b>${nameHtml(w)}</b><span class="meta">${TRADES[w.trade].label}${w.trade!=="steel" && money()?" · "+ghs(rate(w)).replace(".00","")+"/day":""}${special(w) && money()?' <span class="pill late">Special rate</span>':""}${w.employee===true && money()?' <span class="pill">Employee</span>':""}${w.active===false?' <span class="pill">Not on site</span>':""}${w.idPhoto?' <span class="pill ok">ID</span>':""}${momoPill(w)}</span>
         ${contact ? `<span class="meta contact num">${contact}</span>` : ""}
         ${w.momo ? `<button class="btn copybtn" data-act="copymomo" data-v="${esc(momoDigits(w.momo))}">📋 Copy MoMo</button>` : ""}</div>
         <button class="btn" data-act="edit" data-w="${w.id}">Edit</button></div>`;
@@ -1366,13 +1434,25 @@ document.addEventListener("click", async e => {
       const amt = r2(Number(String(S.draft["pf-amount"] ?? document.getElementById("pf-amount").value).replace(/,/g,"")));
       if (!(amt > 0)) return toast("Enter the amount you paid.");
       const rec = {amount:amt, method:S.payForm.method, at:new Date().toISOString()};
+      // From the switch-over: the tax kept back from their pay goes with the payment (paying more than what's left
+      // after tax means that much of it wasn't kept back: the company still owes it).
+      const row = wid === "machines" ? null : weekData(S.week).rows.find(r => r.w.id === wid);
+      // Paid as an employee: their PAYE for the rest of the month counts this payment (and the PAYE return lists them apart).
+      if (row && row.employee) rec.employee = true;
+      let short = 0;
+      if (row && (row.tax || row.ssnit)){
+        const over = Math.max(0, r2(amt - row.net)), kept = Math.max(0, r2(row.tax + row.ssnit - over)), ssnit = Math.min(row.ssnit, kept);
+        if (ssnit) rec.ssnit = ssnit;
+        if (r2(kept - ssnit)) rec.tax = r2(kept - ssnit);
+        short = r2(row.tax + row.ssnit - kept);
+      }
       const ref = (S.draft["pf-ref"]||"").trim(); if (ref) rec.ref = ref;
       const to = (S.draft["pf-to"]||"").trim(); if (to) rec.to = to;
       const patch = {paid:{[wid]:rec}};
       S.pays[S.week] = deepMerge({weekStart:S.week, ...(S.pays[S.week]||{})}, patch);
       writeDoc("payments/"+S.week, patch, {weekStart:S.week});
       S.payForm = null; ["pf-amount","pf-ref","pf-to"].forEach(k => delete S.draft[k]);
-      toast("Recorded "+ghs(amt)+" by "+METHODS[rec.method]); break; }
+      toast(short ? "Recorded "+ghs(amt)+": that's more than their pay after tax, so "+ghs(short)+" of the tax wasn't kept back" : "Recorded "+ghs(amt)+" by "+METHODS[rec.method]+(rec.tax ? ", "+ghs(rec.tax)+" tax kept back" : "")); break; }
     case "unpay": { const patch = {paid:{[wid]:null}};
       S.pays[S.week] = deepMerge({...(S.pays[S.week]||{})}, patch); writeDoc("payments/"+S.week, patch, {weekStart:S.week}); break; }
     case "copy": S.copyOpen = !S.copyOpen; if (S.copyOpen){ S.exportOpen = false; S.affinityOpen = false; } break;
@@ -1424,7 +1504,7 @@ document.addEventListener("click", async e => {
       writeDoc("workers/"+id, data, data).then(() => { if (checked && data.momo && canCheckMomo()) checkMomo("pay-"+id, {number:data.momo, worker:id, name, momoName:data.momoName}); });
       S.newWorker = null; clearDrafts("nw-");
       toast("Added "+name); break; }
-    case "edit": S.editId = wid; S.confirmDel = null; delete S.momoChk[wid]; ["ed-name","ed-nick","ed-rate","ed-phone","ed-momo","ed-momoname","edTrade"].forEach(k => delete S.draft[k]); break;
+    case "edit": S.editId = wid; S.confirmDel = null; delete S.momoChk[wid]; ["ed-name","ed-nick","ed-rate","ed-phone","ed-momo","ed-momoname","edTrade","edEmp"].forEach(k => delete S.draft[k]); break;
     case "viewphoto": S.viewPhoto = v; break;
     case "closephoto": S.viewPhoto = null; break;
     case "delphoto": {
@@ -1433,6 +1513,7 @@ document.addEventListener("click", async e => {
       w.idPhoto = null; writeDoc("workers/"+wid, {idPhoto:null}, {name:w.name, trade:w.trade});
       S.assets.delete(old).catch(() => {}); toast("ID photo removed"); break; }
     case "edtrade": S.draft.edTrade = v; break;
+    case "edemp": S.draft.edEmp = v === "1"; break;
     case "canceledit": S.editId = null; break;
     case "saveworker": {
       const w = S.workers[wid], name = (S.draft["ed-name"] ?? w.name).trim() || w.name, trade = S.draft.edTrade || w.trade;
@@ -1441,9 +1522,12 @@ document.addEventListener("click", async e => {
       const rs = String(S.draft["ed-rate"] ?? (w.rate || "")).replace(/,/g,"").trim(), rn = Number(rs);
       if (rs && !(rn > 0)) return toast("Special day rate must be a number, or leave it empty.");
       const rateVal = rs ? r2(rn) : null;
-      const change = {name, nick, trade, phone, momo, momoName, ...(money() ? {rate:rateVal} : {})};   // without Payday the rate is never touched
+      // Without Payday the rate (and employee or casual) is never touched.
+      const change = {name, nick, trade, phone, momo, momoName, ...(money() ? {rate:rateVal, employee:trade !== "steel" && (S.draft.edEmp ?? (w.employee === true))} : {})};
+      const was = w.employee === true, turned = money() && change.employee !== was;
       Object.assign(w, change);
-      writeDoc("workers/"+wid, change, {active:true}); S.editId = null; toast("Saved "+name); break; }
+      writeDoc("workers/"+wid, change, {active:true}); S.editId = null; delete S.draft.edEmp;
+      toast("Saved "+name+(turned ? (change.employee ? ": paid as an employee from now on" : ": paid as a casual worker from now on") : "")); break; }
     case "toggleactive": { const w = S.workers[wid], active = w.active === false;
       w.active = active; writeDoc("workers/"+wid, {active}, {name:w.name, trade:w.trade}); S.editId = null; break; }
     case "savesettings": {
@@ -1568,21 +1652,23 @@ async function exportXlsx(range){
     for (const ws of [...weeks].sort()){
       const W = weekData(ws);
       for (const r of W.rows){ if (!r.net && !r.paid) continue;
-        pays.push({"Week starting":ws, "Worker":r.w.name, "Nickname":r.w.nick||"", "Trade":TRADES[r.w.trade].label, "Days worked":r2(r.sixths/6),
+        pays.push({"Week starting":ws, "Worker":r.w.name, "Nickname":r.w.nick||"", "Trade":TRADES[r.w.trade].label, "Paid as":r.w.employee === true ? "Employee" : "Casual worker", "Days worked":r2(r.sixths/6),
           "Day rate (GHS)":rate(r.w), "Wages (GHS)":r.gross, "Late deductions (GHS)":r.ded, "Overtime hours":r.otH, "Overtime pay (GHS)":r.otPay,
           "Curing pay (GHS)":r.curePay || "", "Curing deductions (GHS)":r.cureDed || "",
-          "Amount due (GHS)":r.net, "Amount paid (GHS)":r.paid ? r.paid.amount : "", "Paid by":r.paid ? METHODS[r.paid.method] : "",
+          "Pay before tax (GHS)":r.earned, "Tax: 5% or PAYE (GHS)":r.tax || "", "SSNIT 5.5% (GHS)":r.ssnit || "",
+          "Amount due (GHS)":r.net, "Amount paid (GHS)":r.paid ? r.paid.amount : "", "Tax kept back (GHS)":r.paid?.tax || "", "SSNIT kept back (GHS)":r.paid?.ssnit || "", "Paid by":r.paid ? METHODS[r.paid.method] : "",
           "Paid on":r.paid ? ymd(new Date(r.paid.at))+" "+hm(new Date(r.paid.at)) : "", "Reference":r.paid?.ref || "", "Paid to":r.paid?.to || ""}); }
       const mp = W.pay.paid?.machines;
-      if (W.machineTotal || mp) pays.push({"Week starting":ws, "Worker":"Steel machines", "Nickname":"", "Trade":W.machines.map(x => x.m.short+" "+x.used.length+(x.used.length === 1 ? " day" : " days")).join(", "),
+      if (W.machineTotal || mp) pays.push({"Week starting":ws, "Worker":"Steel machines", "Nickname":"", "Trade":W.machines.map(x => x.m.short+" "+x.used.length+(x.used.length === 1 ? " day" : " days")).join(", "), "Paid as":"",
         "Days worked":"", "Day rate (GHS)":"", "Wages (GHS)":W.machineTotal, "Late deductions (GHS)":"", "Overtime hours":"", "Overtime pay (GHS)":"",
         "Curing pay (GHS)":"", "Curing deductions (GHS)":"",
-        "Amount due (GHS)":W.machineTotal, "Amount paid (GHS)":mp ? mp.amount : "", "Paid by":mp ? METHODS[mp.method] : "",
+        "Pay before tax (GHS)":W.machineTotal, "Tax: 5% or PAYE (GHS)":"", "SSNIT 5.5% (GHS)":"",
+        "Amount due (GHS)":W.machineTotal, "Amount paid (GHS)":mp ? mp.amount : "", "Tax kept back (GHS)":"", "SSNIT kept back (GHS)":"", "Paid by":mp ? METHODS[mp.method] : "",
         "Paid on":mp ? ymd(new Date(mp.at))+" "+hm(new Date(mp.at)) : "", "Reference":mp?.ref || "", "Paid to":mp?.to || ""});
     }
     const mach = Object.keys(S.days).filter(d => d >= from && d <= to && MACHINES.some(m => machineAmt(d, m.id) > 0)).sort()
       .map(d => ({"Date":d, "Day":DOW[parseYmd(d).getDay()], ...Object.fromEntries(MACHINES.map(m => [m.label+" (GHS)", machineAmt(d, m.id) || ""]))}));
-    const staff = workers.map(w => ({"Name":w.name, "Nickname":w.nick||"", "Trade":TRADES[w.trade].label, "Day rate (GHS)":w.trade==="steel" ? "" : rate(w),
+    const staff = workers.map(w => ({"Name":w.name, "Nickname":w.nick||"", "Trade":TRADES[w.trade].label, "Paid as":w.employee === true ? "Employee" : "Casual worker", "Day rate (GHS)":w.trade==="steel" ? "" : rate(w),
       "Phone":w.phone||"", "MoMo number":w.momo||"", "MoMo name":w.momoName||"", "On site":w.active===false ? "No" : "Yes", "ID photo saved":w.idPhoto ? "Yes" : "No"}));
 
     const wb = XLSX.utils.book_new();
@@ -1738,6 +1824,8 @@ function simpleReport(ws){
     lines.push("_"+g.label+" total: "+cedis(r2(rows.reduce((s, r) => s + r.net, 0)))+"_");
   }
   lines.push("", "*Total: "+cedis(W.due)+"*");
+  if ((W.taxTotal || W.ssnitTotal) && !W.employees) lines.push("_After tax: 5% of their pay ("+cedis(W.taxTotal)+") kept back for GRA"+(W.ssnitTotal ? ", "+cedis(W.ssnitTotal)+" for SSNIT" : "")+"_");
+  else if (W.taxTotal || W.ssnitTotal) lines.push("_After tax: "+cedis(W.taxTotal)+" kept back for GRA (5% from casual workers, PAYE from employees)"+(W.ssnitTotal ? ", "+cedis(W.ssnitTotal)+" for SSNIT" : "")+"_");
   if (W.paidTotal) lines.push("Paid so far: "+cedis(W.paidTotal)+", left: "+cedis(Math.max(0, r2(W.due - W.paidTotal))));
   return lines.join("\n");
 }
@@ -1751,10 +1839,14 @@ function fullReport(ws){
     if (r.otH) l += ` + overtime ${hrs(r.otH)} ${ghs(r.otPay)}`;
     if (r.curePay) l += ` + curing ${r.cure.days.length} ${r.cure.days.length === 1 ? "day" : "days"} ${ghs(r.curePay)}`;
     if (r.cureDed) l += ` − found dry ${r.cure.fines.filter(f => !f.off).length}× ${ghs(r.cureDed)}`;
-    if (r.ded || r.otH || r.curePay || r.cureDed) l += ` = ${ghs(r.net)}`;
+    if (r.tax) l += ` − ${r.employee ? "PAYE" : "tax 5%"} ${ghs(r.tax)}`;
+    if (r.ssnit) l += ` − SSNIT ${ghs(r.ssnit)}`;
+    if (r.ded || r.otH || r.curePay || r.cureDed || r.tax || r.ssnit) l += ` = ${ghs(r.net)}`;
     if (r.paid) l += ` · PAID ${ghs(r.paid.amount)} ${METHODS[r.paid.method]}`;
     lines.push(l); }
   lines.push("", "Total due: "+ghs(W.due), "Paid: "+ghs(W.paidTotal));
+  if ((W.taxTotal || W.ssnitTotal) && !W.employees) lines.push("Kept back for GRA (5%): "+ghs(W.taxTotal)+(W.ssnitTotal ? ", for SSNIT (5.5%): "+ghs(W.ssnitTotal) : ""));
+  else if (W.taxTotal || W.ssnitTotal) lines.push("Kept back for GRA: "+ghs(W.taxTotal)+" (5% from casual workers "+ghs(r2(W.taxTotal - W.payeTotal))+", PAYE from employees "+ghs(W.payeTotal)+")"+(W.ssnitTotal ? ", for SSNIT (5.5%): "+ghs(W.ssnitTotal) : ""));
   // The steel machines are paid apart from the wages (30 Nov 2026): after the totals, not in them.
   if (W.machineTotal || W.pay.paid?.machines){
     let l = "Steel machines, paid separately (not in the total): "+(W.machines.filter(x => x.used.length).map(x => x.m.short.toLowerCase()+" "+x.used.length+(x.used.length === 1 ? " day" : " days")+" "+ghs(x.total)).join(", ") || "none used");
@@ -1847,6 +1939,8 @@ function tellApp(){
 
 /* ---------- boot ---------- */
 render();
+// The workers' tax rules came with the login (rollcall-shim.js): the figures are drawn again with them.
+window.addEventListener("rc-tax", () => { if (S.status !== "loading") softRender(); });
 (async () => {
   for (let i = 0; i < 60 && !window.claude?.use; i++) await new Promise(r => setTimeout(r, 100));
   let db = null; try { db = window.claude?.use ? await window.claude.use("db") : null; } catch(e){}

@@ -111,3 +111,24 @@
   color: var(--x-accent);
   font-weight: 600;
 }
+
+/* Their ID and source of money, and a payment's E-VAT number (3 Dec 2026). */
+.muted {
+  margin: 0;
+  font-size: 14px;
+  color: var(--x-muted);
+}
+.warnSmall {
+  color: var(--x-amber);
+  font-weight: 600;
+}
+.link {
+  padding: 4px 2px;
+  border: 0;
+  background: none;
+  color: var(--x-accent);
+  font: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  cursor: pointer;
+}

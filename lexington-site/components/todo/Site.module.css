@@ -2422,3 +2422,28 @@
     padding: 12px;
   }
 }
+
+/* The supplier's tax kept back, from the switch-over (ExpenseForm "Tax to keep back"). */
+.taxBox {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border: 1.5px solid var(--x-line);
+  border-radius: 8px;
+}
+.taxLine {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.45;
+}
+/* The box's link buttons on a row of their own: their 44px tap height would stretch a line of text. */
+.taxLinks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 18px;
+  margin: -8px 0;
+}
+.taxEdit {
+  display: grid;
+  gap: 8px;
+}

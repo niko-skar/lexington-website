@@ -50,6 +50,55 @@ export interface BuyerPaymentRow {
   noEmail: boolean;
   /** The money in (IN-0001) in the expenses that is this payment, once tied. */
   entry: { id: string; ref: string | null } | null;
+  /** It carries the company's VAT (lib/filings/shared.ts paymentHasVat): its receipt shows the tax, and GRA's E-VAT invoice is needed. */
+  vat: boolean;
+  /** That E-VAT invoice's number, once typed (it's on the receipt). */
+  evat: string | null;
+}
+
+/**
+ * From the switch-over (Niko, 3 Dec 2026: "let's build them"), each buyer's ID and where their money comes from are
+ * written down once (the anti-money-laundering rules for property sellers), and the money comes through the bank, never
+ * in cash. Kept apart from the buyer's account (the portal never shows it): the office only.
+ */
+export const KYC_ID_TYPES = [
+  { value: "ghana-card", label: "Ghana Card" },
+  { value: "passport", label: "Passport" },
+  { value: "other", label: "Other ID" },
+] as const;
+export type KycIdType = (typeof KYC_ID_TYPES)[number]["value"];
+export const KYC_SOURCES = [
+  { value: "salary", label: "Salary" },
+  { value: "business", label: "Own business" },
+  { value: "savings", label: "Savings" },
+  { value: "property", label: "Sale of property or land" },
+  { value: "loan", label: "Loan or mortgage" },
+  { value: "family", label: "Family" },
+  { value: "other", label: "Other" },
+] as const;
+export type KycSource = (typeof KYC_SOURCES)[number]["value"];
+export const MAX_KYC_NOTE = 200;
+export const MAX_ID_NUMBER = 30;
+
+export interface BuyerKyc {
+  idType: KycIdType;
+  idNumber: string;
+  source: KycSource;
+  note: string | null;
+  /** Who wrote it down, and when. */
+  by: string;
+  at: string;
+}
+export const kycIdLabel = (t: string) => KYC_ID_TYPES.find((x) => x.value === t)?.label ?? "ID";
+export const kycSourceLabel = (t: string) => KYC_SOURCES.find((x) => x.value === t)?.label ?? "Other";
+
+/** An E-VAT invoice number as typed: null for none, undefined when it isn't one (letters, figures, - / . only). */
+export function cleanEvat(value: unknown): string | null | undefined {
+  if (value === null || value === undefined) return null;
+  if (typeof value !== "string") return undefined;
+  const v = value.trim().replace(/\s+/g, " ");
+  if (!v) return null;
+  return /^[A-Za-z0-9][A-Za-z0-9 ./_-]{0,39}$/.test(v) ? v : undefined;
 }
 
 /**
@@ -110,12 +159,24 @@ export interface BuyerRow {
   balanceUSD: number;
   /** Newest first. */
   payments: BuyerPaymentRow[];
+  /** Their ID and where their money comes from, once written down. */
+  kyc: BuyerKyc | null;
 }
 
 export interface BuyersData {
   buyers: BuyerRow[];
   /** The cedi rate used last (to start the next cedi payment with). */
   lastRate: number | null;
+  /** Tax & filings' dates, as Buyers uses them (missing on a page saved before they were). */
+  tax?: BuyersTax;
+}
+
+export interface BuyersTax {
+  /** The switch-over day (YYYY-MM-DD): from it no cash, and every buyer's ID and source of money written down. */
+  from: string | null;
+  /** The company's VAT from this day, and buyers set by hand (lib/filings/shared.ts paymentHasVat). */
+  vatFrom: string | null;
+  vatBuyers: Record<string, boolean>;
 }
 
 /** "US$ 130,900", or "US$ 1,438.60" when there are cents. */

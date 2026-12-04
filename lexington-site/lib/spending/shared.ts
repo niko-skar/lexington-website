@@ -34,7 +34,17 @@ export interface QboTxn {
   appRef: string | null;
   /** A bill payment: the bills it paid (their ids in QuickBooks). */
   paysBills?: string[];
+  /**
+   * The tax kept back on it for GRA or SSNIT, signed like `total` (its lines on the books' tax accounts,
+   * lib/quickbooks/taxAccounts.ts): not a cost, and not among `lines`. The cost is the price: `total` less this.
+   */
+  kept?: number;
+  /** Every line is on a tax account (that account's name): a payment of the company's own taxes, or a supplier's credit for the tax kept back. Not a cost. */
+  taxOnly?: string;
 }
+
+/** What a transaction cost: the price, the tax kept back from the payment included; nothing for one that only moves tax owed. */
+export const costOf = (t: Pick<QboTxn, "total" | "kept" | "taxOnly">) => (t.taxOnly ? 0 : Math.round((t.total - (t.kept ?? 0)) * 100) / 100);
 
 /** Costs, the money that paid bills, and credits: what an entry is. */
 export type SpendKind = "expense" | "bill" | "credit" | "payment";

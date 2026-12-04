@@ -25,10 +25,12 @@ import {
   MAX_RECEIPTS,
   METHODS,
   money,
+  TAX_PAID,
   todayISO,
   VAT_RATE,
   type Expense,
   type ExtraCategory,
+  type TaxPaid,
 } from "./shared";
 
 // Sanity asset ids: image-<sha1>-<width>x<height>-<format>, file-<sha1>-<extension>.
@@ -41,6 +43,8 @@ export const FIELDS = `{
   "kind": coalesce(kind, "expense"),
   "forWho": coalesce(forWho, "Site"),
   amount,
+  "taxKept": taxKept,
+  "taxPaid": taxPaid{ form, month },
   "vat": coalesce(vat, false),
   "vatRate": vatRate,
   "supplier": coalesce(supplier, ""),
@@ -59,7 +63,7 @@ export const FIELDS = `{
   "driveUrl": sheet.fileUrl,
   "bank": bank{ at, account, balance, "matched": coalesce(matched, false) },
   "costClass": costClass{ id, name },
-  "payday": payday{ week, kind, lines[]{ id, name, group, amount, at, ref } },
+  "payday": payday{ week, kind, lines[]{ id, name, group, amount, tax, ssnit, employee, at, ref } },
   "steelTons": steelTons,
   "billId": billId,
   "poId": poId,
@@ -172,9 +176,13 @@ async function fields(me: TodoMe, body: Record<string, unknown>, receiptId: stri
   const amount = Math.round(cleanNumber(body.amount, inflow ? "Enter the amount received." : "Enter the amount paid.") * 100) / 100;
   const method = pick(body.method, METHODS, inflow ? "Pick how the money came in." : "Pick how it was paid.");
   const category = inflow ? null : pick(body.category, CATEGORIES, "Pick Material, Service or Other.");
-  // The floors, and the QuickBooks locations that aren't one ("Foundations", "Stormdrain").
-  const areas = inflow || forWho !== "Site" ? [] : areasWith(FLOORS, (await cachedBookLists().catch(() => ({ locations: [] }))).locations);
-  const floor = inflow || forWho !== "Site" ? null : pick(body.floor, areas, "Pick the floor or area.");
+  // A payment of the company's own taxes (to GRA, SSNIT or the pension trustee): which return it pays. Money out only.
+  const taxPaid = inflow ? null : cleanTaxPaid(body.taxPaid);
+  // The floors, and the QuickBooks locations that aren't one ("Foundations", "Stormdrain"). A tax payment isn't a cost
+  // of any floor: it has none.
+  const onFloor = !inflow && forWho === "Site" && !taxPaid;
+  const areas = onFloor ? areasWith(FLOORS, (await cachedBookLists().catch(() => ({ locations: [] }))).locations) : [];
+  const floor = onFloor ? pick(body.floor, areas, "Pick the floor or area.") : null;
   // VAT is in the amount; Niko, 23 Oct 2026: "if VAT is ticked then a photo is required".
   const vat = body.vat === true;
   let vatRate: number | null = null;
@@ -184,6 +192,8 @@ async function fields(me: TodoMe, body: Record<string, unknown>, receiptId: stri
     vatRate = Math.round(rate * 100) / 100;
     if (!receiptId) throw new TodoError(400, "With VAT, the receipt is a must: take a photo of it or upload it.");
   }
+  // The tax kept back (a supplier's WHT, from the switch-over): money out only, less than the amount. None on a tax payment.
+  const taxKept = inflow || taxPaid ? null : cleanKept(body.taxKept, amount);
   let material: string | null = null;
   let qty: number | null = null;
   let itemId: string | null = null;
@@ -207,6 +217,9 @@ async function fields(me: TodoMe, body: Record<string, unknown>, receiptId: stri
     kind,
     forWho,
     amount,
+    // A change from a page that doesn't know about the tax kept back leaves it as it was (a tax payment has none).
+    ...(self && body.taxKept === undefined && !taxPaid ? {} : { taxKept }),
+    ...(self && body.taxPaid === undefined ? {} : { taxPaid }),
     vat,
     vatRate,
     supplier: cleanText(body.supplier, MAX_SUPPLIER, "supplier"),
@@ -220,14 +233,32 @@ async function fields(me: TodoMe, body: Record<string, unknown>, receiptId: stri
     toStore,
     // A change from a page that doesn't know about deliveries leaves the tie as it was.
     ...(self && body.alreadyIn === undefined ? {} : { alreadyIn }),
-    // The QuickBooks class (cost type): site expenses only.
-    costClass: inflow || forWho !== "Site" ? null : cleanClass(body.costClass),
+    // The QuickBooks class (cost type): site expenses only (not a tax payment: it isn't a cost).
+    costClass: onFloor ? cleanClass(body.costClass) : null,
     // The supplier's bill it pays (lib/suppliers): money out only.
     billId: inflow ? null : await cleanBillId(body.billId, amount, self),
     // The purchase order it pays for (lib/orders): set when it's made from one ("Pay it now"); a change leaves it be.
     ...(!self && !inflow && body.poId ? { poId: await cleanOrderLink(body.poId) } : {}),
     moreLines: category === "Material" ? await cleanMoreLines(me, body.moreLines, self) : [],
   };
+}
+
+/** Which return a tax payment pays ({ form, month }), or null for none. */
+function cleanTaxPaid(value: unknown): TaxPaid | null {
+  if (value === null || value === undefined || value === "") return null;
+  const v = value as { form?: unknown; month?: unknown };
+  const form = TAX_PAID.find((t) => t.value === v?.form)?.value;
+  const month = typeof v?.month === "string" && /^\d{4}-(0[1-9]|1[0-2])$/.test(v.month) ? v.month : null;
+  if (!form || !month) throw new TodoError(400, "Pick which tax this paid, and its month.");
+  return { form, month };
+}
+
+/** The tax kept back from a payment: none (null), or less than what it's kept back from. */
+function cleanKept(value: unknown, amount: number): number | null {
+  if (value === null || value === undefined || value === "" || value === 0) return null;
+  const n = typeof value === "number" ? value : Number(String(value).replace(/,/g, ""));
+  if (!Number.isFinite(n) || n < 0 || n >= amount) throw new TodoError(400, "The tax kept back has to be less than the amount.");
+  return Math.round(n * 100) / 100 || null;
 }
 
 /** More materials on one entry (the first is the entry's own): each named, how many, and into the store room or not. */
@@ -403,11 +434,12 @@ export async function createWithExtras(me: TodoMe, body: Record<string, unknown>
   return { expense, extras: made };
 }
 
-/** What a new entry and its other costs come to (the bank's debit is for all of it). */
+/** What a new entry and its other costs come to, less the tax kept back (the bank's debit is for what was paid out). */
 export const totalWithExtras = (body: Record<string, unknown>): unknown => {
-  if (!Array.isArray(body.extras) || !body.extras.length) return body.amount;
   const n = (v: unknown) => Number(String(v ?? "").replace(/,/g, "")) || 0;
-  return Math.round((n(body.amount) + body.extras.reduce((sum: number, e) => sum + n((e as { amount?: unknown })?.amount), 0)) * 100) / 100;
+  if ((!Array.isArray(body.extras) || !body.extras.length) && !n(body.taxKept)) return body.amount;
+  const extras = Array.isArray(body.extras) ? body.extras : [];
+  return Math.round((n(body.amount) - n(body.taxKept) + extras.reduce((sum: number, e) => sum + n((e as { amount?: unknown })?.amount), 0)) * 100) / 100;
 };
 
 export async function updateExpense(me: TodoMe, id: string, body: Record<string, unknown>): Promise<Expense> {
@@ -539,7 +571,9 @@ export interface PaydayEntryData {
   costClass: { id: string; name: string } | null;
   /** The QuickBooks location chosen in Payday (its name), or "Whole building" when none was. */
   floor: string;
-  payday: { week: string; kind: "workers" | "machines"; lines: Array<{ id: string; name: string; group: string; amount: number; at: string; ref: string | null }> };
+  /** The workers' tax and SSNIT kept back (from the switch-over), or null. */
+  taxKept: number | null;
+  payday: { week: string; kind: "workers" | "machines"; lines: Array<{ id: string; name: string; group: string; amount: number; tax?: number; ssnit?: number; employee?: boolean; at: string; ref: string | null }> };
 }
 
 /**
@@ -561,6 +595,7 @@ export async function savePaydayEntry(id: string, data: PaydayEntryData | null):
     kind: "expense",
     forWho: "Site",
     amount: data.amount,
+    taxKept: data.taxKept,
     vat: false,
     vatRate: null,
     supplier: data.supplier,

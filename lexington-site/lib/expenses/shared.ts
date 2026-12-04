@@ -47,8 +47,18 @@ export interface Expense {
   kind: "expense" | "inflow";
   /** Entries from before the Site / House / Niko / Event buttons count as Site. */
   forWho: ForWho;
-  /** What was paid in total (VAT included when there is VAT). */
+  /** What was paid in total (VAT included when there is VAT), the tax kept back included: the full price. */
   amount: number;
+  /**
+   * The tax kept back from it for GRA (from the switch-over, Niko 3 Dec 2026): a supplier's withholding tax; for
+   * Payday's wages, the workers' tax and SSNIT (its lines say whose). What left the bank: amount less this. Null: none.
+   */
+  taxKept: number | null;
+  /**
+   * A payment of the company's own taxes to GRA, SSNIT or the pension trustee (from the switch-over): which return it
+   * pays. The books take it off what the company owes (lib/quickbooks/feed.ts), and it isn't a cost of the building.
+   */
+  taxPaid: TaxPaid | null;
   /** VAT is included in the amount (then a receipt is a must). */
   vat: boolean;
   /** The VAT rate in percent for this entry (usually VAT_RATE). */
@@ -134,7 +144,13 @@ export interface PaydayLine {
   name: string;
   /** The roll call's trade group ("masonry", "carpentry", "steel"), or "machines": it decides the QuickBooks class. */
   group: string;
+  /** Their pay for the week, before the tax kept back (from the switch-over). */
   amount: number;
+  /** Kept back from their pay for GRA (5%, or an employee's PAYE) and SSNIT (5.5%), from the switch-over; 0 (or missing) before it. They got amount less both. */
+  tax?: number;
+  ssnit?: number;
+  /** Paid as an employee (PAYE and SSNIT), not a casual worker (Niko, 4 Dec 2026). */
+  employee?: boolean;
   /** When it was paid. */
   at: string;
   /** The MoMo number or reference it went to, when given. */
@@ -249,7 +265,35 @@ export function debitWords(d: Pick<BankDebit, "narration" | "where">): string {
   return d.narration.trim() || "paid out";
 }
 
+/**
+ * What a payment to GRA, SSNIT or the Tier 2 pension trustee pays (Niko, 3 Dec 2026: "let's build them"): the return
+ * and its month. Each return is paid on its own (GRA's payment slips are by tax).
+ */
+export const TAX_PAID = [
+  { value: "wht", label: "Suppliers' tax (WHT)" },
+  { value: "paye", label: "Workers' tax (PAYE)" },
+  { value: "ssnit", label: "SSNIT" },
+  { value: "vat", label: "VAT" },
+] as const;
+export type TaxPaidForm = (typeof TAX_PAID)[number]["value"];
+export interface TaxPaid {
+  form: TaxPaidForm;
+  /** The return's month (YYYY-MM): usually the month before the payment. */
+  month: string;
+}
+export const taxPaidLabel = (form: string) => TAX_PAID.find((t) => t.value === form)?.label ?? "Tax";
+/**
+ * Who the company pays its taxes to: GRA, SSNIT, or a pension trustee (the form then asks which return it pays). Not
+ * any name with "Trust" in it: plenty of suppliers are "… Trust Enterprise"; Petra Trust is the one trustee named so.
+ */
+export const isTaxOffice = (name: string) =>
+  /^(gra|ghana revenue|ssnit|social security|petra trust)\b/i.test(name.trim()) || /\b(pensions?|trustees?|tier ?2)\b/i.test(name);
+/** SSNIT's own name (its payments are always SSNIT's). */
+export const isSsnit = (name: string) => /^(ssnit|social security)\b/i.test(name.trim());
+
 const round2 = (n: number) => Math.round(n * 100) / 100;
+/** What left the bank (or the cash box) for an entry: the full price less the tax kept back. */
+export const paidOut = (x: Pick<Expense, "amount" | "taxKept">) => round2(x.amount - (x.taxKept ?? 0));
 /** The VAT inside an amount that includes it, and the amount before VAT. */
 export function vatParts(amount: number, rate: number | null | undefined) {
   const r = Number(rate) || 0;

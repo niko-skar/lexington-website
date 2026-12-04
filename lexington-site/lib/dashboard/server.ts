@@ -135,11 +135,12 @@ async function storePart(me: TodoMe, today: string) {
 
 async function expensesPart(today: string) {
   const from = `${today.slice(0, 7)}-01`;
+  // A payment of the company's own taxes isn't spending: that tax is in the prices and wages already.
   return getBuyersClient().fetch<{ monthOut: number | null; monthCount: number; fromBank: number }>(
     `{
       "fromBank": count(*[_type == "bankText" && string::startsWith(_id, $bank) && direction == "debit" && result == "pending"]),
-      "monthOut": math::sum(*[_type == "siteExpense" && string::startsWith(_id, $prefix) && coalesce(kind, "expense") == "expense" && coalesce(forWho, "Site") == "Site" && date >= $from].amount),
-      "monthCount": count(*[_type == "siteExpense" && string::startsWith(_id, $prefix) && coalesce(kind, "expense") == "expense" && coalesce(forWho, "Site") == "Site" && date >= $from])
+      "monthOut": math::sum(*[_type == "siteExpense" && string::startsWith(_id, $prefix) && coalesce(kind, "expense") == "expense" && coalesce(forWho, "Site") == "Site" && !defined(taxPaid) && date >= $from].amount),
+      "monthCount": count(*[_type == "siteExpense" && string::startsWith(_id, $prefix) && coalesce(kind, "expense") == "expense" && coalesce(forWho, "Site") == "Site" && !defined(taxPaid) && date >= $from])
     }`,
     { prefix: EXPENSE_PREFIX, bank: BANK_TEXT_PREFIX, from }
   ).then((r) => ({ monthOut: r.monthOut ?? 0, monthCount: r.monthCount, fromBank: r.fromBank }));
@@ -329,8 +330,8 @@ async function spendingPart(today: string): Promise<NonNullable<DashboardData["s
     `{
       "qMonth": math::sum(*[_type == "qboTxnMonth" && string::startsWith(_id, $txnPrefix) && month == $month].costs),
       "qYear": math::sum(*[_type == "qboTxnMonth" && string::startsWith(_id, $txnPrefix) && month >= $year && month <= $month].costs),
-      "aMonth": math::sum(*[_type == "siteExpense" && string::startsWith(_id, $expPrefix) && coalesce(kind, "expense") == "expense" && coalesce(forWho, "Site") in ["Site", "Event"] && !defined(billId) && !defined(qbo.txnId) && date >= $monthStart].amount),
-      "aYear": math::sum(*[_type == "siteExpense" && string::startsWith(_id, $expPrefix) && coalesce(kind, "expense") == "expense" && coalesce(forWho, "Site") in ["Site", "Event"] && !defined(billId) && !defined(qbo.txnId) && date >= $yearStart].amount),
+      "aMonth": math::sum(*[_type == "siteExpense" && string::startsWith(_id, $expPrefix) && coalesce(kind, "expense") == "expense" && coalesce(forWho, "Site") in ["Site", "Event"] && !defined(billId) && !defined(qbo.txnId) && !defined(taxPaid) && date >= $monthStart].amount),
+      "aYear": math::sum(*[_type == "siteExpense" && string::startsWith(_id, $expPrefix) && coalesce(kind, "expense") == "expense" && coalesce(forWho, "Site") in ["Site", "Event"] && !defined(billId) && !defined(qbo.txnId) && !defined(taxPaid) && date >= $yearStart].amount),
       "bMonth": math::sum(*[_type == "supplierBill" && string::startsWith(_id, $billPrefix) && !coalesce(deleted, false) && !defined(qbo.txnId) && date >= $monthStart].amount),
       "bYear": math::sum(*[_type == "supplierBill" && string::startsWith(_id, $billPrefix) && !coalesce(deleted, false) && !defined(qbo.txnId) && date >= $yearStart].amount),
       "read": *[_id == $historyId][0].fetchedAt

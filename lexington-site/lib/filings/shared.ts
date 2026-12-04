@@ -20,6 +20,8 @@
 //   as the Registrar quotes it). Data Protection: register, renew every 2 years (DPC).
 // Rules marked sure: false come from practice or second-hand sources: the page says to check them with the accountant.
 
+import { isTaxOffice } from "@/lib/expenses/shared";
+
 /* ---------- dates ---------- */
 
 const DAY_MS = 86_400_000;
@@ -338,7 +340,7 @@ export const RECURRING: Rule[] = [
     who: "GRA",
     freq: "monthly",
     starts: "pay",
-    why: "Tax kept back from wages: 5% of a daily-paid (casual) worker's pay, and the PAYE on each salary.",
+    why: "Tax kept back from wages: 5% of a daily-paid (casual) worker's pay, and the PAYE on each employee's pay.",
     how: [
       "Keep the tax back when paying (the figures show how much).",
       "File the return and pay it on GRA's portal.",
@@ -372,7 +374,7 @@ export const RECURRING: Rule[] = [
     who: "SSNIT",
     freq: "monthly",
     starts: "pay",
-    why: "18.5% of each salary: 13% from the company, 5.5% kept back from the employee.",
+    why: "18.5% of each employee's pay: 13% from the company, 5.5% kept back from the employee.",
     how: ["Pay 13.5% to SSNIT with the month's contribution report.", "Pay the other 5% to your Tier 2 pension trustee.", "Tap Filed and type the payment reference."],
     link: { label: "SSNIT's website", url: "https://www.ssnit.org.gh/" },
     basis: "National Pensions Act 2008 (Act 766)",
@@ -519,8 +521,13 @@ export interface FilingSettings {
   company: Company | null;
   /** The day VAT registration took effect (YYYY-MM-DD), or null. */
   vatFrom: string | null;
-  /** The first month the company pays the site's wages and suppliers itself (YYYY-MM), or null. */
+  /**
+   * The switch-over (Niko, 3 Dec 2026: 1 January 2027): the first month the company pays the site's wages and suppliers
+   * itself (YYYY-MM), or null. From then: no cash, suppliers' tax kept back, workers' 5% off their pay, the returns.
+   */
   payFrom: string | null;
+  /** Payday's workers are on SSNIT (5.5% off their pay, 13% from the company) from this month (YYYY-MM), or null: not (ask the accountant). */
+  workersSsnitFrom: string | null;
   /** The day the company registered with the Data Protection Commission, or null. */
   dpcFrom: string | null;
   staff: Staff[];
@@ -532,10 +539,13 @@ export interface FilingSettings {
   rates: Record<string, number>;
   /** The one-off tasks done: by rule id. */
   setup: Record<string, { at: string; by: string; note: string | null }>;
-  /** Payday's workers (by roll call id): their Ghana Card number, which GRA's PAYE return needs for each one. */
-  workers: Record<string, { card: string }>;
+  /**
+   * Payday's workers (by roll call id): their Ghana Card number, which GRA's PAYE return needs for each one, or that
+   * they have none (Niko, 4 Dec 2026: "some of them are undocumented"): their tax is kept back and paid all the same.
+   */
+  workers: Record<string, { card?: string; noCard?: boolean }>;
 }
-export const EMPTY_SETTINGS: FilingSettings = { company: null, vatFrom: null, payFrom: null, dpcFrom: null, staff: [], suppliers: {}, vatBuyers: {}, rates: {}, setup: {}, workers: {} };
+export const EMPTY_SETTINGS: FilingSettings = { company: null, vatFrom: null, payFrom: null, workersSsnitFrom: null, dpcFrom: null, staff: [], suppliers: {}, vatBuyers: {}, rates: {}, setup: {}, workers: {} };
 
 /** "GHA-123456789-0" (a Ghana Card) or a GRA TIN ("C0012345678"), tidied; null when it's neither. */
 export function cleanCard(value: string): string | null {
@@ -704,11 +714,14 @@ const BANDS_2024: Array<[number, number]> = [
   [30520, 30],
   [Infinity, 35],
 ];
+const bandsFor = (month: string) => (month >= "2026-09" ? BANDS_2026 : BANDS_2024);
+/** A month's PAYE bands as Payday's page takes them (in JSON, so the open top band's width is null). */
+export const payeBands = (month: string): Array<[number | null, number]> => bandsFor(month).map(([width, pct]) => [Number.isFinite(width) ? width : null, pct]);
 /** PAYE on a month's chargeable pay (after the employee's 5.5% SSNIT). */
 export function payeOn(chargeable: number, month: string): number {
   let left = Math.max(0, chargeable);
   let tax = 0;
-  for (const [width, pct] of month >= "2026-09" ? BANDS_2026 : BANDS_2024) {
+  for (const [width, pct] of bandsFor(month)) {
     const part = Math.min(left, width);
     tax += (part * pct) / 100;
     left -= part;
@@ -722,11 +735,139 @@ export const SSNIT_EMPLOYER = 13;
 export const SSNIT_TIER1 = 13.5;
 export const SSNIT_TIER2 = 5;
 
+/* ---------- the switch-over: tax kept back (Niko, 3 Dec 2026: "let's build them") ---------- */
+
+/** The first Monday on or after a month's first day: the month's first pay week. */
+export function firstMondayOf(month: string): string {
+  let d = `${month}-01`;
+  while (toDate(d).getUTCDay() !== 1) d = addDays(d, 1);
+  return d;
+}
+/** The switch-over as a day ("2027-01-01"), or null when it isn't set. */
+export const switchDay = (s: Pick<FilingSettings, "payFrom">) => (s.payFrom ? `${s.payFrom}-01` : null);
+
+/**
+ * When Payday keeps tax back: the first pay weeks (Mondays) taxed, and casual workers on SSNIT; with a month, that
+ * month's PAYE bands for the employees' pay. Payday's page gets these at login.
+ */
+export interface WorkerTaxRules {
+  from: string | null;
+  ssnitFrom: string | null;
+  bands?: Array<[number | null, number]>;
+}
+export const workerTaxRules = (s: Pick<FilingSettings, "payFrom" | "workersSsnitFrom">, month?: string): WorkerTaxRules => ({
+  from: s.payFrom ? firstMondayOf(s.payFrom) : null,
+  ssnitFrom: s.payFrom && s.workersSsnitFrom ? firstMondayOf(s.workersSsnitFrom < s.payFrom ? s.payFrom : s.workersSsnitFrom) : null,
+  ...(month ? { bands: payeBands(month) } : {}),
+});
+/**
+ * A casual worker's week from the switch-over (Niko, 3 Dec 2026: "Take it off their pay"): SSNIT's 5.5% when they're
+ * on it, then 5% of the rest for GRA, both kept back; they're paid what's left. Payday's page (public/todo/rollcall.html,
+ * workerTax) does the same sums: change both together.
+ */
+export function workerTax(week: string, earned: number, rules: WorkerTaxRules): { ssnit: number; tax: number; take: number } {
+  const taxed = !!rules.from && week >= rules.from && earned > 0;
+  const ssnit = taxed && rules.ssnitFrom && week >= rules.ssnitFrom ? round2((earned * SSNIT_EMPLOYEE) / 100) : 0;
+  const tax = taxed ? round2(((earned - ssnit) * CASUAL_RATE) / 100) : 0;
+  return { ssnit, tax, take: round2(earned - ssnit - tax) };
+}
+/**
+ * An employee's payment from the switch-over (Niko, 4 Dec 2026: "choose between making a person a taxable employee or
+ * just a casual worker"): PAYE, GRA's monthly bands on their pay so far this month (after SSNIT's 5.5%), less the
+ * PAYE already kept back this month, and SSNIT the same way: 5.5% of their pay so far this month, less what was kept.
+ * The month's payments then add up to what the PAYE and SSNIT returns work out on the month's pay (payeSheet,
+ * ssnitSheet), to the pesewa; the first pay of a month carries the least PAYE. soFar: their pay as an employee earlier
+ * in the month (by the day it was paid) and the PAYE and SSNIT kept from it. Payday's page (workerTax) does the same
+ * sums: change both together.
+ */
+export function employeeTax(earned: number, soFar: { pay: number; tax: number; ssnit: number }, month: string): { ssnit: number; tax: number; take: number } {
+  const pay = round2(soFar.pay + earned);
+  const ssnit = Math.max(0, round2(round2((pay * SSNIT_EMPLOYEE) / 100) - soFar.ssnit));
+  const tax = Math.max(0, round2(payeOn(chargeableOf(pay), month) - soFar.tax));
+  return { ssnit, tax, take: round2(earned - ssnit - tax) };
+}
+/** An employee's pay less SSNIT's 5.5%: what PAYE is worked out on. */
+export const chargeableOf = (pay: number) => round2(pay - round2((pay * SSNIT_EMPLOYEE) / 100));
+
+/** A company payment the WHT rules look at: the money out for the Site or Event that isn't wages. */
+export interface WhtPayment {
+  id: string;
+  ref: string | null;
+  date: string;
+  forWho: string;
+  amount: number;
+  supplier: string;
+  description: string;
+  category: string | null;
+  costClass: string | null;
+  wages?: boolean;
+}
+/** What the expense form needs for the tax kept back: the switch-over month and each supplier's WHT kind and TIN. */
+export type SupplierTax = Pick<FilingSettings, "payFrom" | "suppliers">;
+/** An expense as the WHT rules see it (null: money in, the steel machines' Payday line, or a payment of the company's own taxes: none are suppliers' payments). */
+export function whtPaymentOf(x: {
+  id: string;
+  ref: string | null;
+  date: string;
+  kind?: string;
+  forWho: string;
+  amount: number;
+  supplier: string;
+  description: string;
+  category: string | null;
+  costClass: { name: string } | null;
+  payday?: { kind: string } | null;
+  taxPaid?: { form: string } | null;
+}): WhtPayment | null {
+  if (x.kind === "inflow" || x.payday?.kind === "machines" || x.taxPaid) return null;
+  const wages = !!x.payday || isWages({ wages: null, machines: false, supplier: x.supplier, description: x.description });
+  return { id: x.id, ref: x.ref, date: x.date, forWho: x.forWho, amount: x.amount, supplier: x.supplier, description: x.description, category: x.category, costClass: x.costClass?.name ?? null, wages };
+}
+/** The amount before a supplier's tax was kept back, from what was paid out (the bank's figure): the price whose tax leaves exactly that. */
+export function beforeWht(paid: number, rate: number): number {
+  const first = round2(paid / (1 - rate / 100));
+  for (const d of [0, -0.01, 0.01, -0.02, 0.02]) {
+    const g = round2(first + d);
+    if (round2(g - round2((g * rate) / 100)) === round2(paid)) return g;
+  }
+  return first;
+}
+/** The supplier's WHT kind: as set for them, else the guess from this payment. */
+export function whtTypeOf(x: Pick<WhtPayment, "supplier" | "category" | "costClass" | "description">, s: Pick<FilingSettings, "suppliers">): WhtType {
+  return s.suppliers[supplierKey(x.supplier)]?.type ?? whtGuess({ category: x.category, costClass: x.costClass, supplier: x.supplier, description: x.description });
+}
+/** Payments in the order they were made (the day, then the number; one not saved yet comes after the day's others). */
+const paidOrder = (a: Pick<WhtPayment, "date" | "ref" | "id">, b: Pick<WhtPayment, "date" | "ref" | "id">) =>
+  a.date.localeCompare(b.date) ||
+  (a.ref === b.ref ? 0 : a.ref === null ? 1 : b.ref === null ? -1 : a.ref.localeCompare(b.ref, "en", { numeric: true })) ||
+  a.id.localeCompare(b.id);
+/**
+ * The WHT a payment carries: from the switch-over, once the supplier's payments in the year (since the switch-over)
+ * pass GH₵2,000 with it, it and every later one carry it in full. `others`: the other payments (any; the ones that
+ * count are picked here). Null: none (before the switch-over, wages, no WHT for them, or still under GH₵2,000).
+ */
+export function whtFor(x: WhtPayment, others: readonly WhtPayment[], s: Pick<FilingSettings, "payFrom" | "suppliers">): { type: Exclude<WhtType, "none">; rate: number; tax: number; yearBefore: number } | null {
+  const from = switchDay(s);
+  if (!from || x.date < from || !COMPANY.has(x.forWho) || x.wages || !(x.amount > 0)) return null;
+  const type = whtTypeOf(x, s);
+  if (type === "none") return null;
+  const key = supplierKey(x.supplier);
+  const yearStart = x.date.slice(0, 4) === from.slice(0, 4) ? from : `${x.date.slice(0, 4)}-01-01`;
+  const yearBefore = round2(
+    others
+      .filter((o) => o.id !== x.id && COMPANY.has(o.forWho) && !o.wages && o.date >= yearStart && o.date.slice(0, 4) === x.date.slice(0, 4) && supplierKey(o.supplier) === key && paidOrder(o, x) < 0)
+      .reduce((n, o) => n + o.amount, 0)
+  );
+  if (round2(yearBefore + x.amount) <= WHT_THRESHOLD) return null;
+  return { type, rate: WHT_RATE[type], tax: round2((x.amount * WHT_RATE[type]) / 100), yearBefore };
+}
+
 /** The WHT kind a payment most likely is, from its category and cost type (each supplier can be set otherwise). */
 export function whtGuess(x: { category: string | null; costClass: string | null; supplier: string; description: string }): WhtType {
   const text = `${x.costClass ?? ""} ${x.description}`.toLowerCase();
   const who = x.supplier.trim();
-  if (/\bbank (fee|charge)|\be-?levy\b|\bmomo fee\b/.test(text) || /^(fidelity bank|gra|ssnit|ghana revenue authority|leo)$/i.test(who)) return "none";
+  // A bank's fees, Leo, and the company's own taxes (GRA, SSNIT, a pension trustee: lib/expenses/shared isTaxOffice).
+  if (/\bbank (fee|charge)|\be-?levy\b|\bmomo fee\b/.test(text) || /^(fidelity bank|leo)$/i.test(who) || isTaxOffice(who)) return "none";
   // Companies abroad (ads, software): not this return (the sheet's notes say so).
   if (ABROAD_RE.test(who)) return "none";
   if (x.category === "Material") return "goods";
@@ -758,15 +899,19 @@ export interface FormExpense {
   category: string | null;
   costClass: string | null;
   receipt: boolean;
-  /** Payday's wage lines (workers), or null. */
-  wages: Array<{ id: string; name: string; amount: number; at: string }> | null;
+  /** The tax kept back from it (a supplier's WHT; Payday: the workers' tax and SSNIT), or null. */
+  taxKept: number | null;
+  /** Payday's wage lines (workers), or null: each worker's pay before tax, the tax and SSNIT kept back from it, and whether they were paid as an employee. */
+  wages: Array<{ id: string; name: string; amount: number; tax: number; ssnit: number; at: string; employee?: boolean }> | null;
   machines: boolean;
+  /** A payment of the company's own taxes: the return it paid (form, month), or null. */
+  taxPaid?: { form: string; month: string } | null;
 }
 export interface FormBuyer {
   id: string;
   name: string;
   unit: string | null;
-  payments: Array<{ key: string; amount: number; currency: "GHS" | "USD"; exchangeRate: number | null; date: string | null; method: string | null; receipt: string | null }>;
+  payments: Array<{ key: string; amount: number; currency: "GHS" | "USD"; exchangeRate: number | null; date: string | null; method: string | null; receipt: string | null; evat?: string | null }>;
 }
 export interface FormInputs {
   expenses: FormExpense[];
@@ -779,6 +924,8 @@ export interface SheetRow {
   cells: string[];
   /** A button on the row: set this buyer's VAT, this payment's rate, this supplier's WHT kind. */
   action?: { kind: "buyer" | "rate" | "supplier" | "worker"; id: string; label: string };
+  /** A file to download from the row (a supplier's statement of the tax kept back). */
+  link?: { label: string; href: string };
   warn?: string;
   muted?: boolean;
 }
@@ -810,11 +957,19 @@ const inMonth = (day: string | null | undefined, month: string) => !!day && day.
 const COMPANY = new Set(["Site", "Event"]);
 
 /** Does this buyer's money carry the company's VAT? Set by hand, else: their first payment is on or after the VAT date. */
-export function buyerHasVat(b: FormBuyer, s: FilingSettings): boolean {
+export function buyerHasVat(b: { id: string; payments: ReadonlyArray<{ date?: string | null }> }, s: Pick<FilingSettings, "vatFrom" | "vatBuyers">): boolean {
   if (typeof s.vatBuyers[b.id] === "boolean") return s.vatBuyers[b.id];
   if (!s.vatFrom) return false;
   const first = b.payments.map((p) => p.date).filter((d): d is string => !!d).sort()[0];
   return !!first && first >= s.vatFrom;
+}
+
+/**
+ * Does a buyer's payment on this day carry the company's VAT (1/6 of it is VAT, NHIL and GETFund; its receipt shows them,
+ * and it needs an E-VAT invoice)? From the VAT date, for a buyer whose money carries it (the VAT return counts the same).
+ */
+export function paymentHasVat(b: { id: string; payments: ReadonlyArray<{ date?: string | null }> }, date: string | null, s: Pick<FilingSettings, "vatFrom" | "vatBuyers">): boolean {
+  return !!s.vatFrom && !!date && date >= s.vatFrom && buyerHasVat(b, s);
 }
 
 interface VatMonth {
@@ -851,6 +1006,7 @@ function vatMonth(month: string, inputs: FormInputs, s: FilingSettings, from: st
       output.tax += x.tax;
       out.push({
         cells: [short(p.date!), `${b.name}${b.unit ? ` (${b.unit})` : ""}`, p.receipt ?? "", `${label}${p.currency === "USD" ? ` at ${rate}` : ""}`, money2(ghs), money2(x.value), money2(x.tax)],
+        ...(from && p.evat === null ? { warn: "No E-VAT invoice number yet: issue it on GRA's E-VAT system, then type its number in Buyers" } : {}),
         action: p.currency === "USD" ? { kind: "rate", id: p.key, label: "Rate" } : { kind: "buyer", id: b.id, label: "Change" },
       });
     }
@@ -930,16 +1086,22 @@ export function vatSheet(month: string, inputs: FormInputs, s: FilingSettings): 
   };
 }
 
-/** Workers paid through Payday in a month: each worker's pay, added up (the steel machines aren't wages). */
-function wagesIn(month: string, inputs: FormInputs): Map<string, { name: string; pay: number; payments: number }> {
-  const byWorker = new Map<string, { name: string; pay: number; payments: number }>();
+/**
+ * Workers paid through Payday in a month: each worker's pay before tax, and the tax and SSNIT kept back from it,
+ * added up (the steel machines aren't wages). A worker's pay as an employee and as a casual worker are apart (made an
+ * employee in the middle of a month: some of each). wid: the roll call's id ("typed" for wages typed in Expenses).
+ */
+type WorkerMonth = { wid: string; name: string; employee: boolean; pay: number; tax: number; ssnit: number; payments: number };
+function wagesIn(month: string, inputs: FormInputs): Map<string, WorkerMonth> {
+  const byWorker = new Map<string, WorkerMonth>();
   for (const x of inputs.expenses) {
     if (!isWages(x) || x.machines || !COMPANY.has(x.forWho)) continue;
     // Wages typed in Expenses have no names: one line for all of them.
     if (!x.wages) {
       if (!inMonth(x.date, month)) continue;
-      const w = byWorker.get("typed") ?? { name: "Wages typed in Expenses (no names)", pay: 0, payments: 0 };
+      const w = byWorker.get("typed") ?? { wid: "typed", name: "Wages typed in Expenses (no names)", employee: false, pay: 0, tax: 0, ssnit: 0, payments: 0 };
       w.pay = round2(w.pay + x.amount);
+      w.tax = round2(w.tax + (x.taxKept ?? 0));
       w.payments += 1;
       byWorker.set("typed", w);
       continue;
@@ -947,37 +1109,57 @@ function wagesIn(month: string, inputs: FormInputs): Map<string, { name: string;
     for (const l of x.wages) {
       const day = l.at.slice(0, 10);
       if (!inMonth(day, month)) continue;
-      const w = byWorker.get(l.id) ?? { name: l.name, pay: 0, payments: 0 };
+      const employee = l.employee === true;
+      const key = employee ? `${l.id}#employee` : l.id;
+      const w = byWorker.get(key) ?? { wid: l.id, name: l.name, employee, pay: 0, tax: 0, ssnit: 0, payments: 0 };
       w.pay = round2(w.pay + l.amount);
+      w.tax = round2(w.tax + (l.tax ?? 0));
+      w.ssnit = round2(w.ssnit + (l.ssnit ?? 0));
       w.payments += 1;
-      byWorker.set(l.id, w);
+      byWorker.set(key, w);
     }
   }
   return byWorker;
 }
+/** A casual worker's tax for the month: 5% of their pay after the SSNIT kept back. */
+const casualTaxOf = (w: Pick<WorkerMonth, "pay" | "ssnit">) => round2(((w.pay - w.ssnit) * CASUAL_RATE) / 100);
 const staffIn = (s: FilingSettings, month: string) => s.staff.filter((x) => x.from <= month && (!x.until || x.until >= month));
 
 export function payeSheet(month: string, inputs: FormInputs, s: FilingSettings): Sheet {
   const practice = !s.payFrom
-    ? "Practice only: type the first month the company pays the site itself under Company details."
+    ? "Practice only: set the switch-over month under Company details."
     : month < s.payFrom
-      ? `Practice only: the company pays the site from ${monthName(s.payFrom)}.`
+      ? `Practice only: the switch-over is in ${monthName(s.payFrom)}.`
       : null;
-  const byWorker = wagesIn(month, inputs);
-  const workers = [...byWorker.entries()]
-    .map(([id, w]) => ({ id, ...w, card: id === "typed" ? null : (s.workers[id]?.card ?? null) }))
+  const all = [...wagesIn(month, inputs).values()]
+    .map((w) => ({ ...w, card: w.wid === "typed" ? null : (s.workers[w.wid]?.card ?? null), noCard: w.wid !== "typed" && s.workers[w.wid]?.noCard === true }))
     .sort((a, b) => a.name.localeCompare(b.name));
-  const named = byWorker.size - (byWorker.has("typed") ? 1 : 0);
-  const who = [named ? `${named} ${named === 1 ? "worker" : "workers"}` : "", byWorker.has("typed") ? "wages typed without names" : ""].filter(Boolean).join(" + ") || "none";
+  const workers = all.filter((w) => !w.employee);
+  // Employees paid in Payday (Niko, 4 Dec 2026: the roll call's Workers, "Employee"): PAYE on their month's pay after
+  // SSNIT's 5.5%, as GRA's template works it out (Payday keeps it back the same way: employeeTax).
+  const employees = all
+    .filter((w) => w.employee)
+    .map((w) => {
+      const chargeable = chargeableOf(w.pay);
+      return { ...w, ssnitDue: round2(w.pay - chargeable), chargeable, paye: payeOn(chargeable, month) };
+    });
+  const named = workers.filter((w) => w.wid !== "typed").length;
+  const typed = workers.some((w) => w.wid === "typed");
+  const who = [named ? `${named} ${named === 1 ? "worker" : "workers"}` : "", typed ? "wages typed without names" : ""].filter(Boolean).join(" + ") || "none";
   const casualPay = round2(workers.reduce((n, w) => n + w.pay, 0));
-  const casualTax = round2(workers.reduce((n, w) => n + round2((w.pay * CASUAL_RATE) / 100), 0));
+  const casualTax = round2(workers.reduce((n, w) => n + casualTaxOf(w), 0));
+  const kept = round2(all.reduce((n, w) => n + w.tax, 0));
   const staff = staffIn(s, month).map((x) => {
     const ssnit = x.ssnit ? round2((x.salary * SSNIT_EMPLOYEE) / 100) : 0;
     const chargeable = round2(x.salary - ssnit);
     return { ...x, ssnitEmployee: ssnit, chargeable, paye: payeOn(chargeable, month) };
   });
-  const staffTax = round2(staff.reduce((n, x) => n + x.paye, 0));
-  const total = round2(casualTax + staffTax);
+  const employeesPay = round2(employees.reduce((n, w) => n + w.pay, 0) + staff.reduce((n, x) => n + x.salary, 0));
+  const employeesTax = round2(employees.reduce((n, w) => n + w.paye, 0) + staff.reduce((n, x) => n + x.paye, 0));
+  const total = round2(casualTax + employeesTax);
+  const noCards = workers.filter((w) => w.noCard).length;
+  const cardCell = (w: { card: string | null; noCard: boolean }) => w.card ?? (w.noCard ? "None" : "");
+  const cardAction = (w: { wid: string; card: string | null; noCard: boolean }) => ({ action: { kind: "worker" as const, id: w.wid, label: w.card ? "Change" : w.noCard ? "No card" : "Card no." } });
   return {
     form: "paye",
     period: month,
@@ -986,21 +1168,58 @@ export function payeSheet(month: string, inputs: FormInputs, s: FilingSettings):
     boxes: [
       { label: `Casual workers' pay (${who})`, amount: casualPay },
       { label: "Tax on it, 5%", amount: casualTax },
-      { label: `Salaries (${staff.length})`, amount: round2(staff.reduce((n, x) => n + x.salary, 0)) },
-      { label: "PAYE on salaries", amount: staffTax },
+      { label: `Employees' pay (${employees.length + staff.length})`, amount: employeesPay },
+      { label: "PAYE on it", amount: employeesTax },
       { label: "To pay", amount: total, strong: true },
+      ...(!practice ? [{ label: "Of the workers' tax, kept back from their pay", amount: kept }] : []),
     ],
     tables: [
       {
         title: "Casual workers",
-        columns: ["Worker", "Ghana Card", "Payments", "Pay", "Tax 5%", "Paid out"],
-        rows: workers.map((w) => ({
-          cells: [w.name, w.card ?? "", String(w.payments), money2(w.pay), money2(round2((w.pay * CASUAL_RATE) / 100)), money2(round2(w.pay - (w.pay * CASUAL_RATE) / 100))],
-          ...(w.id === "typed" ? {} : { action: { kind: "worker" as const, id: w.id, label: w.card ? "Change" : "Card no." } }),
-          warn: w.id === "typed" ? "No names: GRA wants each worker by name and Ghana Card" : w.card ? undefined : "Type their Ghana Card number: GRA needs it",
-        })),
+        columns: ["Worker", "Ghana Card", "Payments", "Pay", "Tax 5%", "Kept back", "Paid out"],
+        rows: workers.map((w) => {
+          const tax = casualTaxOf(w);
+          const short = !practice && w.tax < tax - 0.01;
+          return {
+            cells: [w.name, cardCell(w), String(w.payments), money2(w.pay), money2(tax), money2(w.tax), money2(round2(w.pay - w.tax - w.ssnit))],
+            ...(w.wid === "typed" ? {} : cardAction(w)),
+            warn:
+              [
+                w.wid === "typed" ? "No names: GRA wants each worker by name and Ghana Card" : !w.card && !w.noCard ? "Type their Ghana Card number: GRA needs it" : "",
+                short ? `${money2(round2(tax - w.tax))} wasn't kept back from their pay: the company pays it` : "",
+              ]
+                .filter(Boolean)
+                .join(" · ") || undefined,
+          };
+        }),
         empty: "No wages paid in Payday this month.",
       },
+      ...(employees.length
+        ? [
+            {
+              title: "Employees paid in Payday",
+              columns: ["Employee", "Ghana Card", "Payments", "Pay", "SSNIT 5.5%", "Taxable", "PAYE", "Kept back", "Paid out"],
+              rows: employees.map((w) => {
+                const short = !practice ? round2(w.paye - w.tax) : 0;
+                const ssnitShort = !practice ? round2(w.ssnitDue - w.ssnit) : 0;
+                return {
+                  cells: [w.name, cardCell(w), String(w.payments), money2(w.pay), money2(w.ssnitDue), money2(w.chargeable), money2(w.paye), money2(w.tax), money2(round2(w.pay - w.tax - w.ssnit))],
+                  ...cardAction(w),
+                  warn:
+                    [
+                      !w.card ? "An employee needs a Ghana Card number: GRA and SSNIT take them by it. With none, pay them as a casual worker" : "",
+                      short > 0.01 ? `${money2(short)} of PAYE wasn't kept back from their pay: the company pays it` : "",
+                      short < -0.01 ? `${money2(-short)} more PAYE was kept back than their month's pay needs: give it back to them` : "",
+                      ssnitShort > 0.01 ? `${money2(ssnitShort)} of SSNIT wasn't kept back from their pay: the company pays it` : "",
+                    ]
+                      .filter(Boolean)
+                      .join(" · ") || undefined,
+                };
+              }),
+              empty: "",
+            },
+          ]
+        : []),
       {
         title: "Staff on salaries",
         columns: ["Name", "Ghana Card", "Salary", "SSNIT 5.5%", "Taxable", "PAYE", "Take-home"],
@@ -1013,16 +1232,21 @@ export function payeSheet(month: string, inputs: FormInputs, s: FilingSettings):
     ],
     notes: [
       "A casual worker is paid by the day for seasonal or on-and-off work, not more than 6 months in a row (Labour Act 2003). Anyone employed longer counts as an employee: ask the accountant which workers that is.",
-      "\"Paid out\" is the pay less the 5% kept back. If the company pays the 5% on top instead, the tax is the same.",
-      "Salaries use the PAYE bands in force from 1 Sep 2026.",
+      "From the switch-over, Payday keeps the tax back from each worker's pay: 5% from a casual worker (and SSNIT's 5.5% once they're on it), PAYE and SSNIT's 5.5% from an employee (set in the roll call's Workers). \"Paid out\" is what they got. Tax not kept back is still owed: the company pays it.",
+      ...(noCards
+        ? [`${noCards} ${noCards === 1 ? "worker has" : "workers have"} no Ghana Card: the 5% is kept back and paid all the same, but GRA's return asks for each worker's Ghana Card number. Ask the accountant how to list them.`]
+        : []),
+      ...(employees.length ? ["An employee's PAYE is worked out on their whole month's pay, as GRA's template does: Payday keeps it back that way, so the first pay of a month has the least taken off."] : []),
+      "PAYE uses the bands in force from 1 Sep 2026.",
     ],
     pay: total > 0 ? { amount: total, to: "GRA" } : null,
     gra: {
       // GRA's PAYE template (PAYE_SCHEDULE_2026_PILOT, ITAS manual Apr 2026), columns A to H: the rest work themselves out
-      // there (SSNIT 5.5%, the tax) or stay empty (allowances, bonus, overtime).
+      // there (SSNIT 5.5%, the tax) or stay empty (allowances, bonus, overtime). Employees paid in Payday go in as Juniors.
       columns: ["Ser. No", "TIN / Ghana Card Number", "Name of Employee", "Category of Staff", "Non-Resident", "Basic Salary", "Secondary Employment", "Paid SSNIT"],
       rows: [
-        ...workers.filter((w) => w.id !== "typed").map((w) => [w.card ?? "", w.name, "Casual Staff", "No", w.pay.toFixed(2), "No", "No"]),
+        ...workers.filter((w) => w.wid !== "typed").map((w) => [w.card ?? "", w.name, "Casual Staff", "No", w.pay.toFixed(2), "No", w.ssnit > 0 ? "Yes" : "No"]),
+        ...employees.map((w) => [w.card ?? "", w.name, "Juniors", "No", w.pay.toFixed(2), "No", "Yes"]),
         ...staff.map((x) => [x.card ?? "", x.name, x.category, "No", x.salary.toFixed(2), "No", x.ssnit ? "Yes" : "No"]),
       ].map((r, i) => [String(i + 1), ...r]),
       note: "For GRA's PAYE template: paste these rows into its DATA ENTRY sheet at the first row under the headings (column A), press Generate Upload File, then upload that file on the PAYE return.",
@@ -1031,92 +1255,134 @@ export function payeSheet(month: string, inputs: FormInputs, s: FilingSettings):
 }
 
 export function ssnitSheet(month: string, inputs: FormInputs, s: FilingSettings): Sheet {
-  const practice = !s.payFrom ? "Practice only: type the first month the company pays the site itself under Company details." : month < s.payFrom ? `Practice only: the company pays the site from ${monthName(s.payFrom)}.` : null;
+  const practice = !s.payFrom ? "Practice only: set the switch-over month under Company details." : month < s.payFrom ? `Practice only: the switch-over is in ${monthName(s.payFrom)}.` : null;
   const staff = staffIn(s, month).filter((x) => x.ssnit);
-  const rows = staff.map((x) => {
-    const employee = round2((x.salary * SSNIT_EMPLOYEE) / 100);
-    const employer = round2((x.salary * SSNIT_EMPLOYER) / 100);
-    const tier1 = round2((x.salary * SSNIT_TIER1) / 100);
-    return { x, employee, employer, tier1, tier2: round2(employee + employer - tier1) };
-  });
+  const parts = (name: string, salary: number, employee = round2((salary * SSNIT_EMPLOYEE) / 100)) => {
+    const employer = round2((salary * SSNIT_EMPLOYER) / 100);
+    const tier1 = round2((salary * SSNIT_TIER1) / 100);
+    return { x: { name, salary }, employee, employer, tier1, tier2: round2(employee + employer - tier1) };
+  };
+  const paid = [...wagesIn(month, inputs).values()];
+  // Payday's employees: SSNIT's 5.5% of their pay (owed whatever was kept back). Casual workers on SSNIT (set under
+  // Company details): what was kept back from their pay is their 5.5%.
+  const onSsnit = paid.filter((w) => w.employee || w.ssnit > 0).sort((a, b) => a.name.localeCompare(b.name));
+  const rows = [...staff.map((x) => parts(x.name, x.salary)), ...onSsnit.map((w) => (w.employee ? parts(w.name, w.pay, round2(w.pay - chargeableOf(w.pay))) : parts(w.name, w.pay, w.ssnit)))];
   const tier1 = round2(rows.reduce((n, r) => n + r.tier1, 0));
   const tier2 = round2(rows.reduce((n, r) => n + r.tier2, 0));
-  const workers = wagesIn(month, inputs).size;
+  const workers = paid.length - onSsnit.length;
   return {
     form: "ssnit",
     period: month,
     title: `SSNIT · ${monthName(month)}`,
     practice,
     boxes: [
-      { label: `Salaries on SSNIT (${rows.length})`, amount: round2(rows.reduce((n, r) => n + r.x.salary, 0)) },
-      { label: "Kept back from staff, 5.5%", amount: round2(rows.reduce((n, r) => n + r.employee, 0)) },
+      { label: `Pay on SSNIT (${rows.length} ${rows.length === 1 ? "person" : "people"})`, amount: round2(rows.reduce((n, r) => n + r.x.salary, 0)) },
+      { label: "Kept back from their pay, 5.5%", amount: round2(rows.reduce((n, r) => n + r.employee, 0)) },
       { label: "From the company, 13%", amount: round2(rows.reduce((n, r) => n + r.employer, 0)) },
       { label: "To SSNIT (Tier 1), 13.5%", amount: tier1, strong: true },
       { label: "To the Tier 2 trustee, 5%", amount: tier2, strong: true },
     ],
     tables: [
-      { title: "Staff on SSNIT", columns: ["Name", "Salary", "Employee 5.5%", "Company 13%", "Tier 1 13.5%", "Tier 2 5%"], rows: rows.map((r) => ({ cells: [r.x.name, money2(r.x.salary), money2(r.employee), money2(r.employer), money2(r.tier1), money2(r.tier2)] })), empty: "No staff on SSNIT. Add them under Company details." },
+      { title: "On SSNIT", columns: ["Name", "Pay", "Employee 5.5%", "Company 13%", "Tier 1 13.5%", "Tier 2 5%"], rows: rows.map((r) => ({ cells: [r.x.name, money2(r.x.salary), money2(r.employee), money2(r.employer), money2(r.tier1), money2(r.tier2)] })), empty: "No one on SSNIT: no employees this month (make a worker an employee in the roll call's Workers, or add staff on salaries under Company details)." },
     ],
     notes: [
       "Each salary counts as basic salary here. If someone gets allowances on top, give the accountant their basic salary.",
-      ...(workers ? [`${workers} daily-paid ${workers === 1 ? "worker was" : "workers were"} paid this month and aren't counted here: ask the accountant whether SSNIT covers them.`] : []),
+      ...(workers ? [`${workers} daily-paid ${workers === 1 ? "worker was" : "workers were"} paid this month without SSNIT: ask the accountant whether SSNIT covers them, then set the month they start under Company details.`] : []),
     ],
     pay: tier1 + tier2 > 0 ? { amount: round2(tier1 + tier2), to: "SSNIT and the Tier 2 trustee" } : null,
   };
 }
 
-export function whtSheet(month: string, inputs: FormInputs, s: FilingSettings): Sheet {
-  const practice = !s.payFrom ? "Practice only: type the first month the company pays the site itself under Company details." : month < s.payFrom ? `Practice only: the company pays the site from ${monthName(s.payFrom)}.` : null;
+/** The company's payments to suppliers, for the WHT rules: its money out that isn't wages (PAYE) or the steel machines' Payday line. */
+export const whtPayments = (inputs: FormInputs): Array<WhtPayment & { taxKept: number | null }> =>
+  inputs.expenses.filter((x) => COMPANY.has(x.forWho) && !isWages(x) && !x.machines && !x.taxPaid).map((x) => ({ ...x, wages: false }));
+
+/** One supplier's WHT in a month (by kind, as GRA's return lists them). */
+export interface WhtLine {
+  key: string;
+  name: string;
+  tin: string | null;
+  type: Exclude<WhtType, "none"> | "none";
+  payments: Array<{ id: string; ref: string | null; date: string; amount: number; tax: number; kept: number }>;
+  /** This month's payments. */
+  month: number;
+  /** The year so far, to the month's end. */
+  year: number;
+  /** The payments that carry WHT, and the WHT on them (what was kept back, when that's more). */
+  gross: number;
+  tax: number;
+  kept: number;
+}
+/** The suppliers paid in a month and the WHT each payment carries (lib: whtFor). Before the switch-over: as if it had started that January. */
+export function whtLines(month: string, inputs: FormInputs, s: FilingSettings): { lines: WhtLine[]; practice: string | null } {
+  const practice = !s.payFrom ? "Practice only: set the switch-over month under Company details." : month < s.payFrom ? `Practice only: the switch-over is in ${monthName(s.payFrom)}.` : null;
   const year = month.slice(0, 4);
-  const yearStart = practice || !s.payFrom || s.payFrom.slice(0, 4) !== year ? `${year}-01-01` : `${s.payFrom}-01`;
-  // Payments to suppliers: the company's expenses, not wages (PAYE) and not the steel machines' Payday line.
-  const paid = inputs.expenses.filter((x) => COMPANY.has(x.forWho) && !isWages(x) && x.date >= yearStart && x.date.slice(0, 7) <= month).sort((a, b) => a.date.localeCompare(b.date));
-  const bySupplier = new Map<string, { name: string; before: number; lines: FormExpense[] }>();
-  for (const x of paid) {
+  const rules = practice ? { ...s, payFrom: `${year}-01` } : s;
+  const yearStart = switchDay(rules)!.slice(0, 4) === year ? switchDay(rules)! : `${year}-01-01`;
+  const all = whtPayments(inputs);
+  const byKey = new Map<string, WhtLine>();
+  for (const x of all.filter((p) => inMonth(p.date, month)).sort(paidOrder)) {
+    const w = whtFor(x, all, rules);
+    const type = w?.type ?? whtTypeOf(x, s);
     const key = supplierKey(x.supplier);
-    const e = bySupplier.get(key) ?? { name: x.supplier.trim() || "(no supplier name)", before: 0, lines: [] };
-    if (x.date.slice(0, 7) < month) e.before = round2(e.before + x.amount);
-    else e.lines.push(x);
-    bySupplier.set(key, e);
-  }
-  const rows: SheetRow[] = [];
-  const graRows: string[][] = [];
-  let total = 0;
-  let gross = 0;
-  for (const [key, e] of [...bySupplier.entries()].sort((a, b) => a[1].name.localeCompare(b[1].name))) {
-    if (!e.lines.length) continue;
+    const id = `${key}|${type}`;
     const set = s.suppliers[key] ?? {};
-    const type: WhtType = set.type ?? whtGuess({ category: e.lines[0].category, costClass: e.lines[0].costClass, supplier: e.name, description: e.lines[0].description });
-    const month$ = round2(e.lines.reduce((n, x) => n + x.amount, 0));
-    const yearToDate = round2(e.before + month$);
-    const over = yearToDate > WHT_THRESHOLD;
-    // Once over GH₵2,000 in the year, this month's payments all count (the one that crosses it too).
-    const tax = type === "none" || !over ? 0 : round2((month$ * WHT_RATE[type]) / 100);
-    gross += tax > 0 ? month$ : 0;
-    total = round2(total + tax);
-    rows.push({
-      cells: [e.name, set.tin ?? "", String(e.lines.length), money2(month$), money2(yearToDate), WHT_WORDS[type], money2(tax)],
-      action: { kind: "supplier", id: key, label: "Change" },
-      muted: tax === 0,
-      warn: tax > 0 && !set.tin ? "Type their TIN, or a person's Ghana Card number" : undefined,
-    });
-    if (tax > 0 && type !== "none") graRows.push([String(graRows.length + 1), "Resident", set.tin ?? "", e.name, "GHANA", GRA_WHT_TYPE[type], yearToDate.toFixed(2), month$.toFixed(2)]);
+    const line = byKey.get(id) ?? { key, name: x.supplier.trim() || "(no supplier name)", tin: set.tin ?? null, type, payments: [], month: 0, year: 0, gross: 0, tax: 0, kept: 0 };
+    const kept = x.taxKept ?? 0;
+    const tax = Math.max(w?.tax ?? 0, kept);
+    line.payments.push({ id: x.id, ref: x.ref, date: x.date, amount: x.amount, tax, kept });
+    line.month = round2(line.month + x.amount);
+    if (tax > 0) line.gross = round2(line.gross + x.amount);
+    line.tax = round2(line.tax + tax);
+    line.kept = round2(line.kept + kept);
+    byKey.set(id, line);
   }
+  const monthEnd = lastDay(Number(year), Number(month.slice(5, 7)));
+  for (const line of byKey.values()) {
+    const theirs = all.filter((p) => supplierKey(p.supplier) === line.key && p.date >= yearStart && p.date <= monthEnd).sort(paidOrder);
+    line.year = round2(theirs.reduce((n, p) => n + p.amount, 0));
+    // Their name as first written this year.
+    line.name = theirs[0]?.supplier.trim() || line.name;
+  }
+  return { lines: [...byKey.values()].sort((a, b) => a.name.localeCompare(b.name) || a.type.localeCompare(b.type)), practice };
+}
+
+export function whtSheet(month: string, inputs: FormInputs, s: FilingSettings): Sheet {
+  const { lines, practice } = whtLines(month, inputs, s);
+  const rows: SheetRow[] = lines.map((l) => {
+    const short = !practice && l.kept < l.tax - 0.01;
+    return {
+      cells: [l.name, l.tin ?? "", String(l.payments.length), money2(l.month), money2(l.year), WHT_WORDS[l.type], money2(l.tax), money2(l.kept)],
+      action: { kind: "supplier", id: l.key, label: "Change" },
+      ...(l.kept > 0 ? { link: { label: "Statement", href: `/api/filings/wht-note?month=${month}&supplier=${encodeURIComponent(l.key)}&kind=${l.type}` } } : {}),
+      muted: l.tax === 0,
+      warn:
+        [l.tax > 0 && !l.tin ? "Type their TIN, or a person's Ghana Card number" : "", short ? `${money2(round2(l.tax - l.kept))} wasn't kept back from them: the company pays it` : ""]
+          .filter(Boolean)
+          .join(" · ") || undefined,
+    };
+  });
+  const total = round2(lines.reduce((n, l) => n + l.tax, 0));
+  const kept = round2(lines.reduce((n, l) => n + l.kept, 0));
+  const graRows = lines
+    .filter((l) => l.tax > 0 && l.type !== "none")
+    .map((l, i) => [String(i + 1), "Resident", l.tin ?? "", l.name, "GHANA", GRA_WHT_TYPE[l.type as Exclude<WhtType, "none">], l.year.toFixed(2), l.gross.toFixed(2)]);
   return {
     form: "wht",
     period: month,
     title: `Withholding tax · ${monthName(month)}`,
     practice,
     boxes: [
-      { label: "Payments with WHT this month", amount: round2(gross) },
+      { label: "Payments with WHT this month", amount: round2(lines.reduce((n, l) => n + l.gross, 0)) },
       { label: "WHT to pay", amount: total, strong: true },
+      ...(!practice ? [{ label: "Of it, kept back from suppliers", amount: kept }] : []),
     ],
-    tables: [{ title: "Suppliers paid this month", columns: ["Supplier", "TIN", "Payments", "This month", "This year", "Kind", "WHT"], rows, empty: "No suppliers paid this month." }],
+    tables: [{ title: "Suppliers paid this month", columns: ["Supplier", "TIN", "Payments", "This month", "This year", "Kind", "WHT", "Kept back"], rows, empty: "No suppliers paid this month." }],
     notes: [
-      "Goods 3%, building work 5%, services 7.5%, once a supplier has been paid over GH₵2,000 in the year. Tap Change to set a supplier's kind and TIN; the guess comes from the expense's category.",
+      "Goods 3%, building work 5%, services 7.5%, from the payment that takes a supplier over GH₵2,000 in the year. Tap Change to set a supplier's kind and TIN; the guess comes from the expense's category.",
+      "The expense form says what to keep back when you log the payment. Tax not kept back is still owed: the company pays it from its own money.",
       "Wages aren't here (they're in PAYE), and nor are House or Niko entries.",
       "Payments to companies abroad (Google, Meta, software) aren't on this return: ask the accountant about tax on services bought from abroad.",
-      "Log each expense at the full price. If the full price was paid without keeping the tax back, the company still owes the tax.",
       "A person with no TIN: their Ghana Card number is their TIN.",
     ],
     pay: total > 0 ? { amount: total, to: "GRA" } : null,

@@ -91,6 +91,21 @@ export interface CashOrder {
   status: "planned" | "ordered";
 }
 
+/**
+ * A tax return to pay (Tax & filings, from the switch-over: WHT, the workers' tax, SSNIT, VAT): its figures so far and the
+ * day it's due. What was kept back from suppliers' and workers' pay is in the bank until then.
+ */
+export interface CashTax {
+  key: string;
+  /** "WHT return · January 2027". */
+  what: string;
+  /** The day it's due. */
+  by: string;
+  amount: number;
+  /** "GRA", "SSNIT and the Tier 2 trustee". */
+  to: string;
+}
+
 export interface CashflowInputs {
   /** Today in Ghana, YYYY-MM-DD. */
   today: string;
@@ -110,13 +125,15 @@ export interface CashflowInputs {
   buyers: CashBuyer[];
   /** GH₵ per US$: the one typed, and the last buyer payment's. */
   rate: { typed: number | null; last: number | null };
+  /** The tax returns to pay (missing on a page saved before they were counted). */
+  taxes?: CashTax[];
 }
 
 export interface CashItem {
   key: string;
   /** The day it's counted on (today, for what was due before). */
   date: string;
-  kind: "wages" | "bill" | "order" | "plan" | "leo";
+  kind: "wages" | "bill" | "order" | "plan" | "leo" | "tax";
   direction: "in" | "out";
   amount: number;
   what: string;
@@ -280,6 +297,10 @@ export function forecast(input: CashflowInputs, weeks: number = WEEKS): Forecast
       late: b.due && b.due < today ? b.due : null,
       noDate: !b.due,
     });
+  }
+  // The tax returns on the day they're due (today, when that's gone and they aren't filed).
+  for (const t of input.taxes ?? []) {
+    place({ key: `tax-${t.key}`, date: due(t.by), kind: "tax", direction: "out", amount: t.amount, what: `${t.what} (to ${t.to})`, ref: null, id: t.key, late: t.by < today ? t.by : null, noDate: false });
   }
   // An order's money goes out the day it's to be paid (when it comes, unless said).
   for (const o of input.orders) {

@@ -1,5 +1,6 @@
 import { after } from "next/server";
 
+import { payTaxRules } from "@/lib/filings/server";
 import { cachedBookLists } from "@/lib/quickbooks/booksCache";
 import { refreshBookLists } from "@/lib/quickbooks/feed";
 import { photoBase, readRollcall, requireRollcallUser, rollcallMoved, writeRollcall } from "@/lib/rollcall/server";
@@ -29,11 +30,13 @@ export async function GET(request: Request): Promise<Response> {
       // Payday chooses where the week's wages go in QuickBooks: the books' locations (2 Nov 2026).
       const payday = rollcallAccess(me.sections).payday;
       const locations = payday ? (await cachedBookLists().catch(() => ({ locations: [] }))).locations.map((l) => l.name) : [];
+      // From which pay week the workers' tax is kept back (the switch-over, Tax & filings: Niko, 3 Dec 2026).
+      const tax = payday ? await payTaxRules().catch(() => null) : null;
       // Missing or a few hours old: read again from QuickBooks for next time.
       if (payday) after(() => refreshBookLists());
       // A laptop's rail: the app's other parts this login opens (2 Nov 2026).
       const links = PAGE_SECTIONS.filter((s) => me.sections.includes(s)).map((s) => ({ name: sectionName(s), href: sectionHref(s) }));
-      return Response.json({ me: { id: me.id, name: me.name, kind: me.kind, sections }, cdn: photoBase(), note, locations, links }, { headers });
+      return Response.json({ me: { id: me.id, name: me.name, kind: me.kind, sections }, cdn: photoBase(), note, locations, links, tax }, { headers });
     }
     const since = params.get("since");
     if (since && !ISO_RE.test(since)) return Response.json({ error: "Bad time." }, { status: 400 });

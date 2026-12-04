@@ -16,15 +16,35 @@ import {
   MAX_RECEIPTS,
   MAX_SUPPLIER,
   METHODS,
+  isSsnit,
+  isTaxOffice,
   money,
+  TAX_PAID,
   todayISO,
   VAT_RATE,
   vatParts,
   type Expense,
   type ExtraCategory,
   type ForWho,
+  type TaxPaidForm,
 } from "@/lib/expenses/shared";
 import type { ReceiptReading } from "@/lib/expenses/readReceipt";
+import {
+  beforeWht,
+  isWages,
+  monthName,
+  nextMonth,
+  prevMonth,
+  supplierKey as taxKeyOf,
+  switchDay,
+  WHT_THRESHOLD,
+  WHT_WORDS,
+  whtFor,
+  whtPaymentOf,
+  type SupplierTax,
+  type WhtPayment,
+  type WhtType,
+} from "@/lib/filings/shared";
 import { areasWith, guessClass, type BookLists, type BookNamed } from "@/lib/quickbooks/books";
 import { WAGES_FROM_WEEK } from "@/lib/rollcall/payday";
 import { arrivalsFor, mustAsk, qtyWords, type OpenArrival } from "@/lib/store/deliveries";
@@ -458,6 +478,8 @@ export function ExpenseForm({
   bills,
   vendors,
   arrivals = [],
+  tax = null,
+  onTax,
   buyersOk = false,
   onFromBuyer,
   onBuyerChanged,
@@ -474,6 +496,10 @@ export function ExpenseForm({
   vendors?: string[];
   /** Goods checked in at the store and not paid for yet ("Already in the store?", lib/store/deliveries.ts). */
   arrivals?: OpenArrival[];
+  /** The switch-over and each supplier's tax kind and TIN (Tax & filings), for "Tax to keep back"; null until they've come. */
+  tax?: SupplierTax | null;
+  /** A supplier's tax kind or TIN changed here: as they are now. */
+  onTax?: (tax: SupplierTax) => void;
   expenses: Expense[];
   items: StoreItem[];
   /** Saved, with the other costs that went in with it as entries of their own. */
@@ -520,6 +546,16 @@ export function ExpenseForm({
   // The QuickBooks class: suggested from what it is until one is picked by hand.
   const [classPick, setClassPick] = useState<string | null>(x?.costClass?.id ?? p?.costClass?.id ?? null);
   const [classTouched, setClassTouched] = useState(!!x?.costClass || !!p?.costClass);
+  // A supplier's tax from the switch-over: kept back from the payment (the usual) or paid in full (the company owes it).
+  const [keepWht, setKeepWht] = useState(x ? !!x.taxKept : true);
+  // Changing the supplier's tax kind or TIN, and the TIN the receipt showed.
+  const [taxEdit, setTaxEdit] = useState<{ type: WhtType | ""; tin: string } | null>(null);
+  const [taxSaving, setTaxSaving] = useState(false);
+  const [readTin, setReadTin] = useState<string | null>(null);
+  // A payment to GRA, SSNIT or the pension trustee: which return it paid (undefined: not tapped yet), and its month
+  // (null: the month before the payment's).
+  const [taxPaidPick, setTaxPaidPick] = useState<TaxPaidForm | null | undefined>(x ? (x.taxPaid?.form ?? null) : undefined);
+  const [taxMonth, setTaxMonth] = useState<string | null>(x?.taxPaid?.month ?? null);
   // Paying a supplier's bill: the bill's photo is the receipt from the start (it stays the bill's too).
   const [kept, setKept] = useState<Receipt | null>(x?.receiptId && x.receiptUrl ? { id: x.receiptId, url: x.receiptUrl, type: x.receiptType ?? "image/jpeg" } : (p?.receipt ?? null));
   const more = useMorePhotos(x?.moreReceipts ?? []);
@@ -614,6 +650,7 @@ export function ExpenseForm({
       }
     }
     const seen = [r.invoiceNumber ? `receipt no. ${r.invoiceNumber}` : "", r.supplierTin ? `supplier TIN ${r.supplierTin}` : ""].filter(Boolean).join(", ");
+    if (r.supplierTin) setReadTin(r.supplierTin);
     setReading({
       state: "done",
       note: [
@@ -655,7 +692,13 @@ export function ExpenseForm({
   const isMaterial = !inflow && category === "Material";
   const match = useMemo(() => (material.trim() ? items.find((i) => key(i.name) === key(material)) : undefined), [items, material]);
   const toStore = isMaterial && (toStoreChoice ?? (forWho === "Site" && (match ? match.stocked : true)));
-  const showFloors = !inflow && forWho === "Site";
+  // A payment of the company's own taxes: which return it paid, so the books take it off what the company owes and it
+  // isn't counted as a building cost (lib/quickbooks/feed.ts), so no floor or cost type. SSNIT's are always SSNIT's;
+  // GRA's can be any return.
+  const taxOffice = !inflow && forWho === "Site" && (isTaxOffice(supplier) || !!x?.taxPaid);
+  const paysTax: TaxPaidForm | null = taxOffice ? (taxPaidPick === undefined ? (isSsnit(supplier) ? "ssnit" : null) : taxPaidPick) : null;
+  const taxMonthNow = taxMonth ?? prevMonth(date.slice(0, 7));
+  const showFloors = !inflow && forWho === "Site" && !paysTax;
   // The floors, with the books' locations that aren't one ("Foundations", "Stormdrain").
   const areas = useMemo(() => areasWith(FLOORS, books?.locations ?? []), [books]);
   const classes = useMemo(() => books?.classes ?? [], [books]);
@@ -691,6 +734,49 @@ export function ExpenseForm({
   };
   const rate = Number(vatRate);
   const vatPreview = vat && parsedAmount() > 0 && rate > 0 ? vatParts(parsedAmount(), rate) : null;
+
+  // The supplier's tax to keep back (from the switch-over, Niko 3 Dec 2026): the company's payments to a supplier over
+  // GH₵2,000 in the year carry withholding tax (goods 3%, building work 5%, services 7.5%), kept back from what they're
+  // paid and paid to GRA by the 15th. lib/filings/shared.ts whtFor is the rule; the WHT return uses the same.
+  const whtOthers = useMemo(() => (tax?.payFrom ? expenses.map(whtPaymentOf).filter((e): e is WhtPayment => !!e) : []), [expenses, tax]);
+  const whtSelf: WhtPayment | null =
+    tax?.payFrom && !inflow && supplier.trim() && !paysTax
+      ? {
+          id: x?.id ?? "new",
+          ref: x?.ref ?? null,
+          date,
+          forWho,
+          amount: extras.length ? ownAmount() : parsedAmount(),
+          supplier,
+          description,
+          category,
+          costClass: chosenClass?.name ?? x?.costClass?.name ?? null,
+          wages: !!x?.payday || isWages({ wages: null, machines: false, supplier, description }),
+        }
+      : null;
+  const wht = whtSelf && whtSelf.amount > 0 && tax ? whtFor(whtSelf, whtOthers, tax) : null;
+  const taxKey = taxKeyOf(supplier);
+  const supplierSet = tax?.suppliers[taxKey] ?? null;
+  // Made from the bank's debit: that's what was paid out. With the tax kept back, the price was more.
+  const bankPaid = p?.debitId && !extras.length ? p.amount : null;
+  const grossUp = wht && bankPaid && Math.abs(parsedAmount() - bankPaid) < 0.005 ? beforeWht(bankPaid, wht.rate) : null;
+  // The company pays from its bank or MoMo from the switch-over: cash leaves no record for GRA.
+  const cashAfterSwitch = !inflow && method === "Cash" && (forWho === "Site" || forWho === "Event") && !!tax?.payFrom && date >= (switchDay(tax) ?? "9999");
+
+  const saveSupplierTax = async () => {
+    if (!taxEdit) return;
+    setTaxSaving(true);
+    setError("");
+    try {
+      const got = await send<{ tax: SupplierTax }>("/api/expenses/supplier-tax", "POST", { supplier: supplier.trim(), type: taxEdit.type || null, tin: taxEdit.tin.trim() });
+      onTax?.(got.tax);
+      setTaxEdit(null);
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setTaxSaving(false);
+    }
+  };
   const hasReceipt = !!receipt.slot || !!kept;
 
   // New money in with the same day and amount as one already in (often the bank's text added it):
@@ -805,6 +891,10 @@ export function ExpenseForm({
         kind,
         forWho,
         amount: extras.length ? ownAmount() : value,
+        // The supplier's tax kept back (from the switch-over); without the settings here, an entry keeps what it had.
+        ...(tax ? { taxKept: wht && keepWht ? wht.tax : null } : {}),
+        // Which return a tax payment paid (cleared when it's no longer one).
+        ...(taxOffice ? { taxPaid: paysTax ? { form: paysTax, month: taxMonthNow } : null } : x?.taxPaid ? { taxPaid: null } : {}),
         vat,
         vatRate: vat ? rate : null,
         supplier: supplier.trim(),
@@ -1299,6 +1389,44 @@ export function ExpenseForm({
           </div>
         )}
 
+        {/* Right under the name, above the floors: the answer decides whether there's a floor to pick at all. */}
+        {taxOffice && (
+          <div className={site.taxBox} role="group" aria-label="Which tax it paid">
+            <span className={styles.label}>Which tax it paid</span>
+            <div className={styles.chips}>
+              {TAX_PAID.map((t) => (
+                <button
+                  key={t.value}
+                  type="button"
+                  className={paysTax === t.value ? styles.chipOn : styles.chip}
+                  aria-pressed={paysTax === t.value}
+                  onClick={() => setTaxPaidPick(paysTax === t.value ? null : t.value)}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
+            {paysTax ? (
+              <>
+                <p className={site.taxLine}>
+                  For the <b>{monthName(taxMonthNow)}</b> return.
+                </p>
+                <div className={site.taxLinks}>
+                  <button type="button" className={styles.linkButton} onClick={() => setTaxMonth(prevMonth(taxMonthNow))}>
+                    A month earlier
+                  </button>
+                  <button type="button" className={styles.linkButton} onClick={() => setTaxMonth(nextMonth(taxMonthNow))}>
+                    A month later
+                  </button>
+                </div>
+                <p className={site.taxLine}>It pays what the company owes, so it isn&rsquo;t counted as a cost of the building.</p>
+              </>
+            ) : (
+              <p className={site.taxLine}>Tap the tax this paid. Not a tax return (stamp duty or a permit, say)? Leave it: it counts as a cost.</p>
+            )}
+          </div>
+        )}
+
         {showFloors && (
           <>
             <span className={styles.label}>Floor / area</span>
@@ -1337,6 +1465,85 @@ export function ExpenseForm({
           </p>
         )}
 
+        {wht && whtSelf && (
+          <div className={site.taxBox} role="group" aria-label="Tax to keep back">
+            <span className={styles.label}>Tax to keep back</span>
+            <p className={site.taxLine}>
+              {WHT_WORDS[wht.type]} withholding tax: keep back <b>{money(wht.tax)}</b> and pay {supplier.trim()} <b>{money(Math.round((parsedAmount() - wht.tax) * 100) / 100)}</b>.
+              {wht.yearBefore <= WHT_THRESHOLD ? ` This payment takes them over ${money(WHT_THRESHOLD)} this year.` : ""}
+            </p>
+            <div className={styles.chips}>
+              <button type="button" className={keepWht ? styles.chipOn : styles.chip} aria-pressed={keepWht} onClick={() => setKeepWht(true)}>
+                Kept back
+              </button>
+              <button type="button" className={!keepWht ? styles.chipOn : styles.chip} aria-pressed={!keepWht} onClick={() => setKeepWht(false)}>
+                Paid in full
+              </button>
+            </div>
+            {!keepWht && (
+              <p className={site.receiptNeeded}>The company still owes GRA the {money(wht.tax)}: it goes on the month&rsquo;s WHT return, paid from the company&rsquo;s own money.</p>
+            )}
+            {grossUp && bankPaid && (
+              <>
+                <p className={site.taxLine}>
+                  The bank paid {money(bankPaid)}. If that was after keeping the tax back, the price was {money(grossUp)}.
+                </p>
+                <div className={site.taxLinks}>
+                  <button
+                    type="button"
+                    className={styles.linkButton}
+                    onClick={() => {
+                      setAmount(grossUp.toFixed(2));
+                      setKeepWht(true);
+                    }}
+                  >
+                    Make it {money(grossUp)}
+                  </button>
+                </div>
+              </>
+            )}
+            {taxEdit ? (
+              <div className={site.taxEdit}>
+                <label className={styles.label} htmlFor="exp-wht-kind">
+                  What {supplier.trim()} is paid for
+                </label>
+                <select id="exp-wht-kind" className={styles.input} value={taxEdit.type} onChange={(e) => setTaxEdit({ ...taxEdit, type: e.target.value as WhtType | "" })} disabled={taxSaving}>
+                  <option value="">Guess from each expense</option>
+                  {(["goods", "works", "services", "none"] as WhtType[]).map((t) => (
+                    <option key={t} value={t}>
+                      {WHT_WORDS[t]}
+                    </option>
+                  ))}
+                </select>
+                <label className={styles.label} htmlFor="exp-wht-tin">
+                  Their TIN (on their invoice), or a person&rsquo;s Ghana Card number
+                </label>
+                <input id="exp-wht-tin" className={styles.input} value={taxEdit.tin} onChange={(e) => setTaxEdit({ ...taxEdit, tin: e.target.value.toUpperCase() })} maxLength={20} placeholder="e.g. C0001234567" disabled={taxSaving} />
+                <div className={styles.chips}>
+                  <button type="button" className={styles.chipOn} onClick={() => void saveSupplierTax()} disabled={taxSaving}>
+                    {taxSaving ? "Saving…" : "Save for this supplier"}
+                  </button>
+                  <button type="button" className={styles.chip} onClick={() => setTaxEdit(null)} disabled={taxSaving}>
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <>
+                <p className={site.taxLine}>
+                  {supplierSet?.tin ? `TIN ${supplierSet.tin}.` : "No TIN for them yet: GRA's return needs it."}
+                  {!supplierSet?.type && " The kind is a guess: change it with the button below if it's wrong."}
+                </p>
+                <div className={site.taxLinks}>
+                  <button type="button" className={styles.linkButton} onClick={() => setTaxEdit({ type: supplierSet?.type ?? "", tin: supplierSet?.tin ?? readTin ?? "" })}>
+                    {supplierSet?.tin ? "Change" : readTin ? `Save ${readTin} from the receipt` : "Add their TIN"}
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        )}
+
         <span className={styles.label}>{inflow ? "Received by" : "Paid by"}</span>
         <div className={site.chipsTwo} role="group" aria-label={inflow ? "Received by" : "Paid by"}>
           {METHODS.map((m) => (
@@ -1345,6 +1552,7 @@ export function ExpenseForm({
             </button>
           ))}
         </div>
+        {cashAfterSwitch && <p className={site.receiptNeeded}>From the switch-over the company pays from its bank or MoMo, not cash: cash leaves no record for GRA.</p>}
 
         <span className={styles.label}>{vat ? "Receipt (needed for VAT)" : "Receipt"}</span>
         {receipt.slot ? (

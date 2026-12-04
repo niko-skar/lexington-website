@@ -58,7 +58,8 @@ export async function analysisAndOutlook(): Promise<{ data: AnalysisData; foreca
 
   const lines: CostLine[] = [];
   for (const t of src.txns) {
-    if (t.type === "BillPayment") continue;
+    // Bill payments pay what the bills hold; a payment of the company's own taxes (or a credit holding tax kept back) is no cost.
+    if (t.type === "BillPayment" || t.taxOnly) continue;
     // Made by the app: its own entry has the materials as typed.
     const app = t.appRef ? byRef.get(t.appRef) : undefined;
     const bill = !app && t.appRef ? billByRef.get(t.appRef) : undefined;
@@ -82,8 +83,8 @@ export async function analysisAndOutlook(): Promise<{ data: AnalysisData; foreca
     );
   }
   for (const x of src.appOnly) {
-    // A payment of a supplier's bill: the bill holds the cost.
-    if (x.billId) continue;
+    // A payment of a supplier's bill: the bill holds the cost. A payment of the company's own taxes: no cost.
+    if (x.billId || x.taxPaid) continue;
     lines.push({
       entry: `app:${x.id}`,
       kind: "expense",

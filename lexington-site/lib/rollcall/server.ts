@@ -68,7 +68,11 @@ function viewOf(can: RollcallAccess, col: RollcallCollection, data: Data): Data 
       return can.rollcall || can.workers ? data : null;
     case "workers": {
       const out = { ...data };
-      if (!can.payday) delete out.rate;
+      // Pay matters, Payday's: the day rate, and whether they're paid as an employee (PAYE and SSNIT) or a casual worker.
+      if (!can.payday) {
+        delete out.rate;
+        delete out.employee;
+      }
       if (!can.payday && !can.workers) for (const k of ["phone", "momo", "momoName", "idPhoto", "momoCheck"]) delete out[k];
       else if (out.momo) out.momoCheckMatch = momoCheckMatch(out);
       return out;
@@ -97,7 +101,8 @@ function momoCheckMatch(worker: Data): "name" | "momoName" | "close" | "none" | 
 const WRITE_KEYS: Record<RollcallCollection, readonly string[]> = {
   days: ["date", "marks", "ot", "machines", "pay"],
   payments: ["weekStart", "paid", "waived", "location"],
-  workers: ["name", "nick", "trade", "active", "created", "phone", "momo", "momoName", "rate", "idPhoto"],
+  // employee: paid as an employee, PAYE and SSNIT kept back (Niko, 4 Dec 2026); missing or false: a casual worker, 5%.
+  workers: ["name", "nick", "trade", "active", "created", "phone", "momo", "momoName", "rate", "idPhoto", "employee"],
   // mix and volume: what a pour booked on the concrete page ordered (lib/concrete/pours.ts).
   pours: ["what", "start", "days", "rate", "dryFine", "worker", "dry", "stopped", "deleted", "created", "phase", "planned", "check", "poured", "mix", "volume"],
   checklists: ["name", "n", "items", "created", "deleted"],
@@ -120,9 +125,13 @@ function allowWrite(can: RollcallAccess, col: RollcallCollection, key: string, c
       return change;
     case "workers": {
       if (!can.workers) throw refuse();
-      if (can.payday) return change;
+      if (can.payday) {
+        if ("employee" in change && typeof change.employee !== "boolean") throw new TodoError(400, "Employee or casual worker: pick one.");
+        return change;
+      }
       const rest = { ...change };
       delete rest.rate;
+      delete rest.employee;
       return rest;
     }
     case "pours":

@@ -7,9 +7,29 @@ import { markReceiptEmailed, sendReceiptEmail } from "@/lib/receipts/email";
 import { byDateThenKey, ensureReceiptNumbers } from "@/lib/receipts/issue";
 import { getBuyersClient } from "@/lib/sanity/buyersClient";
 import type { BuyerAccount, Payment } from "@/lib/sanity/buyersTypes";
-import { BANK_TEXT_PREFIX, EXPENSE_PREFIX, isId } from "@/lib/site/ids";
+import { readSettings, settingsFromJson } from "@/lib/filings/settings";
+import { cleanCard, paymentHasVat, switchDay } from "@/lib/filings/shared";
+import { BANK_TEXT_PREFIX, EXPENSE_PREFIX, FILINGS_ID, isId } from "@/lib/site/ids";
 import { cleanText, TodoError } from "@/lib/todo/server";
-import { BUYER_MARK, BUYER_METHODS, buyerFrom, isEmail, MAX_NOTE, namesBuyer, paymentText, TIE_DAYS, type BuyerPaymentRow, type BuyerRow, type BuyersData } from "./shared";
+import {
+  BUYER_MARK,
+  BUYER_METHODS,
+  buyerFrom,
+  cleanEvat,
+  isEmail,
+  KYC_ID_TYPES,
+  KYC_SOURCES,
+  MAX_ID_NUMBER,
+  MAX_KYC_NOTE,
+  MAX_NOTE,
+  namesBuyer,
+  paymentText,
+  TIE_DAYS,
+  type BuyerKyc,
+  type BuyerPaymentRow,
+  type BuyerRow,
+  type BuyersData,
+} from "./shared";
 
 // Buyer payments logged in the site app (lib/buyers/shared.ts says what and why). The payment is written onto the
 // buyer's account exactly as one typed in Studio (so the portal, the receipts and the admin pages all see it the
@@ -20,9 +40,17 @@ import { BUYER_MARK, BUYER_METHODS, buyerFrom, isEmail, MAX_NOTE, namesBuyer, pa
 /** Buyers only (never an admin or a site login), published accounts only (not a Studio draft). */
 const BUYERS = `*[_type == "buyerAccount" && coalesce(role, "buyer") == "buyer" && !(_id in path("drafts.**"))]`;
 const receiptDocId = (buyerId: string, key: string) => `receipt-${buyerId}-${key}`;
+/** A buyer's ID and source of money (lib/buyers/shared.ts BuyerKyc): one document each, the same on the live site and a test copy (as the buyers are). */
+const kycDocId = (buyerId: string) => `buyerkyc-${buyerId}`;
 
 type AccountRow = { id: string; name: string | null; email: string; unit: string | null; priceUSD: number | null; listPriceUSD: number | null; payments: Payment[] | null };
-type ReceiptRow = { buyerId: string; paymentKey: string; number: string; emailedAt: string | null; emailedTo: string | null; emailError: string | null; skipEmail: boolean | null };
+type ReceiptRow = { buyerId: string; paymentKey: string; number: string; emailedAt: string | null; emailedTo: string | null; emailError: string | null; skipEmail: boolean | null; evat: string | null };
+type KycRow = Partial<BuyerKyc> & { buyerId: string };
+
+const kycOf = (r: KycRow | undefined): BuyerKyc | null =>
+  r && KYC_ID_TYPES.some((t) => t.value === r.idType) && r.idNumber && KYC_SOURCES.some((t) => t.value === r.source)
+    ? { idType: r.idType!, idNumber: r.idNumber, source: r.source!, note: r.note ?? null, by: r.by ?? "", at: r.at ?? "" }
+    : null;
 type TieRow = { buyerId: string | null; key: string; id: string; ref: string | null };
 
 /** Which money in each payment is: the money in carries it (buyerPayment), or (older) the bank's text that matched it. */
@@ -41,14 +69,24 @@ async function paymentTies(): Promise<Map<string, { id: string; ref: string | nu
 
 export async function listBuyers(): Promise<BuyersData> {
   const client = getBuyersClient();
-  const [accounts, ties] = await Promise.all([
-    client.fetch<AccountRow[]>(`${BUYERS} | order(unitNumber asc){ "id": _id, name, email, "unit": unitNumber, "priceUSD": contractPriceUSD, listPriceUSD, payments }`),
+  // Tax & filings' settings come in the same call (the switch-over, the VAT date): no request more for them.
+  const [{ accounts, filings }, ties] = await Promise.all([
+    client.fetch<{ accounts: AccountRow[]; filings: string | null }>(
+      `{ "accounts": ${BUYERS} | order(unitNumber asc){ "id": _id, name, email, "unit": unitNumber, "priceUSD": contractPriceUSD, listPriceUSD, payments }, "filings": *[_id == $filings][0].json }`,
+      { filings: FILINGS_ID }
+    ),
     paymentTies(),
   ]);
-  const receipts = await client.fetch<ReceiptRow[]>(`*[_type == "receipt" && buyerId in $ids]{ buyerId, paymentKey, number, emailedAt, emailedTo, emailError, skipEmail }`, {
-    ids: accounts.map((a) => a.id),
-  });
+  const settings = settingsFromJson(filings);
+  const { receipts, kyc } = await client.fetch<{ receipts: ReceiptRow[]; kyc: KycRow[] }>(
+    `{
+      "receipts": *[_type == "receipt" && buyerId in $ids]{ buyerId, paymentKey, number, emailedAt, emailedTo, emailError, skipEmail, evat },
+      "kyc": *[_type == "buyerKyc" && buyerId in $ids]{ buyerId, idType, idNumber, source, note, by, at }
+    }`,
+    { ids: accounts.map((a) => a.id) }
+  );
   const receiptOf = new Map(receipts.map((r) => [`${r.buyerId}|${r.paymentKey}`, r]));
+  const kycById = new Map(kyc.map((r) => [r.buyerId, r]));
   let lastRate: { date: string; rate: number } | null = null;
 
   const buyers: BuyerRow[] = accounts.map((a) => {
@@ -76,6 +114,8 @@ export async function listBuyers(): Promise<BuyersData> {
         emailError: r?.emailError ?? null,
         noEmail: r?.skipEmail === true,
         entry: ties.get(`${a.id}|${p._key}`) ?? ties.get(`|${p._key}`) ?? null,
+        vat: paymentHasVat({ id: a.id, payments }, p.date ?? null, settings),
+        evat: r?.evat ?? null,
       };
     });
     const priceUSD = a.priceUSD ?? 0;
@@ -90,10 +130,17 @@ export async function listBuyers(): Promise<BuyersData> {
       missingRate,
       balanceUSD: Math.max(Math.round((priceUSD - paidUSD) * 100) / 100, 0),
       payments: rows,
+      kyc: kycOf(kycById.get(a.id)),
     };
   });
-  return { buyers, lastRate: (lastRate as { rate: number } | null)?.rate ?? null };
+  return {
+    buyers,
+    lastRate: (lastRate as { rate: number } | null)?.rate ?? null,
+    tax: { from: switchDay(settings), vatFrom: settings.vatFrom, vatBuyers: settings.vatBuyers },
+  };
 }
+
+const longDay = (iso: string) => new Date(`${iso}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
 
 const number = (value: unknown) => (typeof value === "number" ? value : typeof value === "string" ? Number(value.replace(/,/g, "")) : NaN);
 const cedis = (amount: number) => paymentText({ amount, currency: "GHS" });
@@ -221,6 +268,8 @@ export async function logBuyerPayment(
   expenseId: string | null;
   /** Found by itself (logged in Buyers): its reference. */
   tiedRef: string | null;
+  /** Paid from the switch-over by a buyer whose ID and source of money aren't written down yet. */
+  needsKyc: boolean;
 }> {
   const client = getBuyersClient();
   const buyer = await buyerAccount(body.buyerId);
@@ -240,6 +289,13 @@ export async function logBuyerPayment(
   const method = BUYER_METHODS.find((m) => m.value === body.method)?.value;
   if (!method) throw new TodoError(400, "Pick how it was paid.");
   const note = cleanText(body.note, MAX_NOTE, "note");
+  const evat = cleanEvat(body.evat);
+  if (evat === undefined) throw new TodoError(400, "The E-VAT invoice number is letters and figures (and - / .) only.");
+  // From the switch-over the company takes no cash from buyers (lib/buyers/shared.ts KYC_ID_TYPES says why).
+  const from = switchDay((await readSettings()).settings);
+  if (method === "cash" && from && date >= from) {
+    throw new TodoError(400, `From ${longDay(from)} buyers pay into the company's bank account, not in cash. If they bring cash, have them pay it in at the bank, then log it as a bank transfer.`);
+  }
 
   // Logged from a money in: that money, in cedis, and not someone's payment already.
   const entry = body.expenseId === undefined || body.expenseId === null || body.expenseId === "" ? null : await moneyIn(body.expenseId);
@@ -268,6 +324,10 @@ export async function logBuyerPayment(
   const numbers = await ensureReceiptNumbers(buyer._id, fresh.payments);
   const receipt = numbers.get(key) ?? null;
   const docId = receiptDocId(buyer._id, key);
+  // The E-VAT invoice issued already: its number is on the receipt that goes now.
+  if (evat && receipt) await client.patch(docId).set({ evat, evatBy: by, evatAt: new Date().toISOString() }).commit().catch(() => {});
+  // From the switch-over, a buyer paying without their ID and source of money written down is flagged (the office adds them).
+  const needsKyc = !!from && date >= from && !(await client.fetch<boolean>(`defined(*[_id == $id][0]._id)`, { id: kycDocId(buyer._id) }).catch(() => true));
   // A buyer with a username and no email: the receipt is made and kept, never emailed; the office sends it.
   if (!isEmail(fresh.email)) {
     await client.patch(docId).set({ skipEmail: true }).commit().catch(() => {});
@@ -280,7 +340,7 @@ export async function logBuyerPayment(
         { label: "Open their page", url: `/admin/${fresh._id}` },
       ],
     });
-    return { data: await listBuyers(), receipt, emailed: { ok: false, noEmail: true, error: "No email on this account." }, expenseId, tiedRef };
+    return { data: await listBuyers(), receipt, emailed: { ok: false, noEmail: true, error: "No email on this account." }, expenseId, tiedRef, needsKyc };
   }
   const claimed = await client
     .fetch<{ _rev: string } | null>(`*[_id == $id][0]{ _rev }`, { id: docId })
@@ -312,7 +372,45 @@ export async function logBuyerPayment(
         .catch(() => {});
     }
   }
-  return { data: await listBuyers(), receipt, emailed, expenseId, tiedRef };
+  return { data: await listBuyers(), receipt, emailed, expenseId, tiedRef, needsKyc };
+}
+
+/**
+ * A payment's E-VAT invoice number (from GRA's E-VAT system), typed in Buyers once the invoice is issued: it's on the
+ * payment's receipt from then on (not emailed again: GRA's system gives the buyer the invoice itself). Empty: taken off.
+ */
+export async function setPaymentEvat(body: Record<string, unknown>, by: string): Promise<BuyersData> {
+  const client = getBuyersClient();
+  const buyer = await buyerAccount(body.buyerId);
+  const key = typeof body.key === "string" ? body.key : "";
+  if (!(buyer.payments ?? []).some((p) => p && p._key === key && p.amount > 0)) throw new TodoError(404, "That payment isn't on their page any more.");
+  const evat = cleanEvat(body.evat);
+  if (evat === undefined) throw new TodoError(400, "The E-VAT invoice number is letters and figures (and - / .) only.");
+  const docId = receiptDocId(buyer._id, key);
+  if (!(await client.fetch<boolean>(`defined(*[_id == $id][0]._id)`, { id: docId }))) await ensureReceiptNumbers(buyer._id, buyer.payments);
+  if (evat) await client.patch(docId).set({ evat, evatBy: by, evatAt: new Date().toISOString() }).commit();
+  else await client.patch(docId).unset(["evat", "evatBy", "evatAt"]).commit();
+  return listBuyers();
+}
+
+/**
+ * A buyer's ID and where their money comes from, written down by the office (lib/buyers/shared.ts BuyerKyc). A Ghana
+ * Card is checked as one (GHA-123456789-0); a passport or other ID as typed.
+ */
+export async function saveBuyerKyc(body: Record<string, unknown>, by: string): Promise<BuyersData> {
+  const buyer = await buyerAccount(body.buyerId);
+  const idType = KYC_ID_TYPES.find((t) => t.value === body.idType)?.value;
+  if (!idType) throw new TodoError(400, "Pick the kind of ID.");
+  const typed = cleanText(body.idNumber, MAX_ID_NUMBER, "ID number").toUpperCase();
+  if (!typed) throw new TodoError(400, "Type the number on their ID.");
+  const idNumber = idType === "ghana-card" ? cleanCard(typed) : typed;
+  if (!idNumber || (idType === "ghana-card" && !idNumber.startsWith("GHA-"))) throw new TodoError(400, "A Ghana Card number is GHA-, nine figures, a dash and one figure.");
+  const source = KYC_SOURCES.find((t) => t.value === body.source)?.value;
+  if (!source) throw new TodoError(400, "Pick where the money comes from.");
+  const note = cleanText(body.note, MAX_KYC_NOTE, "note");
+  if (source === "other" && !note) throw new TodoError(400, "Say where the money comes from.");
+  await getBuyersClient().createOrReplace({ _id: kycDocId(buyer._id), _type: "buyerKyc", buyerId: buyer._id, idType, idNumber, source, note: note || null, by, at: new Date().toISOString() });
+  return listBuyers();
 }
 
 /**

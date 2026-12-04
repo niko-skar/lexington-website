@@ -65,7 +65,8 @@ function rowFor(x: SyncDoc): Record<string, string | number> {
     Material: materialWords(x),
     Qty: x.moreLines?.length ? "" : (x.qty ?? ""),
     "Floor / area": x.floor ?? "",
-    "Paid by": x.method ?? "",
+    // The tax kept back (from the switch-over) rides with how it was paid: the sheet keeps its columns.
+    "Paid by": `${x.method ?? ""}${x.taxKept ? ` (tax kept back ${x.taxKept.toFixed(2)})` : ""}`,
     "Amount (GHS)": x.amount,
     VAT: x.vat ? "Yes" : "No",
     "VAT rate %": x.vat ? (x.vatRate ?? "") : "",

@@ -71,7 +71,8 @@ async function fileFee(textId: string, c: BankText, main: Sibling | null): Promi
 /** An expense typed already for the same day and amount, not yet tied to a bank text. */
 async function typedTwin(c: BankText): Promise<{ id: string; ref: string | null } | null> {
   return getBuyersClient().fetch<{ id: string; ref: string | null } | null>(
-    `*[_type == "siteExpense" && string::startsWith(_id, $prefix) && coalesce(kind, "expense") == "expense" && date == $date && amount > $low && amount < $high && !defined(bank)] | order(createdAt asc)[0]{ "id": _id, ref }`,
+    // What left the bank: the amount less any tax kept back (from the switch-over).
+    `*[_type == "siteExpense" && string::startsWith(_id, $prefix) && coalesce(kind, "expense") == "expense" && date == $date && amount - coalesce(taxKept, 0) > $low && amount - coalesce(taxKept, 0) < $high && !defined(bank)] | order(createdAt asc)[0]{ "id": _id, ref }`,
     { prefix: EXPENSE_PREFIX, date: c.date, low: c.amount - 0.005, high: c.amount + 0.005 }
   );
 }

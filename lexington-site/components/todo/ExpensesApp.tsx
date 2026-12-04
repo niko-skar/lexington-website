@@ -3,6 +3,7 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 
 import { debitGuess, debitWords, isInflow, money, shopOf, todayISO, type BankDebit, type Expense } from "@/lib/expenses/shared";
+import type { SupplierTax } from "@/lib/filings/shared";
 import type { BookLists } from "@/lib/quickbooks/books";
 import type { OpenArrival } from "@/lib/store/deliveries";
 import type { StoreItem } from "@/lib/store/shared";
@@ -30,7 +31,7 @@ function showForm() {
   if (side && getComputedStyle(side).position === "sticky") side.scrollTo({ top: 0, behavior: "smooth" });
   else document.getElementById("exp-form")?.scrollIntoView({ behavior: "smooth", block: "start" });
 }
-type ExpensesData = { expenses: Expense[]; items: StoreItem[]; arrivals?: OpenArrival[]; pending?: BankDebit[]; books?: BookLists; bills?: OpenBill[]; vendors?: string[] };
+type ExpensesData = { expenses: Expense[]; items: StoreItem[]; arrivals?: OpenArrival[]; pending?: BankDebit[]; books?: BookLists; bills?: OpenBill[]; vendors?: string[]; tax?: SupplierTax | null };
 type SheetState = { configured: boolean; waiting: number; failed: number; lastSyncedAt: string | null; sheetUrl: string | null };
 
 const sortExpenses = (list: Expense[]) =>
@@ -253,6 +254,8 @@ export function ExpensesApp({
   // The suppliers' bills still to pay, and QuickBooks' supplier names (lib/suppliers).
   const [bills, setBills] = useState<OpenBill[]>(initial?.bills ?? []);
   const [vendors, setVendors] = useState<string[]>(initial?.vendors ?? []);
+  // The switch-over and each supplier's tax kind and TIN (Tax & filings): the form's "Tax to keep back".
+  const [tax, setTax] = useState<SupplierTax | null>(initial?.tax ?? null);
   const [prefill, setPrefill] = useState<ExpensePrefill | null>(null);
   const prefillRef = useRef<ExpensePrefill | null>(null);
   const pendingCount = useRef(pending.length);
@@ -313,12 +316,13 @@ export function ExpensesApp({
       const sig = x + JSON.stringify(items) + JSON.stringify(store.arrivals ?? []);
       if (sig === lastServer.current || startedAt < localAt.current) return;
       lastServer.current = sig;
-      const got = JSON.parse(x) as { expenses: Expense[]; pending?: BankDebit[]; books?: BookLists; bills?: OpenBill[]; vendors?: string[] };
+      const got = JSON.parse(x) as { expenses: Expense[]; pending?: BankDebit[]; books?: BookLists; bills?: OpenBill[]; vendors?: string[]; tax?: SupplierTax | null };
       setExpenses(got.expenses);
       setPending(got.pending ?? []);
       if (got.books) setBooks(got.books);
       if (got.bills) setBills(got.bills);
       if (got.vendors) setVendors(got.vendors);
+      if (got.tax) setTax(got.tax);
       setItems(items);
       setArrivals(store.arrivals ?? []);
     } catch {
@@ -555,7 +559,8 @@ export function ExpensesApp({
     for (const x of expenses) {
       if (!x.date.startsWith(thisMonth)) continue;
       if (isInflow(x)) inn += x.amount;
-      else out += x.amount;
+      // A payment of the company's own taxes isn't spending: that tax is in the prices and wages already.
+      else if (!x.taxPaid) out += x.amount;
     }
     return { out, inn };
   }, [expenses]);
@@ -627,6 +632,8 @@ export function ExpensesApp({
               books={books}
               bills={bills}
               vendors={vendors}
+              tax={tax}
+              onTax={setTax}
               expenses={expenses}
               items={items}
               arrivals={arrivals}

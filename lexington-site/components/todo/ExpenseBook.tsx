@@ -2,7 +2,7 @@
 
 import { memo, useMemo, useState } from "react";
 
-import { CATEGORIES, FLOORS, FOR_WHO, isInflow, METHODS, money, receiptFileName, todayISO, vatParts, type Expense } from "@/lib/expenses/shared";
+import { CATEGORIES, FLOORS, FOR_WHO, isInflow, METHODS, money, receiptFileName, taxPaidLabel, todayISO, vatParts, type Expense } from "@/lib/expenses/shared";
 import { fmtQty } from "@/lib/store/shared";
 import { niceDate } from "./ExpenseForm";
 import site from "./Site.module.css";
@@ -155,7 +155,8 @@ export const ExpenseBook = memo(function ExpenseBook({
   const listed = useMemo(() => (searching ? shown.slice(0, FOUND_AT_ONCE + extra) : shown), [searching, shown, extra]);
 
   const totals = useMemo(() => {
-    const outs = shown.filter((x) => !isInflow(x));
+    // A payment of the company's own taxes isn't a cost: that tax is in the suppliers' prices and the wages already.
+    const outs = shown.filter((x) => !isInflow(x) && !x.taxPaid);
     const ins = shown.filter(isInflow);
     const sum = (l: Expense[]) => l.reduce((s, x) => s + x.amount, 0);
     const placeSums = new Map<string, number>();
@@ -168,6 +169,7 @@ export const ExpenseBook = memo(function ExpenseBook({
     return {
       outs,
       total: sum(outs),
+      taxPaid: sum(shown.filter((x) => !isInflow(x) && !!x.taxPaid)),
       inTotal: sum(ins),
       byPlace: [...placeSums.entries()].sort((a, b) => order.indexOf(a[0]) - order.indexOf(b[0])),
       byMethod: METHODS.map((m) => [m, outs.reduce((s, x) => (x.method === m ? s + x.amount : s), 0)] as const).filter(([, v]) => v > 0),
@@ -202,6 +204,7 @@ export const ExpenseBook = memo(function ExpenseBook({
         "Type",
         "For",
         "Amount (GHS)",
+        "Tax kept back (GHS)",
         "VAT",
         "VAT rate %",
         "VAT (GHS)",
@@ -224,6 +227,7 @@ export const ExpenseBook = memo(function ExpenseBook({
           isInflow(x) ? "Money in" : "Expense",
           x.forWho,
           x.amount.toFixed(2),
+          x.taxKept ? x.taxKept.toFixed(2) : "",
           x.vat ? "yes" : "",
           x.vat ? (x.vatRate ?? "") : "",
           v ? v.vat.toFixed(2) : "",
@@ -327,7 +331,12 @@ export const ExpenseBook = memo(function ExpenseBook({
             </strong>
             <strong className={site.num}>{money(totals.total)}</strong>
           </div>
-          {totals.outs.length === 0 && <p className={styles.sheetNote}>No expenses recorded for this period yet.</p>}
+          {totals.outs.length === 0 && !totals.taxPaid && <p className={styles.sheetNote}>No expenses recorded for this period yet.</p>}
+          {totals.taxPaid > 0 && (
+            <p className={styles.sheetNote}>
+              Not in the total: {money(totals.taxPaid)} of tax paid (GRA, SSNIT). It was kept back from suppliers and wages, so it&rsquo;s in their prices and pay already.
+            </p>
+          )}
           {totals.byPlace.map(([place, value]) => (
             <div key={place} className={site.bar}>
               <span>{place}</span>
@@ -485,6 +494,12 @@ export const ExpenseBook = memo(function ExpenseBook({
                         <span className={site.tagMuted}>{x.method || "—"}</span>
                         {x.bank && <span className={site.tagMuted}>{x.bank.matched ? "Bank text ✓" : "From bank text"}</span>}
                         {x.vat && <span className={site.tagVat}>VAT {x.vatRate ?? ""}%</span>}
+                        {!!x.taxKept && <span className={site.tagMuted} title="Kept back from the payment for GRA (from the switch-over)">Tax kept {money(x.taxKept)}</span>}
+                        {x.taxPaid && (
+                          <span className={site.tagMuted} title="A payment of the company's own taxes: not a cost of the building">
+                            Pays {taxPaidLabel(x.taxPaid.form)}, {monthName(x.taxPaid.month)}
+                          </span>
+                        )}
                         {x.receiptUrl && (
                           <button type="button" className={site.clip} onClick={() => onOpenReceipt(x)}>
                             📎 Receipt

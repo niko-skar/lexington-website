@@ -44,13 +44,19 @@ export interface PaydayGroup {
   lines: PaydayLine[];
 }
 
-type Paid = { amount?: unknown; at?: unknown; method?: unknown; ref?: unknown; to?: unknown };
+type Paid = { amount?: unknown; at?: unknown; method?: unknown; ref?: unknown; to?: unknown; tax?: unknown; ssnit?: unknown; employee?: unknown };
 const money = (n: unknown) => (typeof n === "number" ? n : Number(n));
+/** Tax kept back on a payment (from the switch-over): a sound amount, else 0. */
+const kept = (n: unknown) => {
+  const v = Math.round(money(n) * 100) / 100;
+  return Number.isFinite(v) && v > 0 ? v : 0;
+};
 
 /**
  * The entries a week's payments make. `paid` is the week's record as the roll call keeps it (worker id ->
- * { amount, at, method, ref }, and "machines" -> { amount, at, method, to }); `workers` gives names and trades;
- * `week` (its Monday) picks the trade each worker had that week.
+ * { amount, at, method, ref, tax?, ssnit?, employee? }, and "machines" -> { amount, at, method, to }); `workers` gives names and
+ * trades; `week` (its Monday) picks the trade each worker had that week. From the switch-over the page keeps tax back:
+ * amount is what the worker got, tax and ssnit what was kept back, so the line's amount (their pay) is all three.
  */
 export function paydayGroups(
   paid: Record<string, unknown>,
@@ -72,7 +78,19 @@ export function paydayGroups(
       continue;
     }
     const w = workers.get(id);
-    const line: PaydayLine = { id, name: (w?.name ?? "").trim() || "A worker", group: TRADE_GROUP[(week ? tradeInWeek(w, week) : w?.trade) ?? ""] ?? "masonry", amount, at: p.at, ref };
+    const tax = kept(p.tax);
+    const ssnit = kept(p.ssnit);
+    const line: PaydayLine = {
+      id,
+      name: (w?.name ?? "").trim() || "A worker",
+      group: TRADE_GROUP[(week ? tradeInWeek(w, week) : w?.trade) ?? ""] ?? "masonry",
+      amount: Math.round((amount + tax + ssnit) * 100) / 100,
+      ...(tax || ssnit ? { tax, ssnit } : {}),
+      // Paid as an employee (PAYE and SSNIT): the PAYE return lists them apart from the casual workers.
+      ...(p.employee === true ? { employee: true } : {}),
+      at: p.at,
+      ref,
+    };
     byMethod.set(method, [...(byMethod.get(method) ?? []), line]);
   }
   for (const method of ["momo", "cash", "bank"]) {
@@ -82,9 +100,10 @@ export function paydayGroups(
   return groups;
 }
 
-/** The entry's figures: the total, and the day of the latest payment in it (when the money last left). */
-export function groupFigures(g: PaydayGroup): { amount: number; date: string } {
+/** The entry's figures: the total pay, the tax kept back from it (or null), and the day of the latest payment in it (when the money last left). */
+export function groupFigures(g: PaydayGroup): { amount: number; taxKept: number | null; date: string } {
   const amount = Math.round(g.lines.reduce((n, l) => n + l.amount, 0) * 100) / 100;
+  const taxKept = Math.round(g.lines.reduce((n, l) => n + (l.tax ?? 0) + (l.ssnit ?? 0), 0) * 100) / 100;
   const date = g.lines.map((l) => l.at).sort().pop()!.slice(0, 10);
-  return { amount, date };
+  return { amount, taxKept: taxKept || null, date };
 }

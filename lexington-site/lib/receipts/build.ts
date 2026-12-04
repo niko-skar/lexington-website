@@ -1,7 +1,11 @@
 import "server-only";
 
 import { formatMethod, usdEquivalent } from "@/lib/currency";
+import { settingsFromJson } from "@/lib/filings/settings";
+import { paymentHasVat, splitVat, switchDay } from "@/lib/filings/shared";
+import { getBuyersClient } from "@/lib/sanity/buyersClient";
 import { client } from "@/lib/sanity/client";
+import { FILINGS_ID } from "@/lib/site/ids";
 import type { BuyerAccount } from "@/lib/sanity/buyersTypes";
 import { siteSettingsQuery, unitByNumberQuery } from "@/lib/sanity/queries";
 import type { SiteSettings, Unit } from "@/lib/sanity/types";
@@ -46,10 +50,19 @@ export async function renderReceipt(buyer: BuyerAccount, paymentKey: string): Pr
     if (p._key === paymentKey) break;
   }
 
-  const [unit, settings] = await Promise.all([
+  const [unit, settings, tax] = await Promise.all([
     client.fetch<Unit | null>(unitByNumberQuery, { unitNumber: buyer.unitNumber }).catch(() => null),
     client.fetch<SiteSettings | null>(siteSettingsQuery).catch(() => null),
+    // Tax & filings: who receives buyers' money from the switch-over, and the VAT (with this payment's E-VAT number).
+    getBuyersClient().fetch<{ evat: string | null; filings: string | null }>(`{ "evat": *[_id == $receipt][0].evat, "filings": *[_id == $filings][0].json }`, {
+      receipt: `receipt-${buyer._id}-${paymentKey}`,
+      filings: FILINGS_ID,
+    }),
   ]);
+  const filings = settingsFromJson(tax.filings);
+  const from = switchDay(filings);
+  const company = filings.company && from && payment.date && payment.date >= from ? { name: filings.company.name, tin: filings.company.tin || null } : null;
+  const vat = paymentHasVat({ id: buyer._id, payments }, payment.date ?? null, filings) ? { ...splitVat(payment.amount), evat: tax.evat ?? null } : null;
 
   const currency = payment.currency === "USD" ? "USD" : "GHS";
   const methodText = payment.method ? (METHOD_LABELS[payment.method] ?? formatMethod(payment.method)) : "Not recorded";
@@ -68,6 +81,8 @@ export async function renderReceipt(buyer: BuyerAccount, paymentKey: string): Pr
       note: payment.note,
     },
     usdEquivalent: usdEquivalent(payment),
+    company,
+    vat,
     account:
       paidToDateUSD === null
         ? null
