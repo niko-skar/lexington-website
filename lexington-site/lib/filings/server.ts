@@ -37,6 +37,7 @@ import {
   type FormKind,
   type Sheet,
   type Staff,
+  type SupplierSet,
   type WhtType,
   type SupplierTax,
   type WorkerTaxRules,
@@ -278,13 +279,14 @@ function cleanAmount(value: unknown, message: string, max = 100_000_000): number
 }
 
 /**
- *   { action: "company", company: { name, regNo, tin, incorporated, address, auditor } }
+ *   { action: "company", company: { name, regNo, tin, incorporated, address, auditor, taxOffice } }
  *   { action: "dates", vatFrom?, payFrom?, workersSsnitFrom?, dpcFrom? }   the day VAT starts, the switch-over month, Payday's workers on SSNIT from, the DPC day
  *   { action: "setup", id, done, note? }                       a one-off task done (or not)
  *   { action: "filed", rule, period, status, on, ref?, paid?, note? }
  *   { action: "unfiled", rule, period }
  *   { action: "staff", id?, name, salary, ssnit, from, until? } / { action: "staffdelete", id }
- *   { action: "supplier", key, type, tin }                     a supplier's WHT kind (null: the guess) and TIN
+ *   { action: "supplier", key, type, tin, gra?, place?, contract? }  a supplier's WHT kind (null: the guess), TIN, name on GRA's
+ *                                                              record, where their business is, a contract's amount (a field left out stays)
  *   { action: "buyer", id, vat }                               this buyer's payments carry the company's VAT (null: the default)
  *   { action: "rate", key, rate }                              GH₵ for one US$ on a dollar payment's day
  *   { action: "worker", id, card, noCard? }                    a Payday worker's Ghana Card number (null: take it off), or that they have none
@@ -305,6 +307,7 @@ export async function changeFilings(me: TodoMe, body: Data): Promise<void> {
       incorporated: cleanDay(c.incorporated, "Pick the day the company was incorporated.") ?? "2026-11-17",
       address: cleanText(c.address, 300, "address"),
       auditor: cleanText(c.auditor, 120, "auditor"),
+      taxOffice: cleanText(c.taxOffice, 60, "tax office").toUpperCase(),
     };
     await changeSettings((s) => ({ ...s, company }), by);
     return;
@@ -412,12 +415,24 @@ export async function changeFilings(me: TodoMe, body: Data): Promise<void> {
     const key = cleanText(body.key, 120, "supplier").toLowerCase();
     if (!key) throw new TodoError(400, "That supplier isn't known.");
     const type = body.type === null || body.type === undefined || body.type === "" ? null : WHT_TYPES.includes(body.type as WhtType) ? (body.type as WhtType) : undefined;
-    if (type === undefined) throw new TodoError(400, "Pick goods, building work, services or no WHT.");
+    if (type === undefined) throw new TodoError(400, "Pick what they supply, or no WHT.");
     const tin = cleanText(body.tin, 20, "TIN").toUpperCase().replace(/\s+/g, "");
     if (tin && !/^[A-Z0-9-]{6,20}$/.test(tin)) throw new TodoError(400, "A TIN is letters and numbers, e.g. C0001234567.");
+    // The fields GRA's withholding tax schedule asks for: each one sent is set (empty: taken off); one left out stays as it was
+    // (the expense form sends only the kind and the TIN).
+    const gra = body.gra === undefined ? undefined : cleanText(body.gra, 120, "name on GRA's record");
+    const place = body.place === undefined ? undefined : cleanText(body.place, 80, "where their business is");
+    const contract = body.contract === undefined ? undefined : cleanAmount(body.contract, "Type the contract's amount as a number, e.g. 250000.", 1_000_000_000);
     await changeSettings((s) => {
       const suppliers = { ...s.suppliers };
-      const next = { ...(type ? { type } : {}), ...(tin ? { tin } : {}) };
+      const was = suppliers[key] ?? {};
+      const next: SupplierSet = {
+        ...(type ? { type } : {}),
+        ...(tin ? { tin } : {}),
+        ...((gra ?? was.gra) ? { gra: gra ?? was.gra } : {}),
+        ...((place ?? was.place) ? { place: place ?? was.place } : {}),
+        ...(contract === undefined ? (was.contract ? { contract: was.contract } : {}) : contract ? { contract } : {}),
+      };
       if (Object.keys(next).length) suppliers[key] = next;
       else delete suppliers[key];
       return { ...s, suppliers };

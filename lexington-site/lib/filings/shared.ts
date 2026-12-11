@@ -139,7 +139,11 @@ export interface Rule {
   by?: string;
 }
 
-const GRA = { label: "GRA's e-Services portal", url: "https://etax.gra.gov.gh/login" };
+/**
+ * Where the company files with GRA (11 Dec 2026): the Taxpayers' Portal. GRA's new ITAS portal (etax.gra.gov.gh) is a
+ * pilot; GRA told the company that one not selected for it (a message on the Taxpayers' Portal says so) keeps filing here.
+ */
+const GRA = { label: "GRA's Taxpayers' Portal", url: "https://taxpayersportal.com/" };
 
 /** The one-off things to set the company up (in the order to do them). */
 export const SETUP: Rule[] = [
@@ -162,18 +166,36 @@ export const SETUP: Rule[] = [
   },
   {
     id: "gra-etax",
-    name: "Activate the company's GRA e-Services account",
+    name: "Sign the company up on GRA's Taxpayers' Portal",
     who: "GRA",
     freq: "once",
     starts: "now",
-    by: "2026-12-04",
-    why: "PAYE, withholding tax and VAT are all filed and paid there, from the company's own login.",
+    by: "2026-12-11",
+    why: "PAYE, withholding tax, company tax and VAT are all filed and paid there, from the company's own login.",
     how: [
-      "Activate the account with the company's TIN on GRA's e-Services portal (GRA's guide for it is called Taxpayer Account Activation).",
-      "Then open the withholding tax and PAYE returns, choose CSV Upload, and download GRA's two Excel templates from there. Save them in Drive under 9. Official/GRA templates, so the app's files can be made to fit them exactly.",
+      "On taxpayersportal.com (or the Ghana Taxpayers' App), tap SIGN UP and use the company's TIN. Pick where the code goes, then set a password.",
+      "Under Your Tax Types, check the company has Corporate Income Tax, PAYE and Withholding Tax. VAT comes once the company registers for it (below).",
+      "Don't use etax.gra.gov.gh: that's GRA's new system, still a pilot, and GRA says a company not picked for it files here.",
     ],
     link: GRA,
-    basis: "GRA's ITAS e-Services portal (2026)",
+    basis: "GRA's message to the company, 11 Dec 2026",
+    sure: true,
+    form: null,
+  },
+  {
+    id: "gra-record",
+    name: "Fix the company's details at GRA",
+    who: "GRA",
+    freq: "once",
+    starts: "now",
+    by: "2027-01-15",
+    why: "GRA's record of the company (ACCOUNT INFO on the portal) has no email, and says it was incorporated and started on 11 Dec 2026 (the certificate says 17 Nov 2026), with no business sector or region.",
+    how: [
+      "On the portal: ACCOUNT INFO, then UPDATE CONTACT, and add info@olympiandevelopments.com.",
+      "For the dates, the sector (real estate development) and the region (Greater Accra), take the certificate of incorporation to the Legon Taxpayer Service Centre, or ask the accountant to.",
+    ],
+    link: GRA,
+    basis: "The portal's Account Info, 11 Dec 2026",
     sure: true,
     form: null,
   },
@@ -186,7 +208,7 @@ export const SETUP: Rule[] = [
     by: "2026-12-11",
     why: "A business must register within 30 days after its sales pass GH₵750,000 in 12 months. One apartment sale passes it, so register before the company takes sale money.",
     how: [
-      "Apply on GRA's online portal or at your Taxpayer Service Centre, with the certificate of incorporation, Form 3 and the directors' Ghana Cards.",
+      "On the Taxpayers' Portal: Your Tax Types, then REGISTER FOR A TAX TYPE, and ask for VAT. Or apply at the Legon Taxpayer Service Centre, with the certificate of incorporation, Form 3 and the directors' Ghana Cards.",
       "When GRA confirms, type the date VAT starts under Company details below. The monthly VAT returns then appear here by themselves.",
     ],
     link: GRA,
@@ -261,7 +283,7 @@ export const SETUP: Rule[] = [
     starts: "now",
     by: "2026-12-31",
     why: "The company started on 17 Nov 2026. GRA wants an estimate of each year's profit and quarterly instalments, so check what's needed for 17 Nov to 31 Dec 2026.",
-    how: ["Ask your accountant. If an estimate is due, it's filed on GRA's portal."],
+    how: ["Ask your accountant. If an estimate is due, it's filed on the Taxpayers' Portal (File Your Returns, then DT 0102 Company Income Tax Self-Assessment Estimate)."],
     link: GRA,
     basis: "Income Tax Act 2015 (Act 896); GRA's company tax page",
     sure: false,
@@ -325,7 +347,7 @@ export const RECURRING: Rule[] = [
     why: "Every month from VAT registration, even a month with nothing to pay.",
     how: [
       "Check the figures: the VAT in each buyer payment, less the VAT on the company's bills.",
-      "On GRA's portal, open the month's VAT return and type in the boxes.",
+      "On the Taxpayers' Portal, open the month's VAT return (File Your Returns, once VAT is registered) and type in the boxes.",
       "Pay what it says by the same day.",
       "Tap Filed and type GRA's reference.",
     ],
@@ -343,8 +365,9 @@ export const RECURRING: Rule[] = [
     why: "Tax kept back from wages: 5% of a daily-paid (casual) worker's pay, and the PAYE on each employee's pay.",
     how: [
       "Keep the tax back when paying (the figures show how much).",
-      "File the return and pay it on GRA's portal.",
-      "Tap Filed and type GRA's reference.",
+      "After the month, open the figures and download GRA's PAYE schedule: it's GRA's own Excel file, filled in.",
+      "On the Taxpayers' Portal: File Your Returns, FILE RETURN, Monthly P.A.Y.E Deductions Return. Pick the month, type the boxes as the figures show them, attach the file, answer the withholding tax question, then COMPLETE. A month with no wages: tick NIL RETURN.",
+      "Pay it under Pay Your Taxes, then tap Filed here and type GRA's reference.",
     ],
     link: GRA,
     basis: "Income Tax Act 2015 (Act 896); GRA's PAYE page",
@@ -357,11 +380,12 @@ export const RECURRING: Rule[] = [
     who: "GRA",
     freq: "monthly",
     starts: "pay",
-    why: "When paying a supplier, the company keeps back 3% for goods, 5% for building work and 7.5% for services, once it has paid them over GH₵2,000 in the year.",
+    why: "When paying a supplier, the company keeps back 3% for goods, 5% for building work and 7.5% for services once it has paid them over GH₵2,000 in the year, and 10% of a sales agent's commission.",
     how: [
-      "Pay the supplier the price less the tax, and give them proof of the tax kept back.",
-      "File the list on GRA's portal and pay the tax kept back.",
-      "Tap Filed and type GRA's reference.",
+      "Pay the supplier the price less the tax, and give them the statement of the tax kept back.",
+      "After the month, open the figures and download GRA's withholding tax schedule: it's GRA's own Excel file, filled in.",
+      "On the Taxpayers' Portal: File Your Returns, FILE RETURN, DT 110 Withholding Tax Return. Pick the month, attach the file, type the Total Withholding Tax Due, then COMPLETE. A month with nothing kept back: tick NIL RETURN.",
+      "Pay it under Pay Your Taxes, then tap Filed here and type GRA's reference.",
     ],
     link: GRA,
     basis: "Income Tax Act 2015 (Act 896); GRA's withholding tax page",
@@ -388,7 +412,7 @@ export const RECURRING: Rule[] = [
     freq: "yearly",
     starts: "now",
     why: "The year's expected profit, which the quarterly instalments are worked out from.",
-    how: ["Your accountant files the estimate on GRA's portal.", "While there's no profit yet, it can be nil."],
+    how: ["Your accountant files the estimate on the Taxpayers' Portal (DT 0102).", "While there's no profit yet, it can be nil."],
     link: GRA,
     basis: "GRA's company tax page (first quarter of the year)",
     sure: true,
@@ -414,7 +438,7 @@ export const RECURRING: Rule[] = [
     freq: "yearly",
     starts: "now",
     why: "The year's return with the audited accounts, 4 months after the year ends.",
-    how: ["Your accountant files the return with the accounts audited by the company's auditor (on Form 3).", "Pay any tax still owed by the same day."],
+    how: ["Your accountant files the return (DT 0101) on the Taxpayers' Portal with the accounts audited by the company's auditor (on Form 3).", "Pay any tax still owed by the same day."],
     link: GRA,
     basis: "Revenue Administration Act 2016 (Act 915); GRA's company tax page",
     sure: true,
@@ -427,7 +451,7 @@ export const RECURRING: Rule[] = [
     freq: "yearly",
     starts: "pay",
     why: "Every employee's pay and tax for the year.",
-    how: ["File it on GRA's portal. The monthly PAYE figures here add up to it."],
+    how: ["File it on the Taxpayers' Portal (DT 0108, with GRA's annual schedules; the blank forms are in Drive under 9. Official/GRA templates). The monthly PAYE figures here add up to it."],
     link: GRA,
     basis: "Income Tax Act 2015 (Act 896); GRA: by 30 April",
     sure: true,
@@ -489,12 +513,42 @@ export interface Company {
   incorporated: string;
   address: string;
   auditor: string;
+  /** The company's GRA tax office, as the portal names it (e.g. "LEGON TSC"); "" when not typed. */
+  taxOffice: string;
 }
-export type WhtType = "goods" | "works" | "services" | "none";
-export const WHT_RATE: Record<Exclude<WhtType, "none">, number> = { goods: 3, works: 5, services: 7.5 };
-export const WHT_WORDS: Record<WhtType, string> = { goods: "Goods 3%", works: "Building work 5%", services: "Services 7.5%", none: "No WHT" };
-/** WHT applies once a supplier's payments in the year pass this (GRA: "exceeding GH¢2,000 per annum"). */
+/**
+ * The withholding tax kinds a supplier can be (GRA's withholding tax schedule, Taxpayers' Portal, Dec 2026, lists them
+ * with these rates for a resident): goods, building work, services, a sales agent's commission, rent of a home, rent
+ * of a business place.
+ */
+export type WhtType = "goods" | "works" | "services" | "commission" | "rent" | "rentBusiness" | "none";
+export const WHT_KINDS: readonly WhtType[] = ["goods", "works", "services", "commission", "rent", "rentBusiness", "none"];
+export const WHT_RATE: Record<Exclude<WhtType, "none">, number> = { goods: 3, works: 5, services: 7.5, commission: 10, rent: 8, rentBusiness: 15 };
+export const WHT_WORDS: Record<WhtType, string> = {
+  goods: "Goods 3%",
+  works: "Building work 5%",
+  services: "Services 7.5%",
+  commission: "Sales agent's commission 10%",
+  rent: "Rent of a home 8%",
+  rentBusiness: "Rent of a business place 15%",
+  none: "No WHT",
+};
+/** WHT on goods, building work and services applies once a supplier's payments in the year pass this (GRA: "exceeding GH¢2,000 per annum"). */
 export const WHT_THRESHOLD = 2000;
+/** The kinds the GH₵2,000 rule is for; a sales agent's commission and rent carry WHT from the first cedi. */
+const WHT_SUPPLIES: ReadonlySet<WhtType> = new Set(["goods", "works", "services"]);
+/** A supplier's details for the withholding tax return (Tax & filings' settings, by supplier name in lower case). */
+export interface SupplierSet {
+  type?: WhtType;
+  /** Their TIN, or a person's Ghana Card number. */
+  tin?: string;
+  /** Their name on GRA's record (the portal's Verify TIN shows it), when it isn't the name the company uses. */
+  gra?: string;
+  /** Where their business is (GRA's schedule asks: "Location of business"), e.g. "Spintex, Accra". */
+  place?: string;
+  /** The contract's full amount, GH₵, when there is one (GRA's schedule asks; without it, what's been paid this year). */
+  contract?: number;
+}
 
 /** GRA's categories of staff on the PAYE return (daily-paid workers are "Casual Staff"). */
 export const STAFF_CATEGORIES = ["Juniors", "Seniors", "Management", "Part-time Employee", "Expatriate", "Others"] as const;
@@ -531,8 +585,8 @@ export interface FilingSettings {
   /** The day the company registered with the Data Protection Commission, or null. */
   dpcFrom: string | null;
   staff: Staff[];
-  /** By supplier (lower case): the WHT kind and their TIN. */
-  suppliers: Record<string, { type?: WhtType; tin?: string }>;
+  /** By supplier (lower case): the WHT kind, their TIN and what GRA's schedule asks about them. */
+  suppliers: Record<string, SupplierSet>;
   /** By buyer id: their payments carry the company's VAT (true) or not (false); unset: buyers whose first payment is on or after the VAT date. */
   vatBuyers: Record<string, boolean>;
   /** By buyer payment key: GH₵ for one US$ on the day it was paid (Bank of Ghana's rate). */
@@ -843,8 +897,9 @@ const paidOrder = (a: Pick<WhtPayment, "date" | "ref" | "id">, b: Pick<WhtPaymen
   a.id.localeCompare(b.id);
 /**
  * The WHT a payment carries: from the switch-over, once the supplier's payments in the year (since the switch-over)
- * pass GH₵2,000 with it, it and every later one carry it in full. `others`: the other payments (any; the ones that
- * count are picked here). Null: none (before the switch-over, wages, no WHT for them, or still under GH₵2,000).
+ * pass GH₵2,000 with it, it and every later one carry it in full (goods, building work, services; a sales agent's
+ * commission and rent from the first cedi). `others`: the other payments (any; the ones that count are picked here).
+ * Null: none (before the switch-over, wages, no WHT for them, or still under GH₵2,000).
  */
 export function whtFor(x: WhtPayment, others: readonly WhtPayment[], s: Pick<FilingSettings, "payFrom" | "suppliers">): { type: Exclude<WhtType, "none">; rate: number; tax: number; yearBefore: number } | null {
   const from = switchDay(s);
@@ -858,7 +913,7 @@ export function whtFor(x: WhtPayment, others: readonly WhtPayment[], s: Pick<Fil
       .filter((o) => o.id !== x.id && COMPANY.has(o.forWho) && !o.wages && o.date >= yearStart && o.date.slice(0, 4) === x.date.slice(0, 4) && supplierKey(o.supplier) === key && paidOrder(o, x) < 0)
       .reduce((n, o) => n + o.amount, 0)
   );
-  if (round2(yearBefore + x.amount) <= WHT_THRESHOLD) return null;
+  if (WHT_SUPPLIES.has(type) && round2(yearBefore + x.amount) <= WHT_THRESHOLD) return null;
   return { type, rate: WHT_RATE[type], tax: round2((x.amount * WHT_RATE[type]) / 100), yearBefore };
 }
 
@@ -870,6 +925,8 @@ export function whtGuess(x: { category: string | null; costClass: string | null;
   if (/\bbank (fee|charge)|\be-?levy\b|\bmomo fee\b/.test(text) || /^(fidelity bank|leo)$/i.test(who) || isTaxOffice(who)) return "none";
   // Companies abroad (ads, software): not this return (the sheet's notes say so).
   if (ABROAD_RE.test(who)) return "none";
+  // An agent's fee for bringing a buyer (rent is never guessed: set it on the supplier).
+  if (/\bcommission\b/.test(text)) return "commission";
   if (x.category === "Material") return "goods";
   if (/fuel|diesel|petrol|gas\b/.test(text)) return "goods";
   if (/security|guard|transport|haulage|delivery|truck hire|rental|\bhire\b|consult|survey|legal|lawyer|audit|accountant|advert|internet|airtime/.test(text)) return "services";
@@ -941,14 +998,37 @@ export interface Sheet {
   title: string;
   /** Why these figures aren't for filing (a month before the start), or null. */
   practice: string | null;
-  /** The return's boxes, in the order the portal asks. */
-  boxes: Array<{ label: string; amount: number; strong?: boolean; note?: string }>;
+  /** The return's boxes, in the order the portal asks (count: a number of people, not money). */
+  boxes: Array<{ label: string; amount: number; strong?: boolean; note?: string; count?: boolean }>;
   tables: SheetTable[];
   notes: string[];
   /** What to pay, and to whom (null: nothing). */
   pay: { amount: number; to: string } | null;
-  /** The rows in GRA's upload template's own columns (its DATA ENTRY sheet, from column A), to paste in; null for none. */
-  gra?: { columns: string[]; rows: string[][]; note: string } | null;
+  /** GRA's own schedule for the return, filled in (lib/filings/graFile.ts makes the file); null for none. */
+  gra?: { fill: GraFill; note: string } | null;
+}
+
+/* ---------- GRA's own schedules (Taxpayers' Portal, downloaded 11 Dec 2026) ---------- */
+
+/** A cell's value: text, or a number. */
+export type GraCell = string | number;
+/**
+ * GRA's Excel schedules, kept as GRA made them in public/todo/gra (the portal's own downloads; its returns take them
+ * as .xlsx). The app fills in the rows and the heading boxes; the version mark GRA put in each (BA12, AZ12), its
+ * formulas, lists and locks stay. A newer GRA file: put it there and change these.
+ */
+export const GRA_FILES = {
+  paye: { template: "PAYE_SCHEDULE_202609.xlsx", sheet: "xl/worksheets/sheet1.xml", first: 18, last: 517, mark: { cell: "BA12", text: "paye202609grra" } },
+  wht: { template: "WITHHOLDING_TAX_SCHEDULE.xlsx", sheet: "xl/worksheets/sheet2.xml", first: 18, last: 530, mark: { cell: "AZ12", text: "wht2023grra" } },
+} as const;
+export interface GraFill {
+  form: keyof typeof GRA_FILES;
+  /** The heading boxes: cell (e.g. "D9") to its value. */
+  head: Record<string, GraCell>;
+  /** One per row from the first under the headings: column (e.g. "B") to its value, the formula columns too (what GRA's formula gives, so a program reading the file sees the sums). */
+  rows: Array<Record<string, GraCell>>;
+  /** The downloaded file's name. */
+  name: string;
 }
 
 const money2 = (n: number) => n.toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -1145,32 +1225,75 @@ export function payeSheet(month: string, inputs: FormInputs, s: FilingSettings):
     });
   const named = workers.filter((w) => w.wid !== "typed").length;
   const typed = workers.some((w) => w.wid === "typed");
-  const who = [named ? `${named} ${named === 1 ? "worker" : "workers"}` : "", typed ? "wages typed without names" : ""].filter(Boolean).join(" + ") || "none";
   const casualPay = round2(workers.reduce((n, w) => n + w.pay, 0));
   const casualTax = round2(workers.reduce((n, w) => n + casualTaxOf(w), 0));
   const kept = round2(all.reduce((n, w) => n + w.tax, 0));
   const staff = staffIn(s, month).map((x) => {
     const ssnit = x.ssnit ? round2((x.salary * SSNIT_EMPLOYEE) / 100) : 0;
     const chargeable = round2(x.salary - ssnit);
-    return { ...x, ssnitEmployee: ssnit, chargeable, paye: payeOn(chargeable, month) };
+    // GRA's schedule taxes a part-time employee 10% of their chargeable pay, not on the bands.
+    const paye = x.category === "Part-time Employee" ? round2((chargeable * PART_TIME_RATE) / 100) : payeOn(chargeable, month);
+    return { ...x, ssnitEmployee: ssnit, chargeable, paye };
   });
-  const employeesPay = round2(employees.reduce((n, w) => n + w.pay, 0) + staff.reduce((n, x) => n + x.salary, 0));
   const employeesTax = round2(employees.reduce((n, w) => n + w.paye, 0) + staff.reduce((n, x) => n + x.paye, 0));
   const total = round2(casualTax + employeesTax);
   const noCards = workers.filter((w) => w.noCard).length;
   const cardCell = (w: { card: string | null; noCard: boolean }) => w.card ?? (w.noCard ? "None" : "");
   const cardAction = (w: { wid: string; card: string | null; noCard: boolean }) => ({ action: { kind: "worker" as const, id: w.wid, label: w.card ? "Change" : w.noCard ? "No card" : "Card no." } });
+
+  // The return's boxes, as the portal's Monthly P.A.Y.E Deductions Return asks: staff by category (expatriates and
+  // management apart from the rest), then who started and stopped. Wages typed without names count in the money only.
+  const top = staff.filter((x) => TOP_STAFF.has(x.category));
+  const rest = staff.filter((x) => !TOP_STAFF.has(x.category));
+  const topPay = round2(top.reduce((n, x) => n + x.salary, 0));
+  const topTax = round2(top.reduce((n, x) => n + x.paye, 0));
+  // A worker made an employee during the month was paid both ways: two rows in GRA's schedule (each taxed its own way),
+  // one person in the counts.
+  const both = new Set(employees.filter((e) => workers.some((w) => w.wid === e.wid)).map((e) => e.wid));
+  const othersCount = named + employees.length - both.size + rest.length;
+  const othersPay = round2(casualPay + employees.reduce((n, w) => n + w.pay, 0) + rest.reduce((n, x) => n + x.salary, 0));
+  const othersTax = round2(total - topTax);
+  const moves = staffMoves(month, inputs, s);
+
+  // GRA's own schedule (DT 0107a): one row a person, in the template's columns; casual workers are juniors paid as
+  // Resident-Casual (5%), Payday's employees juniors on the bands (Resident-Full-Time), with SSNIT.
+  const rows: Array<Record<string, GraCell>> = [
+    ...workers
+      .filter((w) => w.wid !== "typed")
+      .map((w) =>
+        payeGraRow({
+          tin: w.card,
+          name: w.name,
+          position: "JUNIOR",
+          residency: "Resident-Casual",
+          basic: w.pay,
+          ssnit: w.ssnit > 0,
+          remarks: [w.noCard ? "No Ghana Card" : "", both.has(w.wid) ? "Casual worker until made an employee this month" : ""].filter(Boolean).join("; ") || null,
+        }),
+      ),
+    ...employees.map((w) => payeGraRow({ tin: w.card, name: w.name, position: "JUNIOR", residency: "Resident-Full-Time", basic: w.pay, ssnit: true, remarks: both.has(w.wid) ? "Made an employee this month (a casual worker before)" : null })),
+    ...staff.map((x) => payeGraRow({ tin: x.card, name: x.name, position: GRA_POSITION[x.category] ?? "JUNIOR", residency: x.category === "Part-time Employee" ? "Resident-Part-Time" : "Resident-Full-Time", basic: x.salary, ssnit: x.ssnit, remarks: null })),
+  ];
+  const c = s.company;
   return {
     form: "paye",
     period: month,
     title: `PAYE · ${monthName(month)}`,
     practice,
     boxes: [
-      { label: `Casual workers' pay (${who})`, amount: casualPay },
-      { label: "Tax on it, 5%", amount: casualTax },
-      { label: `Employees' pay (${employees.length + staff.length})`, amount: employeesPay },
-      { label: "PAYE on it", amount: employeesTax },
-      { label: "To pay", amount: total, strong: true },
+      { label: "Expatriate / management: number of staff", amount: top.length, count: true },
+      { label: "Expatriate / management: total cash emolument", amount: topPay },
+      { label: "Expatriate / management: tax deducted", amount: topTax },
+      { label: `Others (senior, junior and casual staff): number of staff${typed ? " (wages typed without names aren't counted)" : ""}`, amount: othersCount, count: true },
+      { label: "Others: total cash emolument", amount: othersPay },
+      { label: "Others: tax deducted", amount: othersTax },
+      { label: "Total: number of staff", amount: top.length + othersCount, count: true },
+      { label: "Total: cash emolument", amount: round2(topPay + othersPay) },
+      { label: "Total: tax deducted, to pay", amount: total, strong: true },
+      { label: "Staff at the start of the month", amount: moves.start, count: true },
+      { label: "Newly engaged during the month", amount: moves.engaged.length, count: true },
+      { label: "Disengaged during the month", amount: moves.left.length, count: true },
+      { label: "Staff at the end of the month", amount: moves.end, count: true },
       ...(!practice ? [{ label: "Of the workers' tax, kept back from their pay", amount: kept }] : []),
     ],
     tables: [
@@ -1229,6 +1352,16 @@ export function payeSheet(month: string, inputs: FormInputs, s: FilingSettings):
         })),
         empty: "No staff on salaries. Add them under Company details.",
       },
+      ...(moves.engaged.length || moves.left.length
+        ? [
+            {
+              title: "Started or stopped this month",
+              columns: ["Name", "Ghana Card", "Change"],
+              rows: [...moves.engaged.map((p) => ({ cells: [p.name, p.card ?? "", "Started"] })), ...moves.left.map((p) => ({ cells: [p.name, p.card ?? "", "Stopped"], muted: true }))],
+              empty: "",
+            },
+          ]
+        : []),
     ],
     notes: [
       "A casual worker is paid by the day for seasonal or on-and-off work, not more than 6 months in a row (Labour Act 2003). Anyone employed longer counts as an employee: ask the accountant which workers that is.",
@@ -1237,20 +1370,105 @@ export function payeSheet(month: string, inputs: FormInputs, s: FilingSettings):
         ? [`${noCards} ${noCards === 1 ? "worker has" : "workers have"} no Ghana Card: the 5% is kept back and paid all the same, but GRA's return asks for each worker's Ghana Card number. Ask the accountant how to list them.`]
         : []),
       ...(employees.length ? ["An employee's PAYE is worked out on their whole month's pay, as GRA's template does: Payday keeps it back that way, so the first pay of a month has the least taken off."] : []),
-      "PAYE uses the bands in force from 1 Sep 2026.",
+      "Staff at the start of the month: everyone paid the month before (none in the switch-over month). Engaged: paid now, not then; disengaged: paid then, not now. GRA's schedules for them (DT 0107B, DT 0107C) are optional on the return.",
+      "PAYE uses the bands in force from 1 Sep 2026; a part-time employee pays 10%, as GRA's schedule works it out.",
     ],
     pay: total > 0 ? { amount: total, to: "GRA" } : null,
-    gra: {
-      // GRA's PAYE template (PAYE_SCHEDULE_2026_PILOT, ITAS manual Apr 2026), columns A to H: the rest work themselves out
-      // there (SSNIT 5.5%, the tax) or stay empty (allowances, bonus, overtime). Employees paid in Payday go in as Juniors.
-      columns: ["Ser. No", "TIN / Ghana Card Number", "Name of Employee", "Category of Staff", "Non-Resident", "Basic Salary", "Secondary Employment", "Paid SSNIT"],
-      rows: [
-        ...workers.filter((w) => w.wid !== "typed").map((w) => [w.card ?? "", w.name, "Casual Staff", "No", w.pay.toFixed(2), "No", w.ssnit > 0 ? "Yes" : "No"]),
-        ...employees.map((w) => [w.card ?? "", w.name, "Juniors", "No", w.pay.toFixed(2), "No", "Yes"]),
-        ...staff.map((x) => [x.card ?? "", x.name, x.category, "No", x.salary.toFixed(2), "No", x.ssnit ? "Yes" : "No"]),
-      ].map((r, i) => [String(i + 1), ...r]),
-      note: "For GRA's PAYE template: paste these rows into its DATA ENTRY sheet at the first row under the headings (column A), press Generate Upload File, then upload that file on the PAYE return.",
-    },
+    gra: rows.length
+      ? {
+          fill: {
+            form: "paye",
+            head: graHead(c, { office: "G7", name: "D9", month: "U9", tin: "D11" }, month),
+            rows: rows.slice(0, GRA_FILES.paye.last - GRA_FILES.paye.first + 1),
+            name: `GRA-PAYE-schedule-${month}.xlsx`,
+          },
+          note: `GRA's own PAYE schedule (DT 0107a, the portal's September 2026 version) with the month's ${rows.length === 1 ? "row" : `${rows.length} rows`}${c ? " and the company's details" : ""} filled in. On the Monthly P.A.Y.E Deductions Return, attach it as it is under Employees' Monthly Schedule of Tax Deduction, and type the boxes above.`,
+        }
+      : null,
+  };
+}
+
+/** GRA's schedule's words for a member of staff's position (its Position list). */
+type GraPosition = "EXPATRIATE" | "MANAGEMENT" | "SENIOR" | "JUNIOR" | "OTHER";
+const GRA_POSITION: Record<StaffCategory, GraPosition> = { Juniors: "JUNIOR", Seniors: "SENIOR", Management: "MANAGEMENT", "Part-time Employee": "JUNIOR", Expatriate: "EXPATRIATE", Others: "OTHER" };
+/** The categories the PAYE return counts apart ("Expatriate / Management"); everyone else is "Others". */
+const TOP_STAFF: ReadonlySet<StaffCategory> = new Set(["Expatriate", "Management"]);
+/** A part-time employee's tax, % of their chargeable pay (GRA's PAYE schedule, Sep 2026). */
+export const PART_TIME_RATE = 10;
+/** A cached formula value: GRA's sum to 10 places (no float noise). */
+const r10 = (n: number) => Math.round(n * 1e10) / 1e10;
+/** PAYE on chargeable pay on the bands from 1 Sep 2026, not rounded (as GRA's schedule's formula gives it). */
+function bandsExact(chargeable: number): number {
+  let left = Math.max(0, chargeable);
+  let tax = 0;
+  for (const [width, pct] of BANDS_2026) {
+    const part = Math.min(left, width);
+    tax += (part * pct) / 100;
+    left -= part;
+    if (left <= 0) break;
+  }
+  return tax;
+}
+/**
+ * One person's row on GRA's PAYE schedule (DT 0107a, Sep 2026), basic pay only (no allowances, bonus, benefits or
+ * overtime): the boxes typed (B to H, AC) and what GRA's formulas then give (I, M, O, S, U, V, W, Y, AA).
+ */
+export function payeGraRow(x: { tin: string | null; name: string; position: GraPosition; residency: "Resident-Full-Time" | "Resident-Part-Time" | "Resident-Casual" | "Non-Resident"; basic: number; ssnit: boolean; remarks: string | null }): Record<string, GraCell> {
+  const F = round2(x.basic);
+  const I = x.ssnit ? (F * SSNIT_EMPLOYEE) / 100 : 0;
+  const V = F - I;
+  const W = x.residency === "Resident-Casual" ? (V * CASUAL_RATE) / 100 : x.residency === "Resident-Part-Time" ? (V * PART_TIME_RATE) / 100 : x.residency === "Non-Resident" ? V * 0.25 : bandsExact(V);
+  return {
+    ...(x.tin ? { B: x.tin } : {}),
+    C: x.name,
+    D: x.position,
+    E: x.residency,
+    F,
+    G: "N",
+    H: x.ssnit ? "Y" : "N",
+    I: r10(I),
+    M: 0,
+    O: F,
+    S: F,
+    U: r10(I),
+    V: r10(V),
+    W: r10(W),
+    Y: 0,
+    AA: r10(W),
+    ...(x.remarks ? { AC: x.remarks } : {}),
+  };
+}
+/** The heading boxes of a GRA schedule: the tax office, the company's name, the month (MM/YYYY) and its TIN. */
+function graHead(c: Company | null, at: { office: string; name: string; month: string; tin: string }, month: string): Record<string, GraCell> {
+  return {
+    [at.month]: `${month.slice(5, 7)}/${month.slice(0, 4)}`,
+    ...(c?.taxOffice ? { [at.office]: c.taxOffice } : {}),
+    ...(c?.name ? { [at.name]: c.name } : {}),
+    ...(c?.tin ? { [at.tin]: c.tin } : {}),
+  };
+}
+
+/** A person on the payroll in a month: Payday's workers by their roll call id, and the staff on salaries. */
+type OnPay = { key: string; name: string; card: string | null };
+function onPay(month: string, inputs: FormInputs, s: FilingSettings): Map<string, OnPay> {
+  const people = new Map<string, OnPay>();
+  for (const w of wagesIn(month, inputs).values()) if (w.wid !== "typed") people.set(`w:${w.wid}`, { key: `w:${w.wid}`, name: w.name, card: s.workers[w.wid]?.card ?? null });
+  for (const x of staffIn(s, month)) people.set(`s:${x.id}`, { key: `s:${x.id}`, name: x.name, card: x.card });
+  return people;
+}
+/**
+ * The PAYE return's staff movement: at the start of the month (everyone on the payroll the month before; nobody in the
+ * switch-over month, the company's first), the newly engaged, the disengaged, and at the end (this month's).
+ */
+export function staffMoves(month: string, inputs: FormInputs, s: FilingSettings): { start: number; engaged: OnPay[]; left: OnPay[]; end: number } {
+  const now = onPay(month, inputs, s);
+  const before = s.payFrom === month ? new Map<string, OnPay>() : onPay(prevMonth(month), inputs, s);
+  const byName = (a: OnPay, b: OnPay) => a.name.localeCompare(b.name);
+  return {
+    start: before.size,
+    engaged: [...now.values()].filter((p) => !before.has(p.key)).sort(byName),
+    left: [...before.values()].filter((p) => !now.has(p.key)).sort(byName),
+    end: now.size,
   };
 }
 
@@ -1351,22 +1569,47 @@ export function whtSheet(month: string, inputs: FormInputs, s: FilingSettings): 
   const { lines, practice } = whtLines(month, inputs, s);
   const rows: SheetRow[] = lines.map((l) => {
     const short = !practice && l.kept < l.tax - 0.01;
+    const set = s.suppliers[l.key] ?? {};
     return {
       cells: [l.name, l.tin ?? "", String(l.payments.length), money2(l.month), money2(l.year), WHT_WORDS[l.type], money2(l.tax), money2(l.kept)],
       action: { kind: "supplier", id: l.key, label: "Change" },
       ...(l.kept > 0 ? { link: { label: "Statement", href: `/api/filings/wht-note?month=${month}&supplier=${encodeURIComponent(l.key)}&kind=${l.type}` } } : {}),
       muted: l.tax === 0,
       warn:
-        [l.tax > 0 && !l.tin ? "Type their TIN, or a person's Ghana Card number" : "", short ? `${money2(round2(l.tax - l.kept))} wasn't kept back from them: the company pays it` : ""]
+        [
+          l.tax > 0 && !l.tin ? "Type their TIN, or a person's Ghana Card number" : "",
+          l.tax > 0 && !set.place ? "Where's their business? GRA's schedule asks" : "",
+          short ? `${money2(round2(l.tax - l.kept))} wasn't kept back from them: the company pays it` : "",
+        ]
           .filter(Boolean)
           .join(" · ") || undefined,
     };
   });
-  const total = round2(lines.reduce((n, l) => n + l.tax, 0));
   const kept = round2(lines.reduce((n, l) => n + l.kept, 0));
-  const graRows = lines
+  // GRA's own schedule (DT 110): a row for each supplier and kind with tax this month. GRA's formulas work out the rate
+  // (H) and the tax (I) from the kind (G); they're filled in here as those formulas give them.
+  const graRows: Array<Record<string, GraCell>> = lines
     .filter((l) => l.tax > 0 && l.type !== "none")
-    .map((l, i) => [String(i + 1), "Resident", l.tin ?? "", l.name, "GHANA", GRA_WHT_TYPE[l.type as Exclude<WhtType, "none">], l.year.toFixed(2), l.gross.toFixed(2)]);
+    .map((l) => {
+      const set = s.suppliers[l.key] ?? {};
+      const type = l.type as Exclude<WhtType, "none">;
+      const rate = WHT_RATE[type] / 100;
+      const contract = set.contract && set.contract >= l.gross ? set.contract : Math.max(l.year, l.gross);
+      return {
+        A: "RESIDENT",
+        ...(l.tin ? { B: l.tin } : {}),
+        C: set.gra || l.name,
+        ...(set.place ? { D: set.place } : {}),
+        E: round2(contract),
+        F: l.gross,
+        G: GRA_WHT_TYPE[type],
+        H: rate,
+        I: r10(rate * l.gross),
+      };
+    });
+  // What the return's Total Withholding Tax Due box takes: the schedule's own total (GRA's rate on each line's payments).
+  const total = round2(lines.filter((l) => l.type === "none").reduce((n, l) => n + l.tax, 0) + graRows.reduce((n, r) => n + Number(r.I), 0));
+  const c = s.company;
   return {
     form: "wht",
     period: month,
@@ -1374,42 +1617,47 @@ export function whtSheet(month: string, inputs: FormInputs, s: FilingSettings): 
     practice,
     boxes: [
       { label: "Payments with WHT this month", amount: round2(lines.reduce((n, l) => n + l.gross, 0)) },
-      { label: "WHT to pay", amount: total, strong: true },
+      { label: "Total withholding tax due, to pay", amount: total, strong: true },
       ...(!practice ? [{ label: "Of it, kept back from suppliers", amount: kept }] : []),
     ],
     tables: [{ title: "Suppliers paid this month", columns: ["Supplier", "TIN", "Payments", "This month", "This year", "Kind", "WHT", "Kept back"], rows, empty: "No suppliers paid this month." }],
     notes: [
-      "Goods 3%, building work 5%, services 7.5%, from the payment that takes a supplier over GH₵2,000 in the year. Tap Change to set a supplier's kind and TIN; the guess comes from the expense's category.",
+      "Goods 3%, building work 5%, services 7.5%, from the payment that takes a supplier over GH₵2,000 in the year; a sales agent's commission 10%, rent 8% (a home) or 15% (a business place), from the first cedi. Tap Change to set a supplier's kind, TIN, where their business is and any contract; the guess comes from the expense's category.",
+      "Check a supplier's TIN and their name on GRA's record on the Taxpayers' Portal: More Services, then Verify Tax Identification Number (TIN).",
       "The expense form says what to keep back when you log the payment. Tax not kept back is still owed: the company pays it from its own money.",
       "Wages aren't here (they're in PAYE), and nor are House or Niko entries.",
       "Payments to companies abroad (Google, Meta, software) aren't on this return: ask the accountant about tax on services bought from abroad.",
       "A person with no TIN: their Ghana Card number is their TIN.",
     ],
     pay: total > 0 ? { amount: total, to: "GRA" } : null,
-    gra: {
-      // GRA's withholding tax template (WHT_SCHEDULE_2026_PILOT, ITAS manual Apr 2026), columns A to H: the rate and the
-      // tax work themselves out there. The contract amount is the year so far (GRA: the payment can't be more).
-      columns: ["Ser. No", "Resident Status", "TIN / Ghana Card", "Taxpayer Name", "Country of Residence", "WHT Type", "Contract Amount", "Gross Amount of Payment"],
-      rows: graRows,
-      note: "For GRA's withholding tax template: paste these rows into its DATA ENTRY sheet at the first row under the headings (column A), check each WHT Type against GRA's list, press Generate Upload File, then upload that file on the return.",
-    },
+    gra: graRows.length
+      ? {
+          fill: {
+            form: "wht",
+            head: graHead(c, { office: "F6", name: "B12", month: "C9", tin: "C14" }, month),
+            rows: graRows.slice(0, GRA_FILES.wht.last - GRA_FILES.wht.first + 1),
+            name: `GRA-withholding-tax-schedule-${month}.xlsx`,
+          },
+          note: `GRA's own withholding tax schedule (DT 110) with the month's ${graRows.length === 1 ? "supplier" : `${graRows.length} suppliers`}${c ? " and the company's details" : ""} filled in. On the Withholding Tax Return, attach it as it is and type ${money2(total)} in Total Withholding Tax Due. The contract amount is the contract you typed for the supplier, else what they've been paid this year.`,
+        }
+      : null,
   };
 }
-/** The WHT kinds as GRA's list words them (check them against the template's list). */
-const GRA_WHT_TYPE: Record<Exclude<WhtType, "none">, string> = { goods: "Supply of goods", works: "Supply of works", services: "Supply of services" };
+/** The WHT kinds as GRA's schedule lists them (its WHT TYPE list; the rates come from its formula). */
+const GRA_WHT_TYPE: Record<Exclude<WhtType, "none">, string> = {
+  goods: "GOODS",
+  works: "WORKS",
+  services: "SERVICES",
+  commission: "COMMISSION TO A SALES AGENT",
+  rent: "RENT",
+  rentBusiness: "RENT NON-RESIDENTIAL",
+};
 
 export function sheetFor(form: FormKind, period: string, inputs: FormInputs, s: FilingSettings): Sheet {
   if (form === "vat") return vatSheet(period, inputs, s);
   if (form === "paye") return payeSheet(period, inputs, s);
   if (form === "ssnit") return ssnitSheet(period, inputs, s);
   return whtSheet(period, inputs, s);
-}
-
-/** The rows for GRA's upload template as CSV (headings first), or null when the return has none. */
-export function graCsv(sheet: Sheet): string | null {
-  if (!sheet.gra || !sheet.gra.rows.length) return null;
-  const q = (v: string) => (/[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
-  return `\uFEFF${[sheet.gra.columns.map(q).join(","), ...sheet.gra.rows.map((r) => r.map(q).join(","))].join("\r\n")}\r\n`;
 }
 
 /** A sheet as CSV for Excel: the boxes, then each table. */
@@ -1423,7 +1671,7 @@ export function sheetCsv(sheet: Sheet, company: Company | null): string {
   if (company) lines.push([q(company.name), q(`TIN ${company.tin}`)].join(","));
   if (sheet.practice) lines.push(q(sheet.practice));
   lines.push("");
-  for (const b of sheet.boxes) lines.push([q(b.label), b.amount.toFixed(2)].join(","));
+  for (const b of sheet.boxes) lines.push([q(b.label), b.count ? String(b.amount) : b.amount.toFixed(2)].join(","));
   for (const t of sheet.tables) {
     lines.push("", q(t.title), t.columns.map(q).join(","));
     for (const r of t.rows) lines.push(r.cells.map((c) => q(c.replace(/,(?=\d{3})/g, ""))).join(","));

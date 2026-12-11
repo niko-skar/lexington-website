@@ -2,13 +2,13 @@ import "server-only";
 
 import { getBuyersClient } from "@/lib/sanity/buyersClient";
 import { FILINGS_ID } from "@/lib/site/ids";
-import { DAY_RE, EMPTY_SETTINGS, MONTH_RE, SETUP, STAFF_CATEGORIES, type FilingSettings, type StaffCategory, type WhtType } from "./shared";
+import { DAY_RE, EMPTY_SETTINGS, MONTH_RE, SETUP, STAFF_CATEGORIES, WHT_KINDS, type FilingSettings, type StaffCategory, type SupplierSet, type WhtType } from "./shared";
 
 // Tax & filings' settings, read (lib/filings/server.ts saves them). Apart from the rest so Buyers and the receipts can read
 // the switch-over, the VAT date and the company without a loop back through the filings (which read the buyers).
 
 type Data = Record<string, unknown>;
-export const WHT_TYPES: readonly WhtType[] = ["goods", "works", "services", "none"];
+export const WHT_TYPES: readonly WhtType[] = WHT_KINDS;
 export const obj = (v: unknown): Data => (v && typeof v === "object" && !Array.isArray(v) ? (v as Data) : {});
 
 /** The settings as stored, every field there and sound. */
@@ -31,7 +31,7 @@ export function settingsFrom(raw: unknown): FilingSettings {
     : [];
   const c = obj(r.company);
   return {
-    company: typeof c.name === "string" && c.name ? { name: String(c.name), regNo: String(c.regNo ?? ""), tin: String(c.tin ?? ""), incorporated: day(c.incorporated) ?? "2026-11-17", address: String(c.address ?? ""), auditor: String(c.auditor ?? "") } : null,
+    company: typeof c.name === "string" && c.name ? { name: String(c.name), regNo: String(c.regNo ?? ""), tin: String(c.tin ?? ""), incorporated: day(c.incorporated) ?? "2026-11-17", address: String(c.address ?? ""), auditor: String(c.auditor ?? ""), taxOffice: String(c.taxOffice ?? "") } : null,
     vatFrom: day(r.vatFrom),
     payFrom: typeof r.payFrom === "string" && MONTH_RE.test(r.payFrom) ? r.payFrom : null,
     workersSsnitFrom: typeof r.workersSsnitFrom === "string" && MONTH_RE.test(r.workersSsnitFrom) ? r.workersSsnitFrom : null,
@@ -40,7 +40,14 @@ export function settingsFrom(raw: unknown): FilingSettings {
     suppliers: Object.fromEntries(
       Object.entries(obj(r.suppliers)).map(([k, v]) => {
         const x = obj(v);
-        return [k, { ...(WHT_TYPES.includes(x.type as WhtType) ? { type: x.type as WhtType } : {}), ...(typeof x.tin === "string" && x.tin ? { tin: x.tin } : {}) }];
+        const set: SupplierSet = {
+          ...(WHT_TYPES.includes(x.type as WhtType) ? { type: x.type as WhtType } : {}),
+          ...(typeof x.tin === "string" && x.tin ? { tin: x.tin } : {}),
+          ...(typeof x.gra === "string" && x.gra ? { gra: x.gra } : {}),
+          ...(typeof x.place === "string" && x.place ? { place: x.place } : {}),
+          ...(typeof x.contract === "number" && x.contract > 0 ? { contract: x.contract } : {}),
+        };
+        return [k, set];
       })
     ),
     vatBuyers: Object.fromEntries(Object.entries(obj(r.vatBuyers)).filter(([, v]) => typeof v === "boolean")) as Record<string, boolean>,

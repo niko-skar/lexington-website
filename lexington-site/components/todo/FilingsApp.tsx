@@ -7,7 +7,7 @@ import type { FilingsPage } from "@/lib/filings/server";
 import {
   daysBetween,
   firstMondayOf,
-  graCsv,
+  GRA_FILES,
   MONTH_RE,
   monthName,
   nextMonth,
@@ -16,6 +16,7 @@ import {
   SETUP,
   sheetCsv,
   STAFF_CATEGORIES,
+  WHT_KINDS,
   WHT_WORDS,
   type Company,
   type DueItem,
@@ -23,6 +24,7 @@ import {
   type Rule,
   type Sheet,
   type Staff,
+  type SupplierSet,
   type StaffCategory,
   type WhtType,
 } from "@/lib/filings/shared";
@@ -648,6 +650,7 @@ function FormSheet({ form, initialPeriod, today, data, onClose, onSave }: { form
   const [error, setError] = useState("");
   const [editor, setEditor] = useState<Editor | null>(null);
   const [version, setVersion] = useState(0);
+  const [graBusy, setGraBusy] = useState(false);
   const thisMonth = today.slice(0, 7);
 
   useEffect(() => {
@@ -668,19 +671,36 @@ function FormSheet({ form, initialPeriod, today, data, onClose, onSave }: { form
     };
   }, [form, period, version]);
 
-  const download = (forGra = false) => {
-    if (!shown) return;
-    const csv = forGra ? graCsv(shown.sheet) : sheetCsv(shown.sheet, shown.company);
-    if (!csv) return;
-    const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+  const save = (blob: Blob, name: string) => {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `${FORM_NAMES[form].replace(/\s+/g, "-")}-${period}${forGra ? "-for-GRA-template" : ""}.csv`;
+    a.download = name;
     document.body.appendChild(a);
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+  const download = () => {
+    if (!shown) return;
+    save(new Blob([sheetCsv(shown.sheet, shown.company)], { type: "text/csv;charset=utf-8" }), `${FORM_NAMES[form].replace(/\s+/g, "-")}-${period}.csv`);
+  };
+  // GRA’s own schedule, filled in here from the figures (lib/filings/graFile.ts): the blank one comes from public/todo/gra.
+  const downloadGra = async () => {
+    const gra = shown?.sheet.gra;
+    if (!gra) return;
+    setGraBusy(true);
+    setError("");
+    try {
+      const [{ fillGraTemplate, XLSX_TYPE }, r] = await Promise.all([import("@/lib/filings/graFile"), fetch(`/todo/gra/${GRA_FILES[gra.fill.form].template}`)]);
+      if (!r.ok) throw new Error("GRA’s blank schedule didn’t load. Try again.");
+      const bytes = fillGraTemplate(new Uint8Array(await r.arrayBuffer()), gra.fill);
+      save(new Blob([new Uint8Array(bytes)], { type: XLSX_TYPE }), gra.fill.name);
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setGraBusy(false);
+    }
   };
   const saved = async (body: Record<string, unknown>, text: string) => {
     await onSave(body, text);
@@ -722,7 +742,7 @@ function FormSheet({ form, initialPeriod, today, data, onClose, onSave }: { form
               {sheet.boxes.map((b) => (
                 <div key={b.label} className={b.strong ? fs.boxStrong : fs.box}>
                   <span>{b.label}</span>
-                  <span>{money(b.amount)}</span>
+                  <span>{b.count ? String(b.amount) : money(b.amount)}</span>
                 </div>
               ))}
             </div>
@@ -792,11 +812,11 @@ function FormSheet({ form, initialPeriod, today, data, onClose, onSave }: { form
                 <li key={n}>{n}</li>
               ))}
             </ul>
-            {sheet.gra && sheet.gra.rows.length > 0 && (
+            {sheet.gra && (
               <div className={fs.graBox}>
                 <p>{sheet.gra.note}</p>
-                <button type="button" className={styles.linkButton} onClick={() => download(true)}>
-                  Download the rows for GRA&rsquo;s template ({sheet.gra.rows.length})
+                <button type="button" className={styles.linkButton} onClick={() => void downloadGra()} disabled={graBusy}>
+                  {graBusy ? "Making GRA’s file…" : `Download GRA’s ${form === "paye" ? "PAYE" : "withholding tax"} schedule, filled in (${sheet.gra.fill.rows.length} ${sheet.gra.fill.rows.length === 1 ? "row" : "rows"})`}
                 </button>
               </div>
             )}
@@ -973,16 +993,21 @@ function WorkerCardSheet({ id, name, card, noCard, onClose, onSave }: { id: stri
   );
 }
 
-function SupplierSheet({ keyName, name, set, onClose, onSave }: { keyName: string; name: string; set: { type?: WhtType; tin?: string }; onClose: () => void; onSave: Save }) {
+function SupplierSheet({ keyName, name, set, onClose, onSave }: { keyName: string; name: string; set: SupplierSet; onClose: () => void; onSave: Save }) {
   const [type, setType] = useState<WhtType | "">(set.type ?? "");
   const [tin, setTin] = useState(set.tin ?? "");
+  const [gra, setGra] = useState(set.gra ?? "");
+  const [place, setPlace] = useState(set.place ?? "");
+  const [contract, setContract] = useState(set.contract ? String(set.contract) : "");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const go = async () => {
+    const amount = contract.replace(/[,\s]/g, "");
+    if (amount && !(Number(amount) > 0)) return setError("Type the contract’s amount as a number, e.g. 250000, or leave it empty.");
     setSaving(true);
     setError("");
     try {
-      await onSave({ action: "supplier", key: keyName, type: type || null, tin: tin.trim() || null }, `Saved: ${name}`);
+      await onSave({ action: "supplier", key: keyName, type: type || null, tin: tin.trim() || null, gra: gra.trim() || null, place: place.trim() || null, contract: amount ? Number(amount) : null }, `Saved: ${name}`);
     } catch (e) {
       setError(errorText(e));
       setSaving(false);
@@ -996,17 +1021,31 @@ function SupplierSheet({ keyName, name, set, onClose, onSave }: { keyName: strin
       </label>
       <select id="sp-type" className={styles.input} value={type} onChange={(e) => setType(e.target.value as WhtType | "")} disabled={saving}>
         <option value="">Guess from each expense</option>
-        {(["goods", "works", "services", "none"] as WhtType[]).map((t) => (
+        {WHT_KINDS.map((t) => (
           <option key={t} value={t}>
             {WHT_WORDS[t]}
           </option>
         ))}
       </select>
       <label className={styles.label} htmlFor="sp-tin">
-        Their TIN (on their invoice)
+        Their TIN (on their invoice), or a person&rsquo;s Ghana Card number
       </label>
-      <input id="sp-tin" className={styles.input} value={tin} onChange={(e) => setTin(e.target.value.toUpperCase())} maxLength={20} placeholder="e.g. C0001234567" disabled={saving} />
-      <p className={styles.sheetNote}>No WHT: e.g. the bank, GRA, SSNIT, or someone paid back.</p>
+      <input id="sp-tin" className={styles.input} value={tin} onChange={(e) => setTin(e.target.value.toUpperCase())} maxLength={20} placeholder="e.g. C0001234567" autoComplete="off" disabled={saving} />
+      <label className={styles.label} htmlFor="sp-place">
+        Where their business is
+      </label>
+      <input id="sp-place" className={styles.input} value={place} onChange={(e) => setPlace(e.target.value)} maxLength={80} placeholder="e.g. Spintex, Accra" disabled={saving} />
+      <label className={styles.label} htmlFor="sp-gra">
+        Their name on GRA&rsquo;s record, if it&rsquo;s different
+      </label>
+      <input id="sp-gra" className={styles.input} value={gra} onChange={(e) => setGra(e.target.value)} maxLength={120} placeholder={name} disabled={saving} />
+      <label className={styles.label} htmlFor="sp-contract">
+        The contract&rsquo;s full amount, GH₵ (if there&rsquo;s a contract)
+      </label>
+      <input id="sp-contract" className={styles.input} value={contract} onChange={(e) => setContract(e.target.value)} inputMode="decimal" placeholder="Empty: what they’ve been paid this year" disabled={saving} />
+      <p className={styles.sheetNote}>
+        GRA&rsquo;s withholding tax schedule asks for each of these. Check a TIN and the name on GRA&rsquo;s record on the Taxpayers&rsquo; Portal: More Services, then Verify Tax Identification Number. No WHT: e.g. the bank, GRA, SSNIT, or someone paid back.
+      </p>
       {error && (
         <p className={styles.sheetError} role="alert">
           {error}
@@ -1076,7 +1115,7 @@ function DatesSheet({ data, onClose, onSave }: { data: FilingsPage; onClose: () 
 }
 
 function CompanySheet({ company, onClose, onSave }: { company: Company | null; onClose: () => void; onSave: Save }) {
-  const [c, setC] = useState<Company>(company ?? { name: "", regNo: "", tin: "", incorporated: "2026-11-17", address: "", auditor: "" });
+  const [c, setC] = useState<Company>(company ?? { name: "", regNo: "", tin: "", incorporated: "2026-11-17", address: "", auditor: "", taxOffice: "" });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const field = (k: keyof Company, label: string, extra: Record<string, unknown> = {}) => (
@@ -1108,6 +1147,7 @@ function CompanySheet({ company, onClose, onSave }: { company: Company | null; o
         {field("incorporated", "Incorporated on", { type: "date" })}
         {field("address", "Registered address")}
         {field("auditor", "Auditor")}
+        {field("taxOffice", "GRA tax office (as the Taxpayers’ Portal shows it)", { placeholder: "e.g. LEGON TSC" })}
         {error && (
           <p className={styles.sheetError} role="alert">
             {error}

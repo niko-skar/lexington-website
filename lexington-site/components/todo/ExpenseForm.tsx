@@ -38,6 +38,7 @@ import {
   supplierKey as taxKeyOf,
   switchDay,
   WHT_THRESHOLD,
+  WHT_KINDS,
   WHT_WORDS,
   whtFor,
   whtPaymentOf,
@@ -549,7 +550,7 @@ export function ExpenseForm({
   // A supplier's tax from the switch-over: kept back from the payment (the usual) or paid in full (the company owes it).
   const [keepWht, setKeepWht] = useState(x ? !!x.taxKept : true);
   // Changing the supplier's tax kind or TIN, and the TIN the receipt showed.
-  const [taxEdit, setTaxEdit] = useState<{ type: WhtType | ""; tin: string } | null>(null);
+  const [taxEdit, setTaxEdit] = useState<{ type: WhtType | ""; tin: string; place: string } | null>(null);
   const [taxSaving, setTaxSaving] = useState(false);
   const [readTin, setReadTin] = useState<string | null>(null);
   // A payment to GRA, SSNIT or the pension trustee: which return it paid (undefined: not tapped yet), and its month
@@ -768,7 +769,7 @@ export function ExpenseForm({
     setTaxSaving(true);
     setError("");
     try {
-      const got = await send<{ tax: SupplierTax }>("/api/expenses/supplier-tax", "POST", { supplier: supplier.trim(), type: taxEdit.type || null, tin: taxEdit.tin.trim() });
+      const got = await send<{ tax: SupplierTax }>("/api/expenses/supplier-tax", "POST", { supplier: supplier.trim(), type: taxEdit.type || null, tin: taxEdit.tin.trim(), place: taxEdit.place.trim() });
       onTax?.(got.tax);
       setTaxEdit(null);
     } catch (err) {
@@ -1509,7 +1510,7 @@ export function ExpenseForm({
                 </label>
                 <select id="exp-wht-kind" className={styles.input} value={taxEdit.type} onChange={(e) => setTaxEdit({ ...taxEdit, type: e.target.value as WhtType | "" })} disabled={taxSaving}>
                   <option value="">Guess from each expense</option>
-                  {(["goods", "works", "services", "none"] as WhtType[]).map((t) => (
+                  {WHT_KINDS.map((t) => (
                     <option key={t} value={t}>
                       {WHT_WORDS[t]}
                     </option>
@@ -1519,6 +1520,10 @@ export function ExpenseForm({
                   Their TIN (on their invoice), or a person&rsquo;s Ghana Card number
                 </label>
                 <input id="exp-wht-tin" className={styles.input} value={taxEdit.tin} onChange={(e) => setTaxEdit({ ...taxEdit, tin: e.target.value.toUpperCase() })} maxLength={20} placeholder="e.g. C0001234567" disabled={taxSaving} />
+                <label className={styles.label} htmlFor="exp-wht-place">
+                  Where their business is (GRA&rsquo;s return asks)
+                </label>
+                <input id="exp-wht-place" className={styles.input} value={taxEdit.place} onChange={(e) => setTaxEdit({ ...taxEdit, place: e.target.value })} maxLength={80} placeholder="e.g. Spintex, Accra" disabled={taxSaving} />
                 <div className={styles.chips}>
                   <button type="button" className={styles.chipOn} onClick={() => void saveSupplierTax()} disabled={taxSaving}>
                     {taxSaving ? "Saving…" : "Save for this supplier"}
@@ -1532,11 +1537,12 @@ export function ExpenseForm({
               <>
                 <p className={site.taxLine}>
                   {supplierSet?.tin ? `TIN ${supplierSet.tin}.` : "No TIN for them yet: GRA's return needs it."}
+                  {supplierSet?.place ? ` ${supplierSet.place}.` : " Where their business is: GRA's return asks."}
                   {!supplierSet?.type && " The kind is a guess: change it with the button below if it's wrong."}
                 </p>
                 <div className={site.taxLinks}>
-                  <button type="button" className={styles.linkButton} onClick={() => setTaxEdit({ type: supplierSet?.type ?? "", tin: supplierSet?.tin ?? readTin ?? "" })}>
-                    {supplierSet?.tin ? "Change" : readTin ? `Save ${readTin} from the receipt` : "Add their TIN"}
+                  <button type="button" className={styles.linkButton} onClick={() => setTaxEdit({ type: supplierSet?.type ?? "", tin: supplierSet?.tin ?? readTin ?? "", place: supplierSet?.place ?? "" })}>
+                    {supplierSet?.tin && supplierSet?.place ? "Change" : readTin && !supplierSet?.tin ? `Save ${readTin} from the receipt` : supplierSet?.tin ? "Add where they are" : "Add their TIN"}
                   </button>
                 </div>
               </>
