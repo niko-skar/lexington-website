@@ -160,6 +160,7 @@ button.dcell.sel{background:var(--chip);color:var(--ink)}
 .exportbox{margin-top:10px;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:10px}
 .exportbox .paybar{margin-top:8px}
 .affbox p{margin:6px 0 0}
+.affcomb{margin:6px 0 0;padding:6px 8px;border-radius:8px;background:var(--late-soft)}.affcomb small{display:block;color:var(--muted);margin-top:2px}.affcomb small span,.affcomb b.num{white-space:nowrap}
 .ro{margin:12px 0 0;background:var(--absent-soft);color:var(--absent);border:1px solid var(--absent);border-radius:12px;padding:12px 14px;font-size:14px}
 .ro b{display:block;font-size:15px;margin-bottom:2px}
 .ro.warn{background:var(--late-soft);color:var(--late);border-color:var(--late)}
@@ -1801,7 +1802,8 @@ async function exportXlsx(range){
 // Niko, 26 Nov 2026: "Heres the bulk transfer template, can you adapt it to the payroll so I can send them all at
 // once." Affinity for Business takes its own Excel template (.xls): one sheet "affinity_bulk_transfer" with the
 // columns recipientName | amount | bank | accountNumber. The file holds the workers still to pay in the week shown who
-// have a MoMo number, each for exactly what Payday says; the box lists who's left out and what to look at first.
+// have a MoMo number, each for exactly what Payday says, one payment per number (12 Dec 2026, see affinityRows); the
+// box lists who's left out and what to look at first.
 // Networks by prefix: the same table as lib/rollcall/momoName.ts (keep the two alike).
 const MOMO_NETWORKS = [[/^0(24|25|53|54|55|59)/, "MTN"], [/^0(20|50)/, "Telecel"], [/^0(26|27|56|57)/, "AirtelTigo"]];
 // What Affinity's bank list calls each MoMo service. NOT confirmed yet (26 Nov 2026): if its upload wants other
@@ -1816,33 +1818,48 @@ function localMomo(raw){
   return /^0[25]\d{8}$/.test(d) ? d : null;
 }
 const plainName = n => titleCase(String(n ?? "").replace(/\s*\(.*?\)\s*/g, " ").trim().replace(/\s+/g, " "));
-/** The week's MoMo payments for the bank file, who's left out (and why), and what to look at before approving. */
+/**
+ * The week's MoMo payments for the bank file, who's left out (and why), and what to look at before approving.
+ * Workers paid into the same MoMo number are ONE payment, their pay added up (12 Dec 2026: "for workers that
+ * have the same momo number, sum them all up so i pay that number once ... mark them so i can double check"): whoever
+ * holds the number takes the payment and gives the others their share in cash. Each payment keeps its workers and their
+ * shares, and the shared numbers come first in the file.
+ */
 function affinityRows(W, ws){
-  const rows = [], left = [], flags = [];
-  for (const r of W.rows){
-    if (!(r.net > 0) || r.paid) continue;
+  const left = [], flags = [], byNum = new Map();
+  W.rows.forEach((r, i) => {
+    if (!(r.net > 0) || r.paid) return;
     const w = r.w, worker = plainName(w.name), num = localMomo(w.momo);
-    if (!num){ left.push({worker, amount:r.net, why:w.momo ? "the MoMo number looks wrong" : ""}); continue; }
+    if (!num){ left.push({worker, amount:r.net, why:w.momo ? "the MoMo number looks wrong" : ""}); return; }
     // A MoMo name check on this very number knows the account's name and network for sure.
     const chk = w.momoCheck && w.momoCheckMatch && w.momoCheckMatch !== "unchecked" && w.momoCheck.number === num && w.momoCheck.name ? w.momoCheck : null;
-    const net = chk && AFFINITY_BANK[chk.network] ? chk.network : (MOMO_NETWORKS.find(([re]) => re.test(num)) || [])[1];
-    if (!net){ left.push({worker, amount:r.net, why:"can't tell the network from "+num}); continue; }
-    // The name on the account: the checked one, else the MoMo name typed for them when it's someone else's.
+    // Else the MoMo name typed for them, when it's someone else's.
     const typed = plainName(w.momoName);
     const own = !typed || /^same$/i.test(typed) || (!typed.includes(" ") && worker.toLowerCase().split(" ").includes(typed.toLowerCase()));
-    rows.push({worker, name:chk ? titleCase(chk.name) : own ? worker : typed, amount:r2(r.net), bank:AFFINITY_BANK[net], account:num, checked:!!chk, bad:w.momoCheckMatch === "none"});
+    if (!byNum.has(num)) byNum.set(num, []);
+    byNum.get(num).push({worker, amount:r2(r.net), i, chk, typed:own ? "" : typed, bad:w.momoCheckMatch === "none", group:TRADES[w.trade]?.group});
+  });
+  const rows = [];
+  for (const [num, list] of byNum){
+    // The number's newest check, whichever of its workers it was made on.
+    const chk = list.map(x => x.chk).filter(Boolean).sort((a, b) => String(b.at || "").localeCompare(String(a.at || "")))[0];
+    const net = chk && AFFINITY_BANK[chk.network] ? chk.network : (MOMO_NETWORKS.find(([re]) => re.test(num)) || [])[1];
+    if (!net){ list.forEach(x => left.push({worker:x.worker, amount:x.amount, why:"can't tell the network from "+num})); continue; }
+    const groups = new Set(list.map(x => x.group)), g = groups.size === 1 ? GROUPS.findIndex(x => groups.has(x.id)) : GROUPS.length;
+    rows.push({worker:list[0].worker, name:chk ? titleCase(chk.name) : list.find(x => x.typed)?.typed || list[0].worker,
+      amount:r2(list.reduce((s, x) => s + x.amount, 0)), bank:AFFINITY_BANK[net], account:num, checked:!!chk, bad:list.some(x => x.bad),
+      combined:list.length > 1, workers:list.map(x => ({worker:x.worker, amount:x.amount, bad:x.bad})), g, i:list[0].i});
   }
-  rows.sort((a, b) => a.worker.localeCompare(b.worker));
-  const byNum = {};
-  rows.forEach(x => (byNum[x.account] = byNum[x.account] || []).push(x));
-  for (const [num, list] of Object.entries(byNum)) if (list.length > 1) flags.push(list.map(x => x.worker).join(" and ")+" are paid into the same number ("+num+")");
+  // The shared numbers first (the most workers first), then the rest as Payday lists them: masons and labourers, carpenters.
+  rows.sort((a, b) => b.combined - a.combined || a.g - b.g || b.workers.length - a.workers.length || a.i - b.i);
   const words = s => s.toLowerCase().split(" ").filter(x => x.length > 2);
-  const others = rows.filter(x => !words(x.name).some(p => words(x.worker).includes(p)));
+  const others = rows.filter(x => !x.combined && !words(x.name).some(p => words(x.worker).includes(p)));
   if (others.length) flags.push("In someone else's name: "+others.map(x => x.worker+" → "+x.name).join(", "));
-  const bad = rows.filter(x => x.bad);
+  const bad = rows.flatMap(x => x.workers.filter(y => y.bad));
   if (bad.length) flags.push("MoMo name doesn't match: "+bad.map(x => x.worker).join(", "));
   const today = todayStr(), dates = weekDates(ws);
   return {rows, left, flags, total:r2(rows.reduce((s, x) => s + x.amount, 0)), leftTotal:r2(left.reduce((s, x) => s + x.amount, 0)),
+    workers:rows.reduce((s, x) => s + x.workers.length, 0), combined:rows.filter(x => x.combined),
     unchecked:rows.filter(x => !x.checked).length, toCome:dates.filter(d => d > today && parseYmd(d).getDay() !== 0)};
 }
 /** The file's name: the pay week, and the day it runs to while the week isn't over yet. */
@@ -1852,8 +1869,12 @@ function affinityName(ws, A){
 function affinityBoxHtml(W, ws){
   const A = affinityRows(W, ws), mach = W.machineTotal && !W.pay.paid?.machines;
   if (!A.rows.length) return `<div class="exportbox affbox"><span class="calc">Nobody left to pay by MoMo in this week.${A.left.length ? " Still to pay another way: "+A.left.map(x => esc(x.worker)+" "+ghs(x.amount)).join(", ")+"." : ""}</span></div>`;
+  const spaced = n => n.replace(/^(\d{3})(\d{3})(\d{4})$/, "$1 $2 $3");
   return `<div class="exportbox affbox">
-    <span class="calc">The bank file for Affinity's bulk transfer: <b>${A.rows.length} MoMo ${A.rows.length === 1 ? "payment" : "payments"}, ${ghs(A.total)}</b>, everyone still to pay this week who has a MoMo number.</span>
+    <span class="calc">The bank file for Affinity's bulk transfer: <b>${A.rows.length} MoMo ${A.rows.length === 1 ? "payment" : "payments"}, ${ghs(A.total)}</b>${A.combined.length ? " for "+A.workers+" workers" : ""}, everyone still to pay this week who has a MoMo number.</span>
+    ${A.combined.length ? `<p class="calc"><span class="pill late">Paid once</span> ${A.combined.length === 1 ? "One number is" : A.combined.length+" numbers are"} paid once for all the workers on ${A.combined.length === 1 ? "it" : "them"}, their pay added up: whoever holds the number gives each one their share in cash. ${A.combined.length === 1 ? "It's" : "They're"} at the top of the file.</p>
+    ${A.combined.map(x => `<div class="affcomb"><b>${esc(x.name)}</b> <span class="num">${spaced(x.account)}</span>: <b class="num">${ghs(x.amount)}</b> for ${x.workers.length} workers${x.checked ? "" : ` <span class="pill">name not checked</span>`}
+      <small>${x.workers.map(y => esc(y.worker)+" <span>"+ghs(y.amount)+"</span>").join(" · ")}</small></div>`).join("")}` : ""}
     ${A.toCome.length ? `<p class="calc"><span class="pill late">Up to today</span> ${A.toCome.map(d => DOW[parseYmd(d).getDay()]).join(" and ")} ${A.toCome.length === 1 ? "isn't" : "aren't"} marked yet. Download it again after the last check.</p>` : ""}
     ${A.left.length ? `<p class="calc">Not in the file, pay another way: ${A.left.map(x => esc(x.worker)+" "+ghs(x.amount)+(x.why ? " ("+esc(x.why)+")" : "")).join(", ")} = ${ghs(A.leftTotal)}${A.left.every(x => !x.why) ? " (no MoMo number)" : ""}.</p>` : ""}
     ${mach ? `<p class="calc">The steel machines (${ghs(W.machineTotal)}) aren't in it.</p>` : ""}
