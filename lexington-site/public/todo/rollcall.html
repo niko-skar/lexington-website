@@ -138,6 +138,12 @@ button.dcell.sel{background:var(--chip);color:var(--ink)}
 .payform{margin-top:10px;display:grid;gap:8px;background:var(--bg);border-radius:10px;padding:10px}
 .payform .row{display:flex;gap:8px;flex-wrap:wrap}
 .payform label{font-size:12px;color:var(--muted);display:grid;gap:3px;flex:1;min-width:120px}
+/* When someone left early (the closing check's Absent, from 7 Dec 2026): its time box, under the row or on Payday. */
+.lefttime{margin:0 12px 10px;display:grid;gap:8px;background:var(--bg);border-radius:10px;padding:10px}
+.pcard .lefttime{margin:8px 0 0}.dayedit .lefttime{margin:0;padding:0}
+.lefttime label{font-size:12px;color:var(--muted);display:grid;gap:3px}.lefttime .field{max-width:180px}
+.lefttime .row{display:flex;gap:8px;flex-wrap:wrap}
+.linkbtn.inline{padding:0;font-size:13px}
 .field{height:44px;border:1px solid var(--line);border-radius:10px;background:var(--surface);padding:0 10px;width:100%}
 .hist{display:grid}
 .hist button{display:flex;justify-content:space-between;gap:8px;padding:12px;border:0;border-top:1px solid var(--line);background:none;text-align:left}
@@ -300,6 +306,16 @@ const SHORT_SAT_FROM = "2026-10-12";
 const isShortSat = d => d >= SHORT_SAT_FROM && parseYmd(d).getDay() === 6;
 const slotsFor = d => isShortSat(d) ? SLOTS.filter(sl => sl.id !== "a") : SLOTS;
 const closeFor = d => isShortSat(d) ? (S.settings.satClose || DEF.satClose) : S.settings.close;
+// Half days (Niko, 12 Dec 2026: "morning and after lunch are counted for the payroll and the 4:45pm one is no longer
+// counted towards the actual amount. so it'll count in half days now instead of thirds"): from the pay week of 7 Dec
+// 2026 a weekday's pay is the morning check and the after-lunch check, half a day each. The closing check is a record
+// only, and its Absent means they left early ("it will mark the time and calculate their payroll accordingly, and i
+// can also change that time to anything i want"): see leftEarly. Weeks before keep their thirds; Saturdays stay as
+// they were (morning and closing, half a day each).
+const HALF_DAYS_FROM = "2026-12-07";
+const halfDays = d => d >= HALF_DAYS_FROM && !isShortSat(d);
+/** The checks a day's pay counts: from HALF_DAYS_FROM, a weekday's closing check isn't one of them. */
+const paySlotsFor = d => halfDays(d) ? SLOTS.filter(sl => sl.id !== "c") : slotsFor(d);
 const METHODS = {cash:"Cash", momo:"MoMo", bank:"Bank"};
 // Steel machines hired by the day (24 Oct 2026): ticked on the days they're used, added up on Payday.
 const MACHINES = [
@@ -385,6 +401,26 @@ function lateInfo(w, date, m){
   if (late < Number(S.settings.grace)) return null;
   return { min:late, time:hm(t), ded:r2(late/paidMinutesOn(date)*rate(w)) };
 }
+/**
+ * Left early (from HALF_DAYS_FROM): Absent at the closing check, at its time (when it was tapped, or the time typed for
+ * it). What comes off is the part of each half they were paid for that comes after that time, as a share of that half:
+ * the morning runs from the start to lunch, after lunch from the end of lunch to closing. With the hours as set (8 to 12,
+ * 1 to 5) that's the hours missed ÷ 8 working hours × day rate, like lateness. Null: not marked gone, or a day counted
+ * the old way. hhmm: the time as a time box shows it.
+ */
+function leftEarly(w, date){
+  if (!halfDays(date) || w.trade === "steel") return null;
+  const c = mark(date, w.id, "c");
+  if (!c || c.s !== "out" || !c.t) return null;
+  const at = new Date(c.t), left = at.getHours()*60 + at.getMinutes(), s = S.settings;
+  let frac = 0, min = 0;
+  for (const [slot, from, to] of [["m", toMin(s.start), toMin(s.lunchStart)], ["a", toMin(s.afternoon), toMin(closeFor(date))]]){
+    if (mark(date, w.id, slot)?.s !== "in" || !(to > from) || left >= to) continue;
+    const gone = to - Math.max(left, from);
+    frac += 0.5*gone/(to - from); min += gone;
+  }
+  return {time:hm(at), hhmm:pad(at.getHours())+":"+pad(at.getMinutes()), min, frac};
+}
 
 /* ---------- writes: one save at a time per document; quick taps are merged into a single save ---------- */
 let chain = Promise.resolve();
@@ -440,6 +476,8 @@ function setMark(wid, s){
   }
   const patch = {marks:{[wid]:{[slot]:val}}};
   S.days[date] = deepMerge({date, ...(S.days[date]||{})}, patch);
+  // Left early, marked on a past day (from HALF_DAYS_FROM): the tap records closing time, so the time box opens.
+  if (slot === "c" && halfDays(date)){ S.leftEdit = val && s === "out" && date !== todayStr() ? {w:wid, d:date} : null; delete S.draft["lt-time"]; }
   render();
   writeDoc("days/"+date, patch, {date});
 }
@@ -456,11 +494,12 @@ function markRest(group){
 }
 // "Not here": absent at their last check (earlier today, or the last day they were marked), so they
 // don't clog the register. Someone just marked Absent stays put until the next check, so rows never
-// jump while you're tapping. Mark them Here from the Not here list and they come back.
+// jump while you're tapping. Mark them Here from the Not here list and they come back. From HALF_DAYS_FROM a
+// weekday's closing Absent is leaving early, not being away: the day after, the after-lunch check decides.
 function lastMarks(date){
   const out = {};
   for (const d of Object.keys(S.days).filter(d => d < date).sort().reverse()){
-    const marks = S.days[d]?.marks || {}, ids = slotsFor(d).map(sl => sl.id).reverse();
+    const marks = S.days[d]?.marks || {}, ids = paySlotsFor(d).map(sl => sl.id).reverse();
     for (const wid in marks){ if (out[wid]) continue;
       for (const id of ids){ const m = marks[wid]?.[id]; if (m){ out[wid] = {s:m.s, date:d}; break; } } }
   }
@@ -518,14 +557,19 @@ function weekData(ws){
   const dates = weekDates(ws), pay = S.pays[ws] || {}, waived = pay.waived || {}, paid = pay.paid || {};
   const rows = [], steelRows = [], curing = curingByWorker(ws, waived);
   for (const w of workersOn(ws, true)){
-    const cells = dates.map(d => slotsFor(d).map(sl => mark(d, w.id, sl.id)?.s || ""));
-    const any = cells.some(c => c.some(Boolean)) || dates.some(d => otOf(d, w.id) || payOf(d, w.id) != null) || !!curing[w.id];
+    // cells: each day's checks that count for pay (from HALF_DAYS_FROM a weekday's are the morning and after lunch).
+    const cells = dates.map(d => paySlotsFor(d).map(sl => mark(d, w.id, sl.id)?.s || ""));
+    const any = cells.some(c => c.some(Boolean)) || dates.some(d => otOf(d, w.id) || payOf(d, w.id) != null || mark(d, w.id, "c")) || !!curing[w.id];
     if (!any && w.active === false && !paid[w.id]) continue;
     if (w.trade === "steel"){ steelRows.push({w, cells, present:cells.filter(c => c[0]==="in").length}); continue; }
-    let sixths = 0, gross = 0, ded = 0, otH = 0; const lates = [], otDays = [], pays = [];
+    let sixths = 0, gross = 0, ded = 0, early = 0, otH = 0; const lates = [], lefts = [], otDays = [], pays = [];
     dates.forEach((d, i) => {
-      const po = payOf(d, w.id), t = cells[i].filter(x => x==="in").length, frac = po != null ? po : t/cells[i].length, earned = frac*rate(w);
+      const po = payOf(d, w.id), t = cells[i].filter(x => x==="in").length, frac = po != null ? po : t/cells[i].length;
+      let earned = frac*rate(w);
       sixths += Math.round(frac*6); gross += earned; pays.push(po);
+      // Left early (from HALF_DAYS_FROM): the time after they left comes off, unless the day's pay was set by hand.
+      const lf = po == null ? leftEarly(w, d) : null;
+      if (lf && lf.frac > 0){ const amt = Math.min(r2(lf.frac*rate(w)), r2(earned)); lefts.push({...lf, date:d, amt}); early += amt; earned -= amt; }
       const o = otOf(d, w.id); otH += o; otDays.push(o);
       const li = lateInfo(w, d, mark(d, w.id, "m"));
       if (li){ const key = w.id+"_"+d, off = !!waived[key], amt = Math.min(li.ded, earned);
@@ -534,8 +578,8 @@ function weekData(ws){
     const otPay = r2(otH * Number(S.settings.otRate)), cure = curing[w.id] || null;
     const curePay = cure ? r2(cure.pay) : 0, cureDed = cure ? r2(cure.ded) : 0;
     // earned: their pay for the week; net: what they're paid, after the tax kept back (from the switch-over).
-    const earned = r2(gross-ded+otPay+curePay-cureDed), t = workerTax(ws, earned, w, paid[w.id]);
-    rows.push({w, cells, sixths, pays, gross:r2(gross), ded:r2(ded), otH, otPay, otDays, cure, curePay, cureDed, earned, tax:t.tax, ssnit:t.ssnit, net:t.take, employee:!!t.employee, lates, paid:paid[w.id]||null});
+    const earned = r2(gross-ded-early+otPay+curePay-cureDed), t = workerTax(ws, earned, w, paid[w.id]);
+    rows.push({w, cells, sixths, pays, gross:r2(gross), ded:r2(ded), early:r2(early), lefts, otH, otPay, otDays, cure, curePay, cureDed, earned, tax:t.tax, ssnit:t.ssnit, net:t.take, employee:!!t.employee, lates, paid:paid[w.id]||null});
   }
   const machines = MACHINES.map(m => { const used = dates.filter(d => machineAmt(d, m.id) > 0);
     return {m, used, total:r2(used.reduce((s, d) => s + machineAmt(d, m.id), 0))}; });
@@ -585,6 +629,7 @@ function viewToday(){
     <div class="seg${slots.length === 2 ? " three" : ""}">${slots.map((sl,i) => `<button data-act="slot" data-v="${sl.id}" class="${S.slot===sl.id?"on":""}"><b>${sl.label}</b><span class="num">${counts[i]}</span></button>`).join("")}
       <button data-act="slot" data-v="o" class="${S.slot==="o"?"on":""}"><b>Overtime</b><span class="num">${otTotal(date)}h</span></button></div>
     ${slots.length === 2 ? `<p class="note">Saturday, no lunch: just morning and closing (${clock(closeFor(date))}). Here at both is a full day.</p>` : ""}
+    ${S.slot === "c" && halfDays(date) ? `<p class="note">${money() ? "Closing doesn't count for pay: a day is the morning and after lunch, half each. Anyone who's left, tap Absent: the hours after they left come off their pay." : "Anyone who's left, tap Absent: the time they left is noted."} Tap Change time if it's wrong.</p>` : ""}
     ${!isToday ? `<p class="note">Fixing a past day. Taps record the scheduled time, so no lateness is counted. <button class="linkbtn" data-act="gotoday">Back to today</button></p>` : ""}
     ${payday && S.can.payday ? `<button class="banner" data-act="tab" data-v="week"><span><b>Payday</b><br>This week's pay report is ready.</span><span>Open ›</span></button>` : ""}
   </header>`;
@@ -1010,8 +1055,11 @@ function rowHtml(w, date, away, held){
   const m = mark(date, w.id, S.slot), shown = held ? held[w.id]?.[S.slot] || null : m, trade = TRADES[w.trade].label;
   const dots = w.trade === "steel" ? "" : `<span class="dots" aria-hidden="true">${SLOTS.map(sl => `<i class="${mark(date, w.id, sl.id)?.s||""}"></i>`).join("")}</span>`;
   let status = "";
+  // Absent at closing (from HALF_DAYS_FROM) is leaving early: the row says when, and the time can be changed.
+  const gone = S.slot === "c" && halfDays(date) && w.trade !== "steel";
   if (shown){ const t = hm(new Date(shown.t));
-    status = shown.s === "in" ? `<span class="pill ok">Here ${shown.edited?"":t}</span>` : `<span class="pill bad">Absent</span>`;
+    status = shown.s === "in" ? `<span class="pill ok">Here ${shown.edited?"":t}</span>` : gone ? `<span class="pill bad">Left ${t}</span>` : `<span class="pill bad">Absent</span>`;
+    if (gone && shown.s === "out" && S.can.rollcall) status += `<button class="linkbtn inline" data-act="lefttime" data-w="${w.id}" data-v="${date}" aria-expanded="${leftEditing(w.id, date)}">Change time</button>`;
     if (S.slot === "m"){ const li = lateInfo(w, date, shown); if (li) status += `<span class="pill late">${li.min} min late</span>`; } }
   const po = w.trade === "steel" ? null : payOf(date, w.id);
   if (po != null) status += `<span class="pill">Pay: ${po === 0.5 ? "½ day" : po === 1 ? "full day" : "none"}</span>`;
@@ -1019,8 +1067,19 @@ function rowHtml(w, date, away, held){
   return `<div class="wrow" data-w="${w.id}"${away ? ` data-since="${away.since}"` : ""}><div class="wname"><b>${nameHtml(w)}</b>
     <span class="meta">${dots}${trade}${w.trade!=="steel" && money()?" · "+ghs(rate(w)).replace(".00",""):""} ${status}</span></div>
     <div class="btns"><button class="yes ${m?.s==="in"?"on":""}" data-act="mark" data-w="${w.id}" data-v="in" aria-pressed="${m?.s==="in"}">Here</button>
-    <button class="no ${m?.s==="out"?"on":""}" data-act="mark" data-w="${w.id}" data-v="out" aria-pressed="${m?.s==="out"}">Absent</button></div></div>`;
+    <button class="no ${m?.s==="out"?"on":""}" data-act="mark" data-w="${w.id}" data-v="out" aria-pressed="${m?.s==="out"}">Absent</button></div></div>`
+    + (gone && m?.s === "out" && leftEditing(w.id, date) ? leftTimeHtml(w, date) : "");
 }
+function leftEditing(wid, date){ return S.leftEdit?.w === wid && S.leftEdit?.d === date; }
+/** The time box for when someone left early (the closing check's Absent, from HALF_DAYS_FROM): any time can be typed. */
+function leftTimeHtml(w, date){
+  const c = mark(date, w.id, "c"), at = c?.s === "out" && c.t ? new Date(c.t) : null;
+  const v = S.draft["lt-time"] ?? (at ? pad(at.getHours())+":"+pad(at.getMinutes()) : "");
+  return `<div class="lefttime"><label for="lt-time" class="calc">${esc(w.name.split(" ")[0])} left at<input class="field num" type="time" id="lt-time" value="${esc(v)}"></label>
+    <div class="row"><button class="btn primary" data-act="saveleft" data-w="${w.id}" data-v="${date}">Save time</button><button class="btn" data-act="cancelleft">Cancel</button></div></div>`;
+}
+/** Minutes as "3h", "2h 15 min" or "45 min". */
+function durTxt(m){ const h = Math.floor(m/60), r = Math.round(m % 60); return h && r ? h+"h "+r+" min" : h ? h+"h" : r+" min"; }
 
 /** The QuickBooks location this week's wages go under: the week's own choice, else the last week's before it. */
 function wagesLocation(ws){
@@ -1128,7 +1187,10 @@ function payCard(r, W, ws){
     <div class="week6">${W.dates.map((d,i) => { const po = r.pays[i], sel = S.dayEdit?.w === w.id && S.dayEdit?.d === d;
       return `<button class="dcell${po != null ? " ov" : ""}${sel ? " sel" : ""}" data-act="dayedit" data-w="${w.id}" data-v="${d}" aria-expanded="${sel}" aria-label="${dayLabel(d)}: change pay">${DOW[parseYmd(d).getDay()]}<div class="bars">${r.cells[i].map(s => `<i class="${s}"></i>`).join("")}</div>${po != null ? `<span class="paymark">${payTxt(po)}</span>` : ""}${r.otDays[i] ? `<span class="otmark num">+${hrs(r.otDays[i])}</span>` : ""}</button>`; }).join("")}</div>
     ${dayEditHtml(r, W)}
-    <p class="calc num">${daysTxt(r.sixths)} × ${ghs(rate(w)).replace(".00","")} = ${ghs(r.gross)}${r.ded ? ` − late ${ghs(r.ded)}` : ""}${r.otH ? ` + overtime ${hrs(r.otH)} × ${ghs(S.settings.otRate).replace(".00","")} = ${ghs(r.otPay)}` : ""}</p>
+    <p class="calc num">${daysTxt(r.sixths)} × ${ghs(rate(w)).replace(".00","")} = ${ghs(r.gross)}${r.early ? ` − left early ${ghs(r.early)}` : ""}${r.ded ? ` − late ${ghs(r.ded)}` : ""}${r.otH ? ` + overtime ${hrs(r.otH)} × ${ghs(S.settings.otRate).replace(".00","")} = ${ghs(r.otPay)}` : ""}</p>
+    ${r.lefts.length ? `<ul class="lates">${r.lefts.map(l => `<li><span class="num">${dayLabel(l.date).slice(0,3)} left ${l.time} · ${durTxt(l.min)} early · −${ghs(l.amt).replace(" ", "\u00a0")}</span>
+      ${S.can.rollcall ? `<button data-act="lefttime" data-w="${w.id}" data-v="${l.date}" aria-expanded="${leftEditing(w.id, l.date)}">Change time</button>` : ""}</li>`).join("")}</ul>` : ""}
+    ${S.leftEdit?.w === w.id && W.dates.includes(S.leftEdit.d) && !(S.dayEdit?.w === w.id && S.dayEdit?.d === S.leftEdit.d) ? leftTimeHtml(w, S.leftEdit.d) : ""}
     ${r.lates.length ? `<ul class="lates">${r.lates.map(l => `<li class="${l.off?"waived":""}"><span class="num">${dayLabel(l.date).slice(0,3)} marked ${l.time} · ${l.min} min late · −${ghs(l.amt)}</span>
       <button data-act="waive" data-v="${l.key}">${l.off ? "Deduct" : "Waive"}</button></li>`).join("")}</ul>` : ""}
     ${r.cure ? cureHtml(r) : ""}
@@ -1141,8 +1203,12 @@ function dayEditHtml(r, W){
   const de = S.dayEdit, i = de && de.w === r.w.id ? W.dates.indexOf(de.d) : -1;
   if (i < 0) return "";
   const po = r.pays[i], cur = po == null ? "" : String(po), marked = Math.round(r.cells[i].filter(x => x==="in").length*6/r.cells[i].length);
+  // From HALF_DAYS_FROM: when they left early, or a time to say they did (the closing check's Absent, as on Today).
+  const lf = leftEarly(r.w, de.d), early = lf && lf.frac > 0 ? lf : null;
+  const left = !halfDays(de.d) || !S.can.rollcall ? "" : leftEditing(r.w.id, de.d) ? leftTimeHtml(r.w, de.d)
+    : `<button class="linkbtn" data-act="lefttime" data-w="${r.w.id}" data-v="${de.d}">${lf ? "Left at "+lf.time+": change the time" : "Left early? Set the time they left"}</button>`;
   return `<div class="dayedit"><span class="calc">${dayLabel(de.d)}: pay ${esc(r.w.name.split(" ")[0])} for</span>
-    <div class="chips">${PAYS.map(([k,l]) => `<button data-act="setpay" data-w="${r.w.id}" data-v="${de.d}|${k}" class="${cur===k?"on":""}" aria-pressed="${cur===k}">${k === "" ? l+" ("+daysTxt(marked)+")" : l}</button>`).join("")}</div></div>`;
+    <div class="chips">${PAYS.map(([k,l]) => `<button data-act="setpay" data-w="${r.w.id}" data-v="${de.d}|${k}" class="${cur===k?"on":""}" aria-pressed="${cur===k}">${k === "" ? l+" ("+daysTxt(marked)+(early ? ", left "+early.time : "")+")" : l}</button>`).join("")}</div>${left}</div>`;
 }
 
 function payControls(id, paid, amount, ws, steel){
@@ -1283,7 +1349,7 @@ function viewWorkers(){
     <label for="st-curingDry">Curing found dry, GH₵ off<input class="field num" id="st-curingDry" inputmode="decimal" value="${v("curingDry")}"></label>
     <label for="st-curingDays">Curing days per pour<input class="field num" id="st-curingDays" inputmode="numeric" value="${v("curingDays")}"></label>
     </div>
-    <p class="calc">A day's pay is split into three: morning, afternoon and closing. On Saturdays there's no lunch, so it's two: morning and closing (Saturday closing time). To pay a half day or a full day instead, tap that day under the worker's name on Payday. Lateness is measured from the start time to when you tapped Here in the morning, and the deduction is minutes late ÷ ${paidMinutes()/60} working hours (start to closing, less lunch) × day rate. Overtime is paid per hour after closing time. The steel machines are ticked Used at the bottom of Today on the days they work; each day costs the rate set when it was ticked. Payday shows what they come to, but they're paid separately, so they're not in To pay. Curing: the person curing is paid the curing rate once for each day any of their pours is curing, however many pours there are (a Sunday is paid with the next week), less the dry amount each time you find it dry and take the photo; a pour keeps the amounts it started with. Pour checklists are on the Concrete page: a pour booked there, or + New pour on Today, starts with one; tick the checks before the pour, and Poured starts the curing with these amounts.</p>
+    <p class="calc">A day's pay is two halves: the morning check and the after-lunch check (until the week of 7 Dec 2026 it was split into three, closing included). The closing check doesn't count for pay: tap Absent there for anyone who left early, and the hours after they left, to closing time, come off as a share of that half day (Change time sets when they left). On Saturdays there's no lunch: morning and closing (Saturday closing time), half a day each. To pay a half day or a full day instead, tap that day under the worker's name on Payday. Lateness is measured from the start time to when you tapped Here in the morning, and the deduction is minutes late ÷ ${paidMinutes()/60} working hours (start to closing, less lunch) × day rate. Overtime is paid per hour after closing time. The steel machines are ticked Used at the bottom of Today on the days they work; each day costs the rate set when it was ticked. Payday shows what they come to, but they're paid separately, so they're not in To pay. Curing: the person curing is paid the curing rate once for each day any of their pours is curing, however many pours there are (a Sunday is paid with the next week), less the dry amount each time you find it dry and take the photo; a pour keeps the amounts it started with. Pour checklists are on the Concrete page: a pour booked there, or + New pour on Today, starts with one; tick the checks before the pour, and Poured starts the curing with these amounts.</p>
     <button class="btn primary" data-act="savesettings">Save rates & hours</button></div>`;
   }
   return h;
@@ -1296,19 +1362,19 @@ document.addEventListener("click", async e => {
   if (a === "copymomo") return copyText(v);
   if (a === "copyamount") return copyText((document.getElementById("pf-amount")?.value || "").trim());
   if (a === "home"){ location.href = "/todo"; return; }
-  if (a === "tab"){ if (!tabAllowed(v)) return; S.tab = v; S.payForm = null; S.dayEdit = null; window.scrollTo(0,0); return render(); }
+  if (a === "tab"){ if (!tabAllowed(v)) return; S.tab = v; S.payForm = null; S.dayEdit = null; S.leftEdit = null; window.scrollTo(0,0); return render(); }
   if (!S.db) return;
   if (a === "dismisserr"){ S.saveError = null; return render(); }
-  const WRITES = ["wagesloc","mark","rest","ot","otall","otnow","waive","pay","savepay","unpay","savenewworker","saveworker","toggleactive","savesettings","delphoto","setpay","machine","savepour","stoppour","delpour","deldry","tick","addcheck","poured","clsave","cldel"];
+  const WRITES = ["wagesloc","mark","rest","ot","otall","otnow","waive","pay","savepay","unpay","savenewworker","saveworker","toggleactive","savesettings","delphoto","setpay","machine","savepour","stoppour","delpour","deldry","tick","addcheck","poured","clsave","cldel","saveleft"];
   if (S.readOnly && WRITES.includes(a)){ window.scrollTo(0,0); return toast("View only. Ask the owner for edit access."); }
   // A second tap is needed to pour with checks left, or to delete a checklist: anything else in between starts over.
   if (a !== "poured") S.confirmPoured = null;
   if (a !== "cldel") S.confirmClDel = null;
   if (a !== "otall") S.confirmOtAll = null;
   switch (a){
-    case "day": { const d = addDays(parseYmd(S.date), Number(v)); if (ymd(d) > todayStr()) return; S.date = ymd(d); break; }
+    case "day": { const d = addDays(parseYmd(S.date), Number(v)); if (ymd(d) > todayStr()) return; S.date = ymd(d); S.leftEdit = null; break; }
     case "gotoday": S.date = todayStr(); S.slot = autoSlot(); break;
-    case "slot": S.slot = v; break;
+    case "slot": S.slot = v; S.leftEdit = null; break;
     case "mark": return setMark(wid, v);
     case "machine": return setMachine(v);
     case "newpour": S.pourForm = {worker:defaultCurer(), list:liveChecklists()[0]?.[0] || "none"}; S.confirmDelPour = null; clearDrafts("np-"); break;
@@ -1416,7 +1482,21 @@ document.addEventListener("click", async e => {
     case "toggleaway": S.showAway = !S.showAway; break;
     case "week": { const d = ymd(addDays(parseYmd(S.week), Number(v))); if (d > weekStart(todayStr())) return; S.week = d; S.payForm = null; S.dayEdit = null; break; }
     case "gotoweek": S.week = v; S.payForm = null; S.dayEdit = null; window.scrollTo(0,0); break;
-    case "dayedit": S.dayEdit = S.dayEdit?.w === wid && S.dayEdit?.d === v ? null : {w:wid, d:v}; break;
+    case "dayedit": S.dayEdit = S.dayEdit?.w === wid && S.dayEdit?.d === v ? null : {w:wid, d:v}; S.leftEdit = null; break;
+    // When someone left early (from HALF_DAYS_FROM): the closing check's Absent at the time typed, on Today or Payday.
+    case "lefttime": S.leftEdit = leftEditing(wid, v) ? null : {w:wid, d:v}; delete S.draft["lt-time"]; break;
+    case "cancelleft": S.leftEdit = null; delete S.draft["lt-time"]; break;
+    case "saveleft": {
+      const w0 = S.workers[wid], hhmm = String(S.draft["lt-time"] ?? document.getElementById("lt-time")?.value ?? "").trim(), m = /^(\d{1,2}):(\d{2})/.exec(hhmm);
+      if (!w0 || !halfDays(v)) break;
+      if (!m || Number(m[1]) > 23 || Number(m[2]) > 59) return toast("Type the time they left, e.g. 2:00 pm.");
+      const at = parseYmd(v); at.setHours(Number(m[1]), Number(m[2]), 0, 0);
+      const patch = {marks:{[wid]:{c:{s:"out", t:at.toISOString(), edited:true}}}};
+      S.days[v] = deepMerge({date:v, ...(S.days[v]||{})}, patch);
+      writeDoc("days/"+v, patch, {date:v}); S.leftEdit = null; S.dayEdit = null; delete S.draft["lt-time"];
+      const w = asOf(w0, v), lf = leftEarly(w, v), byHand = payOf(v, wid) != null, off = lf && lf.frac > 0 && !byHand ? r2(lf.frac*rate(w)) : 0;
+      toast(w.name.split(" ")[0]+", "+dayLabel(v).slice(0,3)+": left at "+hm(at)+(!money() ? "" : byHand ? " (that day's pay is set by hand)" : off ? " · −"+ghs(off) : " · nothing off"));
+      break; }
     case "setpay": { const [d, k] = v.split("|"), val = k === "" ? null : Number(k), patch = {pay:{[wid]:val}};
       S.days[d] = deepMerge({date:d, ...(S.days[d]||{})}, patch);
       writeDoc("days/"+d, patch, {date:d}); S.dayEdit = null;
@@ -1638,11 +1718,13 @@ async function exportXlsx(range){
         const ms = SLOTS.map(sl => mark(d, w.id, sl.id)), ot = otOf(d, w.id);
         const po = w.trade === "steel" ? null : payOf(d, w.id);
         if (!ms.some(Boolean) && !ot && po == null) continue;
-        const steel = w.trade === "steel", t = slotsFor(d).filter(sl => mark(d, w.id, sl.id)?.s === "in").length;
-        const li = lateInfo(w, d, ms[0]), dayPay = steel ? 0 : r2((po != null ? po : t/slotsFor(d).length)*rate(w)), waived = li && !!pay.waived?.[w.id+"_"+d];
+        const steel = w.trade === "steel", t = paySlotsFor(d).filter(sl => mark(d, w.id, sl.id)?.s === "in").length;
+        const dayPay = steel ? 0 : r2((po != null ? po : t/paySlotsFor(d).length)*rate(w)), lf = steel || po != null ? null : leftEarly(w, d);
+        const early = lf && lf.frac > 0 ? Math.min(r2(lf.frac*rate(w)), dayPay) : 0, li = lateInfo(w, d, ms[0]), waived = li && !!pay.waived?.[w.id+"_"+d];
         att.push({"Date":d, "Day":DOW[parseYmd(d).getDay()], "Worker":w.name, "Nickname":w.nick||"", "Trade":TRADES[w.trade].label,
-          "Morning":slotTxt(ms[0]), "Afternoon":steel ? "" : slotTxt(ms[1]), "Closing":steel ? "" : slotTxt(ms[2]),
-          "Minutes late":li ? li.min : "", "Late deduction (GHS)":li ? Math.min(li.ded, dayPay) : "", "Deduction waived":li ? (waived ? "Yes" : "No") : "",
+          "Morning":slotTxt(ms[0]), "Afternoon":steel ? "" : slotTxt(ms[1]), "Closing":steel ? "" : halfDays(d) && ms[2]?.s === "out" ? "Left "+hm(new Date(ms[2].t)) : slotTxt(ms[2]),
+          "Minutes late":li ? li.min : "", "Late deduction (GHS)":li ? Math.min(li.ded, r2(dayPay - early)) : "", "Deduction waived":li ? (waived ? "Yes" : "No") : "",
+          "Left early deduction (GHS)":early || "",
           "Pay set by hand":po != null ? payTxt(po) : "", "Day pay (GHS)":steel ? "" : dayPay, "Overtime hours":ot || "", "Overtime pay (GHS)":ot ? r2(ot*s.otRate) : ""});
       }
     }
@@ -1653,14 +1735,14 @@ async function exportXlsx(range){
       const W = weekData(ws);
       for (const r of W.rows){ if (!r.net && !r.paid) continue;
         pays.push({"Week starting":ws, "Worker":r.w.name, "Nickname":r.w.nick||"", "Trade":TRADES[r.w.trade].label, "Paid as":r.w.employee === true ? "Employee" : "Casual worker", "Days worked":r2(r.sixths/6),
-          "Day rate (GHS)":rate(r.w), "Wages (GHS)":r.gross, "Late deductions (GHS)":r.ded, "Overtime hours":r.otH, "Overtime pay (GHS)":r.otPay,
+          "Day rate (GHS)":rate(r.w), "Wages (GHS)":r.gross, "Left early (GHS)":r.early || "", "Late deductions (GHS)":r.ded, "Overtime hours":r.otH, "Overtime pay (GHS)":r.otPay,
           "Curing pay (GHS)":r.curePay || "", "Curing deductions (GHS)":r.cureDed || "",
           "Pay before tax (GHS)":r.earned, "Tax: 5% or PAYE (GHS)":r.tax || "", "SSNIT 5.5% (GHS)":r.ssnit || "",
           "Amount due (GHS)":r.net, "Amount paid (GHS)":r.paid ? r.paid.amount : "", "Tax kept back (GHS)":r.paid?.tax || "", "SSNIT kept back (GHS)":r.paid?.ssnit || "", "Paid by":r.paid ? METHODS[r.paid.method] : "",
           "Paid on":r.paid ? ymd(new Date(r.paid.at))+" "+hm(new Date(r.paid.at)) : "", "Reference":r.paid?.ref || "", "Paid to":r.paid?.to || ""}); }
       const mp = W.pay.paid?.machines;
       if (W.machineTotal || mp) pays.push({"Week starting":ws, "Worker":"Steel machines", "Nickname":"", "Trade":W.machines.map(x => x.m.short+" "+x.used.length+(x.used.length === 1 ? " day" : " days")).join(", "), "Paid as":"",
-        "Days worked":"", "Day rate (GHS)":"", "Wages (GHS)":W.machineTotal, "Late deductions (GHS)":"", "Overtime hours":"", "Overtime pay (GHS)":"",
+        "Days worked":"", "Day rate (GHS)":"", "Wages (GHS)":W.machineTotal, "Left early (GHS)":"", "Late deductions (GHS)":"", "Overtime hours":"", "Overtime pay (GHS)":"",
         "Curing pay (GHS)":"", "Curing deductions (GHS)":"",
         "Pay before tax (GHS)":W.machineTotal, "Tax: 5% or PAYE (GHS)":"", "SSNIT 5.5% (GHS)":"",
         "Amount due (GHS)":W.machineTotal, "Amount paid (GHS)":mp ? mp.amount : "", "Tax kept back (GHS)":"", "SSNIT kept back (GHS)":"", "Paid by":mp ? METHODS[mp.method] : "",
@@ -1835,13 +1917,14 @@ function fullReport(ws){
   const lines = ["Site wages, week "+weekLabel(ws), ""];
   for (const r of W.rows){ if (!r.net && !r.paid) continue;
     let l = `${r.w.name}${r.w.nick ? " “"+r.w.nick+"”" : ""} (${TRADES[r.w.trade].label}): ${daysTxt(r.sixths)} = ${ghs(r.gross)}`;
+    if (r.early) l += ` − left early ${ghs(r.early)}`;
     if (r.ded) l += ` − late ${ghs(r.ded)}`;
     if (r.otH) l += ` + overtime ${hrs(r.otH)} ${ghs(r.otPay)}`;
     if (r.curePay) l += ` + curing ${r.cure.days.length} ${r.cure.days.length === 1 ? "day" : "days"} ${ghs(r.curePay)}`;
     if (r.cureDed) l += ` − found dry ${r.cure.fines.filter(f => !f.off).length}× ${ghs(r.cureDed)}`;
     if (r.tax) l += ` − ${r.employee ? "PAYE" : "tax 5%"} ${ghs(r.tax)}`;
     if (r.ssnit) l += ` − SSNIT ${ghs(r.ssnit)}`;
-    if (r.ded || r.otH || r.curePay || r.cureDed || r.tax || r.ssnit) l += ` = ${ghs(r.net)}`;
+    if (r.early || r.ded || r.otH || r.curePay || r.cureDed || r.tax || r.ssnit) l += ` = ${ghs(r.net)}`;
     if (r.paid) l += ` · PAID ${ghs(r.paid.amount)} ${METHODS[r.paid.method]}`;
     lines.push(l); }
   lines.push("", "Total due: "+ghs(W.due), "Paid: "+ghs(W.paidTotal));
