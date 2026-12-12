@@ -1802,14 +1802,19 @@ async function exportXlsx(range){
 // Niko, 26 Nov 2026: "Heres the bulk transfer template, can you adapt it to the payroll so I can send them all at
 // once." Affinity for Business takes its own Excel template (.xls): one sheet "affinity_bulk_transfer" with the
 // columns recipientName | amount | bank | accountNumber. The file holds the workers still to pay in the week shown who
-// have a MoMo number, each for exactly what Payday says, one payment per number (12 Dec 2026, see affinityRows); the
-// box lists who's left out and what to look at first.
+// have a MoMo number, each for exactly what Payday says, one payment per number (12 Dec 2026, see affinityRows) with
+// its MoMo charges added (see MOMO_CHARGE); the box lists who's left out and what to look at first.
 // Networks by prefix: the same table as lib/rollcall/momoName.ts (keep the two alike).
 const MOMO_NETWORKS = [[/^0(24|25|53|54|55|59)/, "MTN"], [/^0(20|50)/, "Telecel"], [/^0(26|27|56|57)/, "AirtelTigo"]];
 // What Affinity's bank list calls each MoMo service. NOT confirmed yet (26 Nov 2026): if its upload wants other
 // names, change them here.
 const AFFINITY_BANK = {MTN:"MTN Mobile Money", Telecel:"Telecel Cash", AirtelTigo:"AirtelTigo Money"};
 const AFFINITY_HEAD = ["recipientName", "amount", "bank", "accountNumber"];
+// MoMo charges, added to each payment (12 Dec 2026: "add 10ghc for everyones pay for momo charges, and 1% for charges
+// under 1000ghc, so 500ghc get 5ghc charges"): 1% of the pay, at most GH₵ 10. A number paid once for several workers
+// is one payment, so one charge.
+const MOMO_CHARGE = {rate:0.01, max:10};
+const momoCharge = pay => Math.min(MOMO_CHARGE.max, r2(pay * MOMO_CHARGE.rate));
 /** The local 10-digit form ("0554349887") of a Ghana mobile number however it was typed, or null (as momoName.ts). */
 function localMomo(raw){
   let d = String(raw ?? "").replace(/\(0\)/g, "").replace(/\D/g, "");
@@ -1846,8 +1851,10 @@ function affinityRows(W, ws){
     const net = chk && AFFINITY_BANK[chk.network] ? chk.network : (MOMO_NETWORKS.find(([re]) => re.test(num)) || [])[1];
     if (!net){ list.forEach(x => left.push({worker:x.worker, amount:x.amount, why:"can't tell the network from "+num})); continue; }
     const groups = new Set(list.map(x => x.group)), g = groups.size === 1 ? GROUPS.findIndex(x => groups.has(x.id)) : GROUPS.length;
+    // amount: what the file sends, the pay plus its MoMo charge.
+    const pay = r2(list.reduce((s, x) => s + x.amount, 0)), charge = momoCharge(pay);
     rows.push({worker:list[0].worker, name:chk ? titleCase(chk.name) : list.find(x => x.typed)?.typed || list[0].worker,
-      amount:r2(list.reduce((s, x) => s + x.amount, 0)), bank:AFFINITY_BANK[net], account:num, checked:!!chk, bad:list.some(x => x.bad),
+      pay, charge, amount:r2(pay + charge), bank:AFFINITY_BANK[net], account:num, checked:!!chk, bad:list.some(x => x.bad),
       combined:list.length > 1, workers:list.map(x => ({worker:x.worker, amount:x.amount, bad:x.bad})), g, i:list[0].i});
   }
   // The shared numbers first (the most workers first), then the rest as Payday lists them: masons and labourers, carpenters.
@@ -1859,6 +1866,7 @@ function affinityRows(W, ws){
   if (bad.length) flags.push("MoMo name doesn't match: "+bad.map(x => x.worker).join(", "));
   const today = todayStr(), dates = weekDates(ws);
   return {rows, left, flags, total:r2(rows.reduce((s, x) => s + x.amount, 0)), leftTotal:r2(left.reduce((s, x) => s + x.amount, 0)),
+    payTotal:r2(rows.reduce((s, x) => s + x.pay, 0)), chargeTotal:r2(rows.reduce((s, x) => s + x.charge, 0)),
     workers:rows.reduce((s, x) => s + x.workers.length, 0), combined:rows.filter(x => x.combined),
     unchecked:rows.filter(x => !x.checked).length, toCome:dates.filter(d => d > today && parseYmd(d).getDay() !== 0)};
 }
@@ -1871,10 +1879,10 @@ function affinityBoxHtml(W, ws){
   if (!A.rows.length) return `<div class="exportbox affbox"><span class="calc">Nobody left to pay by MoMo in this week.${A.left.length ? " Still to pay another way: "+A.left.map(x => esc(x.worker)+" "+ghs(x.amount)).join(", ")+"." : ""}</span></div>`;
   const spaced = n => n.replace(/^(\d{3})(\d{3})(\d{4})$/, "$1 $2 $3");
   return `<div class="exportbox affbox">
-    <span class="calc">The bank file for Affinity's bulk transfer: <b>${A.rows.length} MoMo ${A.rows.length === 1 ? "payment" : "payments"}, ${ghs(A.total)}</b>${A.combined.length ? " for "+A.workers+" workers" : ""}, everyone still to pay this week who has a MoMo number.</span>
+    <span class="calc">The bank file for Affinity's bulk transfer: <b>${A.rows.length} MoMo ${A.rows.length === 1 ? "payment" : "payments"}, ${ghs(A.total)}</b>${A.combined.length ? " for "+A.workers+" workers" : ""}, everyone still to pay this week who has a MoMo number. That's their pay, ${ghs(A.payTotal)}, plus ${ghs(A.chargeTotal)} MoMo charges: ${Math.round(MOMO_CHARGE.rate*100)}% of each payment, at most ${ghs(MOMO_CHARGE.max).replace(/\.00$/, "")}.</span>
     ${A.combined.length ? `<p class="calc"><span class="pill late">Paid once</span> ${A.combined.length === 1 ? "One number is" : A.combined.length+" numbers are"} paid once for all the workers on ${A.combined.length === 1 ? "it" : "them"}, their pay added up: whoever holds the number gives each one their share in cash. ${A.combined.length === 1 ? "It's" : "They're"} at the top of the file.</p>
     ${A.combined.map(x => `<div class="affcomb"><b>${esc(x.name)}</b> <span class="num">${spaced(x.account)}</span>: <b class="num">${ghs(x.amount)}</b> for ${x.workers.length} workers${x.checked ? "" : ` <span class="pill">name not checked</span>`}
-      <small>${x.workers.map(y => esc(y.worker)+" <span>"+ghs(y.amount)+"</span>").join(" · ")}</small></div>`).join("")}` : ""}
+      <small>${x.workers.map(y => esc(y.worker)+" <span>"+ghs(y.amount)+"</span>").join(" · ")} · MoMo charges <span>${ghs(x.charge)}</span></small></div>`).join("")}` : ""}
     ${A.toCome.length ? `<p class="calc"><span class="pill late">Up to today</span> ${A.toCome.map(d => DOW[parseYmd(d).getDay()]).join(" and ")} ${A.toCome.length === 1 ? "isn't" : "aren't"} marked yet. Download it again after the last check.</p>` : ""}
     ${A.left.length ? `<p class="calc">Not in the file, pay another way: ${A.left.map(x => esc(x.worker)+" "+ghs(x.amount)+(x.why ? " ("+esc(x.why)+")" : "")).join(", ")} = ${ghs(A.leftTotal)}${A.left.every(x => !x.why) ? " (no MoMo number)" : ""}.</p>` : ""}
     ${mach ? `<p class="calc">The steel machines (${ghs(W.machineTotal)}) aren't in it.</p>` : ""}
