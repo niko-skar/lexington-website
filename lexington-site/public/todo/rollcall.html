@@ -161,6 +161,7 @@ button.dcell.sel{background:var(--chip);color:var(--ink)}
 .exportbox .paybar{margin-top:8px}
 .affbox p{margin:6px 0 0}
 .affcomb{margin:6px 0 0;padding:6px 8px;border-radius:8px;background:var(--late-soft)}.affcomb small{display:block;color:var(--muted);margin-top:2px}.affcomb small span,.affcomb b.num{white-space:nowrap}
+.paybar button.armed{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);height:auto;min-height:44px;padding:4px 8px;line-height:1.25}
 .ro{margin:12px 0 0;background:var(--absent-soft);color:var(--absent);border:1px solid var(--absent);border-radius:12px;padding:12px 14px;font-size:14px}
 .ro b{display:block;font-size:15px;margin-bottom:2px}
 .ro.warn{background:var(--late-soft);color:var(--late);border-color:var(--late)}
@@ -595,6 +596,24 @@ function weekData(ws){
   const paidTotal = r2(paidList.reduce((s, p) => s + Number(p.amount||0), 0));
   const byMethod = {}; paidList.forEach(p => byMethod[p.method] = r2((byMethod[p.method]||0) + Number(p.amount||0)));
   return {dates, rows, steelRows, machines, machineTotal, due, taxTotal, ssnitTotal, payeTotal, employees, paidTotal, byMethod, pay};
+}
+/**
+ * A payment's record in Payday: the amount, how it was paid and when. From the switch-over the tax kept back from
+ * their pay goes with it (paying more than what's left after tax means that much of it wasn't kept back: short, which
+ * the company still owes). row: the worker's Payday row, or null for the steel machines.
+ */
+function payRecord(row, amt, method){
+  const rec = {amount:amt, method, at:new Date().toISOString()};
+  // Paid as an employee: their PAYE for the rest of the month counts this payment (and the PAYE return lists them apart).
+  if (row && row.employee) rec.employee = true;
+  let short = 0;
+  if (row && (row.tax || row.ssnit)){
+    const over = Math.max(0, r2(amt - row.net)), kept = Math.max(0, r2(row.tax + row.ssnit - over)), ssnit = Math.min(row.ssnit, kept);
+    if (ssnit) rec.ssnit = ssnit;
+    if (r2(kept - ssnit)) rec.tax = r2(kept - ssnit);
+    short = r2(row.tax + row.ssnit - kept);
+  }
+  return {rec, short};
 }
 /** A pay week's payments to the workers: the steel machines' payment (paid apart from the wages) left out. */
 function workerPays(pay){ return Object.entries(pay?.paid || {}).filter(([k, p]) => k !== "machines" && p).map(([, p]) => p); }
@@ -1213,7 +1232,7 @@ function dayEditHtml(r, W){
 }
 
 function payControls(id, paid, amount, ws, steel){
-  if (paid) return `<div class="paid"><span>Paid ${ghs(paid.amount)} by ${METHODS[paid.method]}${paid.to?" to "+esc(paid.to):""}${paid.tax?" · tax "+ghs(paid.tax)+" kept back":""}${paid.ssnit?" · SSNIT "+ghs(paid.ssnit):""} · ${dayLabel(ymd(new Date(paid.at))).slice(0,3)} ${hm(new Date(paid.at))}${paid.ref?" · Ref "+esc(paid.ref):""}</span>
+  if (paid) return `<div class="paid"><span>Paid ${ghs(paid.amount)} by ${METHODS[paid.method]}${paid.via === "affinity" ? " (Affinity)" : ""}${paid.to?" to "+esc(paid.to):""}${paid.tax?" · tax "+ghs(paid.tax)+" kept back":""}${paid.ssnit?" · SSNIT "+ghs(paid.ssnit):""} · ${dayLabel(ymd(new Date(paid.at))).slice(0,3)} ${hm(new Date(paid.at))}${paid.ref?" · Ref "+esc(paid.ref):""}</span>
     <button data-act="unpay" data-w="${id}">Undo</button></div>`;
   const pf = S.payForm;
   if (pf && pf.id === id && pf.ws === ws){
@@ -1366,12 +1385,14 @@ document.addEventListener("click", async e => {
   if (a === "tab"){ if (!tabAllowed(v)) return; S.tab = v; S.payForm = null; S.dayEdit = null; S.leftEdit = null; window.scrollTo(0,0); return render(); }
   if (!S.db) return;
   if (a === "dismisserr"){ S.saveError = null; return render(); }
-  const WRITES = ["wagesloc","mark","rest","ot","otall","otnow","waive","pay","savepay","unpay","savenewworker","saveworker","toggleactive","savesettings","delphoto","setpay","machine","savepour","stoppour","delpour","deldry","tick","addcheck","poured","clsave","cldel","saveleft"];
+  const WRITES = ["wagesloc","mark","rest","ot","otall","otnow","waive","pay","savepay","unpay","savenewworker","saveworker","toggleactive","savesettings","delphoto","setpay","machine","savepour","stoppour","delpour","deldry","tick","addcheck","poured","clsave","cldel","saveleft","affpaid","affunpaid"];
   if (S.readOnly && WRITES.includes(a)){ window.scrollTo(0,0); return toast("View only. Ask the owner for edit access."); }
   // A second tap is needed to pour with checks left, or to delete a checklist: anything else in between starts over.
   if (a !== "poured") S.confirmPoured = null;
   if (a !== "cldel") S.confirmClDel = null;
   if (a !== "otall") S.confirmOtAll = null;
+  if (a !== "affpaid") S.confirmAffPaid = null;
+  if (a !== "affunpaid") S.confirmAffUnpaid = null;
   switch (a){
     case "day": { const d = addDays(parseYmd(S.date), Number(v)); if (ymd(d) > todayStr()) return; S.date = ymd(d); S.leftEdit = null; break; }
     case "gotoday": S.date = todayStr(); S.slot = autoSlot(); break;
@@ -1514,19 +1535,8 @@ document.addEventListener("click", async e => {
     case "savepay": {
       const amt = r2(Number(String(S.draft["pf-amount"] ?? document.getElementById("pf-amount").value).replace(/,/g,"")));
       if (!(amt > 0)) return toast("Enter the amount you paid.");
-      const rec = {amount:amt, method:S.payForm.method, at:new Date().toISOString()};
-      // From the switch-over: the tax kept back from their pay goes with the payment (paying more than what's left
-      // after tax means that much of it wasn't kept back: the company still owes it).
       const row = wid === "machines" ? null : weekData(S.week).rows.find(r => r.w.id === wid);
-      // Paid as an employee: their PAYE for the rest of the month counts this payment (and the PAYE return lists them apart).
-      if (row && row.employee) rec.employee = true;
-      let short = 0;
-      if (row && (row.tax || row.ssnit)){
-        const over = Math.max(0, r2(amt - row.net)), kept = Math.max(0, r2(row.tax + row.ssnit - over)), ssnit = Math.min(row.ssnit, kept);
-        if (ssnit) rec.ssnit = ssnit;
-        if (r2(kept - ssnit)) rec.tax = r2(kept - ssnit);
-        short = r2(row.tax + row.ssnit - kept);
-      }
+      const {rec, short} = payRecord(row, amt, S.payForm.method);
       const ref = (S.draft["pf-ref"]||"").trim(); if (ref) rec.ref = ref;
       const to = (S.draft["pf-to"]||"").trim(); if (to) rec.to = to;
       const patch = {paid:{[wid]:rec}};
@@ -1543,6 +1553,9 @@ document.addEventListener("click", async e => {
     case "export": return exportXlsx(v);
     case "affinitymenu": S.affinityOpen = !S.affinityOpen; if (S.affinityOpen){ S.exportOpen = false; S.copyOpen = false; } break;
     case "affinity": return affinityFile();
+    // Mark all paid, and its Undo: a second tap does it (like the overtime for all).
+    case "affpaid": if (S.confirmAffPaid !== S.week){ S.confirmAffPaid = S.week; break; } return affinityPaid(S.week);
+    case "affunpaid": if (S.confirmAffUnpaid !== S.week){ S.confirmAffUnpaid = S.week; break; } return affinityUnpaid(S.week);
     case "checkmomo": {
       const nw = v === "nw", w = nw ? null : S.workers[v], pre = nw ? "nw-" : "ed-";
       const val = (k, fb) => String(S.draft[pre+k] ?? fb ?? "").trim();
@@ -1803,7 +1816,8 @@ async function exportXlsx(range){
 // once." Affinity for Business takes its own Excel template (.xls): one sheet "affinity_bulk_transfer" with the
 // columns recipientName | amount | bank | accountNumber. The file holds the workers still to pay in the week shown who
 // have a MoMo number, each for exactly what Payday says, one payment per number (12 Dec 2026, see affinityRows) with
-// its MoMo charges added (see MOMO_CHARGE); the box lists who's left out and what to look at first.
+// its MoMo charges added (see MOMO_CHARGE); the box lists who's left out and what to look at first. Once Affinity has
+// sent the money, the box's "Mark all paid" records everyone in the file paid by MoMo in one go (see affinityPaid).
 // Networks by prefix: the same table as lib/rollcall/momoName.ts (keep the two alike).
 const MOMO_NETWORKS = [[/^0(24|25|53|54|55|59)/, "MTN"], [/^0(20|50)/, "Telecel"], [/^0(26|27|56|57)/, "AirtelTigo"]];
 // What Affinity's bank list calls each MoMo service. NOT confirmed yet (26 Nov 2026): if its upload wants other
@@ -1842,7 +1856,7 @@ function affinityRows(W, ws){
     const typed = plainName(w.momoName);
     const own = !typed || /^same$/i.test(typed) || (!typed.includes(" ") && worker.toLowerCase().split(" ").includes(typed.toLowerCase()));
     if (!byNum.has(num)) byNum.set(num, []);
-    byNum.get(num).push({worker, amount:r2(r.net), i, chk, typed:own ? "" : typed, bad:w.momoCheckMatch === "none", group:TRADES[w.trade]?.group});
+    byNum.get(num).push({worker, id:w.id, amount:r2(r.net), i, chk, typed:own ? "" : typed, bad:w.momoCheckMatch === "none", group:TRADES[w.trade]?.group});
   });
   const rows = [];
   for (const [num, list] of byNum){
@@ -1855,7 +1869,7 @@ function affinityRows(W, ws){
     const pay = r2(list.reduce((s, x) => s + x.amount, 0)), charge = momoCharge(pay);
     rows.push({worker:list[0].worker, name:chk ? titleCase(chk.name) : list.find(x => x.typed)?.typed || list[0].worker,
       pay, charge, amount:r2(pay + charge), bank:AFFINITY_BANK[net], account:num, checked:!!chk, bad:list.some(x => x.bad),
-      combined:list.length > 1, workers:list.map(x => ({worker:x.worker, amount:x.amount, bad:x.bad})), g, i:list[0].i});
+      combined:list.length > 1, workers:list.map(x => ({worker:x.worker, id:x.id, amount:x.amount, bad:x.bad})), g, i:list[0].i});
   }
   // The shared numbers first (the most workers first), then the rest as Payday lists them: masons and labourers, carpenters.
   rows.sort((a, b) => b.combined - a.combined || a.g - b.g || b.workers.length - a.workers.length || a.i - b.i);
@@ -1875,8 +1889,12 @@ function affinityName(ws, A){
   return "Affinity wages "+weekLabel(ws).replace(/\s*[–-]\s*/g, "-")+(A.toCome.length ? " (to "+dayLabel(todayStr())+")" : "")+".xls";
 }
 function affinityBoxHtml(W, ws){
-  const A = affinityRows(W, ws), mach = W.machineTotal && !W.pay.paid?.machines;
-  if (!A.rows.length) return `<div class="exportbox affbox"><span class="calc">Nobody left to pay by MoMo in this week.${A.left.length ? " Still to pay another way: "+A.left.map(x => esc(x.worker)+" "+ghs(x.amount)).join(", ")+"." : ""}</span></div>`;
+  const A = affinityRows(W, ws), mach = W.machineTotal && !W.pay.paid?.machines, last = affinityLastBulk(ws);
+  // The last "Mark all paid", with its Undo (a second tap, like the overtime for all).
+  const undo = !last ? "" : `<p class="calc">${last.n} marked paid by MoMo in one go, ${dayLabel(ymd(new Date(last.at))).slice(0,3)} ${hm(new Date(last.at))}.
+    <button class="linkbtn inline" data-act="affunpaid">${S.confirmAffUnpaid === ws ? "Tap again: mark "+(last.n === 1 ? "them" : "all "+last.n)+" unpaid" : last.n === 1 ? "Undo" : "Undo all "+last.n}</button></p>`;
+  if (!A.rows.length) return `<div class="exportbox affbox"><span class="calc">Nobody left to pay by MoMo in this week.${A.left.length ? " Still to pay another way: "+A.left.map(x => esc(x.worker)+" "+ghs(x.amount)).join(", ")+"." : ""}</span>${undo}</div>`;
+  const armed = S.confirmAffPaid === ws;
   const spaced = n => n.replace(/^(\d{3})(\d{3})(\d{4})$/, "$1 $2 $3");
   return `<div class="exportbox affbox">
     <span class="calc">The bank file for Affinity's bulk transfer: <b>${A.rows.length} MoMo ${A.rows.length === 1 ? "payment" : "payments"}, ${ghs(A.total)}</b>${A.combined.length ? " for "+A.workers+" workers" : ""}, everyone still to pay this week who has a MoMo number. That's their pay, ${ghs(A.payTotal)}, plus ${ghs(A.chargeTotal)} MoMo charges: ${Math.round(MOMO_CHARGE.rate*100)}% of each payment, at most ${ghs(MOMO_CHARGE.max).replace(/\.00$/, "")}.</span>
@@ -1888,8 +1906,51 @@ function affinityBoxHtml(W, ws){
     ${mach ? `<p class="calc">The steel machines (${ghs(W.machineTotal)}) aren't in it.</p>` : ""}
     ${A.flags.length ? `<p class="calc"><span class="pill late">Look before you approve</span> ${A.flags.map(esc).join(". ")}.</p>` : ""}
     ${A.unchecked ? `<p class="calc">${A.unchecked} of the ${A.rows.length} MoMo names aren't checked yet: compare them with the names Affinity shows.</p>` : ""}
-    <div class="paybar"><button data-act="affinity" ${S.affExporting ? "disabled" : ""}>${S.affExporting ? "Making the file…" : "Download the file"}</button></div>
+    <div class="paybar"><button data-act="affinity" ${S.affExporting ? "disabled" : ""}>${S.affExporting ? "Making the file…" : "Download the file"}</button>
+      <button data-act="affpaid" class="${armed ? "armed" : ""}">${armed ? "Tap again: mark "+A.workers+" paid" : "Mark "+(A.workers === 1 ? "" : "all ")+A.workers+" paid"}</button></div>
+    <p class="calc">${armed ? `Tap again to mark the ${A.workers === 1 ? "worker" : A.workers+" workers"} in the file paid by MoMo, each for their own pay: ${ghs(A.payTotal)}. With the MoMo charges that's the file's ${ghs(A.total)}: check it's what Affinity sent.`
+      : "Once Affinity has sent the money, mark everyone in the file paid by MoMo here in one go."}</p>
+    ${undo}
   </div>`;
+}
+/** The last "Mark all paid" from the Affinity box in a pay week (the payments it saved share their time): for its Undo. */
+function affinityLastBulk(ws){
+  const list = Object.entries(S.pays[ws]?.paid || {}).filter(([, p]) => p && p.via === "affinity");
+  if (!list.length) return null;
+  const at = list.map(([, p]) => String(p.at)).sort().pop(), ids = list.filter(([, p]) => String(p.at) === at).map(([id]) => id);
+  return {at, ids, n:ids.length};
+}
+/**
+ * After the bulk transfer (12 Dec 2026: "now i'm doing bulk payments i need to be able to mark everyone as paid in
+ * bulk"): everyone in the Affinity file marked paid by MoMo, each for their own pay as Payday has it (the MoMo charges
+ * aren't wages), with the number it went to as the reference. One save for them all; each one's own Undo still works.
+ */
+function affinityPaid(ws){
+  const W = weekData(ws), A = affinityRows(W, ws), at = new Date().toISOString(), paid = {};
+  for (const x of A.rows) x.workers.forEach((y, k) => {
+    const row = W.rows.find(r => r.w.id === y.id); if (!row || row.paid || !(row.net > 0)) return;
+    const {rec} = payRecord(row, r2(row.net), "momo");
+    // The payment's MoMo charge is kept on its first worker's record: sent on top of the pay, so not wages.
+    paid[y.id] = {...rec, at, ref:x.account, via:"affinity", ...(k === 0 && x.charge ? {charge:x.charge} : {})};
+  });
+  S.confirmAffPaid = null;
+  const n = Object.keys(paid).length; if (!n) return render();
+  const patch = {paid};
+  S.pays[ws] = deepMerge({weekStart:ws, ...(S.pays[ws]||{})}, patch);
+  render();
+  writeDoc("payments/"+ws, patch, {weekStart:ws});
+  toast("Marked "+n+" paid by MoMo: "+ghs(Object.values(paid).reduce((s, p) => s + p.amount, 0)));
+}
+/** Undo the last "Mark all paid": those payments taken off again (as each one's own Undo does). */
+function affinityUnpaid(ws){
+  const last = affinityLastBulk(ws);
+  S.confirmAffUnpaid = null;
+  if (!last) return render();
+  const patch = {paid:Object.fromEntries(last.ids.map(id => [id, null]))};
+  S.pays[ws] = deepMerge({...(S.pays[ws]||{})}, patch);
+  render();
+  writeDoc("payments/"+ws, patch, {weekStart:ws});
+  toast("Undone: "+last.n+" marked unpaid again");
 }
 async function affinityFile(){
   if (S.affExporting) return;
