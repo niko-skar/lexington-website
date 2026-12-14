@@ -29,6 +29,8 @@ export function templateWords(first: string): string {
 export function greetingName(name: string | null | undefined): string {
   const word = (name ?? "").trim().split(/\s+/)[0] ?? "";
   if (!/^[\p{L}][\p{L}'’-]{1,29}$/u.test(word)) return "there";
+  // Two capitals are initials ("GK"), kept as they are written (14 Dec 2026: "Hi Gk" read like a typo).
+  if (/^\p{Lu}{2}$/u.test(word)) return word;
   return word
     .split("-")
     .map((part) => (part ? part[0].toLocaleUpperCase("en") + part.slice(1).toLocaleLowerCase("en") : part))
