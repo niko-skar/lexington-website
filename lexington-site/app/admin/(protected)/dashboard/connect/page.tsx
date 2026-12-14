@@ -2,6 +2,7 @@ import Link from "next/link";
 import { randomBytes } from "node:crypto";
 import type { ReactNode } from "react";
 
+import { ConnectOwnWhatsApp, FinishOwnWhatsApp } from "@/components/dashboard/ConnectOwnWhatsApp";
 import { ConnectPageButton } from "@/components/dashboard/ConnectPageButton";
 import { CopyButton } from "@/components/dashboard/CopyButton";
 import styles from "@/components/dashboard/Dashboard.module.css";
@@ -10,6 +11,7 @@ import { RegisterWhatsAppForm } from "@/components/dashboard/RegisterWhatsAppFor
 import { TestClaudeButton } from "@/components/dashboard/TestClaudeButton";
 import { TestWhatsAppButton } from "@/components/dashboard/TestWhatsAppButton";
 import { setChatPausedAction } from "@/lib/actions/chat";
+import { setOwnNumberAssistantAction } from "@/lib/actions/whatsappLines";
 import { claudeConfigured } from "@/lib/ai/claude";
 import { pilotSettings, readPilotRun } from "@/lib/agents/adsPilot";
 import { chatAgentOn, chatSummary, readChatSwitch } from "@/lib/agents/chat";
@@ -18,6 +20,8 @@ import { autoReplyMode } from "@/lib/agents/leadReply";
 import { metaLeadsConfigured, readMetaLeadsState } from "@/lib/agents/metaLeads";
 import { firstWhatsAppOn, whatsAppConfigured, whatsAppKeyScopes, whatsAppNumberInfo } from "@/lib/agents/whatsapp";
 import { DEFAULT_TEMPLATE } from "@/lib/agents/whatsappCore";
+import { readLines } from "@/lib/agents/whatsappLines";
+import { CONNECT_APP_ID, CONNECT_CONFIG_ID, historyDone, lineWords } from "@/lib/agents/whatsappLinesCore";
 import { META_PIXEL_ID, capiKey, readMetaCapiState } from "@/lib/meta/conversions";
 import { GOOGLE_SCRIPT_VERSION, googleAdsScript } from "@/lib/ads/google";
 import { readGoogleReport } from "@/lib/ads/googleStore";
@@ -104,6 +108,9 @@ export default async function ConnectPage() {
         .map((s) => (waKey.wabas[s] ? `${s} (WhatsApp accounts: ${waKey.wabas[s].join(", ") || "none"})` : s))
         .join("; ") || "nothing on WhatsApp"
     : null;
+  // Numbers connected through Meta's sign-up window (his own, in the WhatsApp Business app): unreadable = none shown.
+  const own = await readLines(true).catch(() => ({ lines: [], pending: null }));
+  const graphVersion = /^v\d+\.\d+$/.test(process.env.META_GRAPH_VERSION ?? "") ? (process.env.META_GRAPH_VERSION as string) : "v23.0";
   // Shown even once it is set: the same value goes into Facebook's webhook settings afterwards.
   const verifyToken = process.env.META_WEBHOOK_VERIFY_TOKEN?.trim() || null;
   const sampleVerify = verifyToken ? null : randomBytes(18).toString("base64url");
@@ -347,6 +354,59 @@ export default async function ConnectPage() {
             <TestWhatsAppButton />
           </>
         )}
+      </Section>
+
+      <Section title="WhatsApp: your own number, on your phone and on the assistant" done={own.lines.some((l) => !l.disconnectedAt)}>
+        <p>
+          Your own number can stay in the WhatsApp Business app on your phone and be on the assistant as well. You keep answering in
+          the app as now; the assistant answers only new people asking about the homes, from your number. It never writes to your
+          contacts, anyone you have chatted with in the last six months, anyone you message first, workers, suppliers, buyers or
+          people in advanced talks with you, and it goes quiet in a chat for 12 hours when you write there yourself.
+        </p>
+        <ol className={styles.steplist}>
+          <li>
+            First switch off Meta&rsquo;s own AI for the number (in the WhatsApp Business app: <strong>Business tools</strong>,{" "}
+            <strong>Meta Business Agent</strong>), or people get two answers.
+          </li>
+          <li>
+            Press <strong>Connect your WhatsApp Business app</strong>, sign in to Facebook, choose <strong>The Lexington Apartments</strong>,
+            type your number and follow the steps: WhatsApp on your phone asks you to confirm. Say yes to sharing your chat history:
+            the website keeps only a private mark of each number, never the messages.
+          </li>
+          <li>
+            Keep WhatsApp open on your phone for a few minutes while your contacts and chats come over. Meta logs out the
+            number&rsquo;s linked devices once (WhatsApp Web works again after; the Windows WhatsApp app doesn&rsquo;t work with it).
+            Broadcast lists become read-only, and disappearing messages, view once and live location switch off.
+          </li>
+          <li>When all the chats have arrived, switch the assistant on for the number below.</li>
+        </ol>
+        {own.lines.map((line) => (
+          <div key={line._key} style={{ marginTop: 12 }}>
+            <p>
+              <strong>{line.display}</strong>
+              {line.name ? ` (${line.name})` : ""}: {lineWords(line)}
+              {line.problem && !line.disconnectedAt ? ` ${line.problem}` : ""}
+            </p>
+            {!line.disconnectedAt && (
+              <form action={setOwnNumberAssistantAction} style={{ marginTop: 6 }}>
+                <input type="hidden" name="phoneId" value={line.phoneId} />
+                <input type="hidden" name="on" value={line.assistant ? "0" : "1"} />
+                <PendingButton
+                  label={line.assistant ? "Switch the assistant off here" : historyDone(line) ? "Switch the assistant on here" : "Switch it on anyway (chats still arriving)"}
+                  pendingLabel="Saving…"
+                  primary={!line.assistant && historyDone(line)}
+                />
+              </form>
+            )}
+          </div>
+        ))}
+        {own.pending && (
+          <>
+            <p style={{ marginTop: 12 }}>Connected at Meta on {formatWhen(own.pending.at)}, not set up yet: {own.pending.problem}</p>
+            <FinishOwnWhatsApp wabaId={own.pending.wabaId} />
+          </>
+        )}
+        <ConnectOwnWhatsApp appId={process.env.WA_CONNECT_APP_ID?.trim() || CONNECT_APP_ID} configId={process.env.WA_CONNECT_CONFIG_ID?.trim() || CONNECT_CONFIG_ID} version={graphVersion} another={own.lines.some((l) => !l.disconnectedAt)} />
       </Section>
 
       <Section title="Meta ads (Facebook and Instagram)" done={metaDone}>

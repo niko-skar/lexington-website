@@ -19,6 +19,7 @@ import {
   AGENT_METADATA,
   CHANNEL_NAMES,
   CHAT_SCHEMA,
+  CHAT_SCHEMA_OWN_NUMBER,
   CHAT_SYSTEM,
   FOLLOW_UP_BEFORE_HOURS,
   HANDOVER_WORDS,
@@ -53,10 +54,13 @@ import {
   type HandoverTopic,
 } from "./chatCore";
 import { factCheck } from "./factcheck";
+import { graphBase } from "./graph";
 import { loadFactPack } from "./facts";
 import { factPackText, type UnitFact } from "./factsCore";
 import { pageAccess } from "./metaLeads";
 import { replyWindowOpen } from "./whatsappCore";
+import { addKnown, isKnown, knownOnRecords, lineFor } from "./whatsappLines";
+import type { WhatsAppLine } from "./whatsappLinesCore";
 
 /**
  * THE CHAT AGENT (Niko, 23 Oct 2026: "get the ai agents to respond to my facebook and whatsapp
@@ -109,28 +113,24 @@ export function signatureValid(raw: string, header: string | null, secret: strin
 
 // ---- sending ------------------------------------------------------------------------------------
 
-export function graphBase(): string {
-  const version = /^v\d+\.\d+$/.test(process.env.META_GRAPH_VERSION ?? "") ? process.env.META_GRAPH_VERSION : "v23.0";
-  const base =
-    process.env.VERCEL_ENV !== "production" && process.env.META_GRAPH_BASE
-      ? process.env.META_GRAPH_BASE.replace(/\/+$/, "")
-      : "https://graph.facebook.com";
-  return `${base}/${version}`;
-}
+// The Graph API's address lives in ./graph (whatsappLines.ts uses it too); whatsapp.ts still takes it from here.
+export { graphBase };
 
 /** Words, or a residence card's picture (by its address on the website). */
 type Outgoing = { text: string } | { image: string };
 
 /**
  * Sends one message on the chat's channel and returns its id. Throws in Meta's words. `tag`: a Messenger message that
- * isn't an answer (the site-visit reminder, an update to an event they booked).
+ * isn't an answer (the site-visit reminder, an update to an event they booked). A WhatsApp chat goes from the number
+ * they last wrote to (14 Dec 2026: The Lexington's own number, or Niko's own number once it is connected too), else
+ * from The Lexington's (WHATSAPP_PHONE_NUMBER_ID).
  */
 async function send(thread: ChatThread, outgoing: Outgoing, tag?: "CONFIRMED_EVENT_UPDATE"): Promise<string> {
   let url: string;
   let token: string;
   let body: Record<string, unknown>;
   if (thread.channel === "whatsapp") {
-    const phoneId = process.env.WHATSAPP_PHONE_NUMBER_ID?.trim();
+    const phoneId = thread.line?.trim() || process.env.WHATSAPP_PHONE_NUMBER_ID?.trim();
     const waToken = process.env.WHATSAPP_TOKEN?.trim();
     if (!phoneId || !waToken) throw new Error("WhatsApp isn't connected yet (WHATSAPP_PHONE_NUMBER_ID and WHATSAPP_TOKEN).");
     url = `${graphBase()}/${phoneId}/messages`;
@@ -510,12 +510,17 @@ interface Drafted {
   book?: SlotKey | null;
   /** They sell or offer us something (SELLER_REPLY): the chat then goes quiet and their record leaves the pipeline. */
   seller?: boolean;
+  /**
+   * Niko's own number, someone's first message: nothing is sent and he answers it on his phone. "personal": for him,
+   * not about the homes (the chat is then his for good); "unsure": no answer could be written.
+   */
+  leaveToNiko?: "personal" | "unsure";
 }
 
 // Problems another go can fix: too long, or prices in its words that belong on the cards.
 const STYLE_ONLY = /characters \(at most|quotes prices/;
 
-async function draft(thread: ChatThread, nowMs: number): Promise<Drafted> {
+async function draft(thread: ChatThread, nowMs: number, opts: { ownNumber?: boolean } = {}): Promise<Drafted> {
   // The free site-visit hours of the next days: the assistant may offer and book only these.
   const free = await freeVisitSlots(nowMs, 8).catch(() => [] as SlotKey[]);
   const pack = { ...(await loadFactPack()), visits: { free, nowMs } };
@@ -533,9 +538,9 @@ async function draft(thread: ChatThread, nowMs: number): Promise<Drafted> {
     for (let attempt = 0; attempt < 3; attempt += 1) {
       const again = attempt ? `\n\nYOUR LAST DRAFT: ${text}\nTO FIX: ${problems.join(" ")} Write it again: one short sentence or two, the figures left to the cards.` : "";
       const written = await writeWithClaude<ChatOut>({
-        system: CHAT_SYSTEM(thread.channel),
+        system: CHAT_SYSTEM(thread.channel, { ownNumber: opts.ownNumber }),
         content: [{ type: "text", text: chatPrompt(factPackText(pack), thread) + again }],
-        schema: CHAT_SCHEMA,
+        schema: opts.ownNumber ? CHAT_SCHEMA_OWN_NUMBER : CHAT_SCHEMA,
         effort: "low",
         maxTokens: 3000,
         purpose: "chat reply",
@@ -546,6 +551,11 @@ async function draft(thread: ChatThread, nowMs: number): Promise<Drafted> {
       problems = [...chatProblems(text), ...factCheck(text, pack, theirWords)];
       if (!problems.length || !problems.every((p) => STYLE_ONLY.test(p))) break;
     }
+  }
+  // On Niko's own number, before the assistant has said anything: a message for him, or no answer at all, is his.
+  if (opts.ownNumber && !thread.messages.some((m) => m.from === "agent")) {
+    const leave = !out ? "unsure" : out.personal && !out.seller ? "personal" : null;
+    if (leave) return { text: "", cards: [], handover: false, topic: "none", reason: "", out, vat: pack.vat, book: null, leaveToNiko: leave };
   }
   // Someone selling us something: the one fixed answer, nothing else (no homes, no visit, no handover).
   if (out?.seller) return { text: SELLER_REPLY, cards: [], handover: false, topic: "none", reason: "", out, vat: pack.vat, book: null, seller: true };
@@ -630,10 +640,11 @@ async function bookFromChat(thread: ChatThread, d: Drafted): Promise<{ text: str
 }
 
 /** Alerts Niko about a chat (an alert in the site app that buzzes his phone), at most once an hour per chat. */
-async function tellNiko(thread: ChatThread, subject: string, lines: string[], nowMs: number): Promise<boolean> {
+async function tellNiko(thread: ChatThread, subject: string, lines: string[], nowMs: number, own?: WhatsAppLine | null): Promise<boolean> {
   if (thread.notifiedAt && nowMs - Date.parse(thread.notifiedAt) < 3_600_000) return false;
-  const where =
-    thread.channel === "whatsapp"
+  const where = own
+    ? `Answer them in WhatsApp on your phone: they wrote to your own number (${own.display}).`
+    : thread.channel === "whatsapp"
       ? "Answer them in the WhatsApp box on their record (The Lexington's WhatsApp number is on the API, not in a phone app)."
       : "Answer them in Business Suite or the Facebook / Instagram app.";
   return notifyOwner({
@@ -767,9 +778,26 @@ export async function handleChatEvent(ev: ChatEvent, nowMs = Date.now()): Promis
     const id = threadIdFor(ev.channel, ev.senderId);
     const fresh = (): ChatThread => ({ _id: id, _type: "chatThread", channel: ev.channel, senderId: ev.senderId, messages: [] });
 
+    // Niko's own number (also in the WhatsApp Business app on his phone, 14 Dec 2026): the assistant leaves alone
+    // everyone he knows and every chat of his own (lib/agents/whatsappLines.ts). If that can't be checked, the catch
+    // below stops here: never an answer to someone it couldn't check.
+    const line = ev.channel === "whatsapp" && ev.line ? await lineFor(ev.line) : null;
+    const own = line?.app ? line : null;
+    // A chat the assistant is in: it has spoken there, or the person is in Prospects through it.
+    const assistantsChat = async () => {
+      const t = await readThread(id);
+      return Boolean(t && (t.leadId || t.messages.some((m) => m.from === "agent")));
+    };
+
     if (ev.kind === "owner") {
       // The assistant's own messages, and Meta's automatic ones (the lead form's chat starter), aren't Niko taking over.
       if (ev.fromAgent || ev.automated) return;
+      // Niko writing from his phone to someone the assistant isn't talking to: that chat is his for good, and nothing
+      // of it is kept here.
+      if (own && !(await assistantsChat())) {
+        await addKnown([ev.senderId, ev.userId]);
+        return;
+      }
       // The agent's own message can come back before it is saved: give that a moment, then look again.
       await sleep(3000);
       // Whether this really was a message of Niko's (updateThread hands the chat back even when it's left alone, so a
@@ -798,6 +826,21 @@ export async function handleChatEvent(ev: ChatEvent, nowMs = Date.now()): Promis
       return;
     }
 
+    // On Niko's own number, nothing at all while the assistant is off there (or paused), and nothing for anyone he
+    // knows: his contacts, his earlier chats, workers, suppliers, buyers. He answers them on his phone.
+    if (own) {
+      if (!own.assistant || own.disconnectedAt || !chatAgentOn() || (await readChatSwitch()).paused) return;
+      if (await isKnown([ev.senderId, ev.userId])) return;
+      if (!(await assistantsChat())) {
+        const who = await knownOnRecords(ev.senderId);
+        if (who) {
+          await addKnown([ev.senderId, ev.userId]);
+          console.log(`[chat] ${who} wrote to ${own.display}: left to Niko`);
+          return;
+        }
+      }
+    }
+
     // A person's message: keep it (once), with their name when WhatsApp gives it.
     const kept = await updateThread(
       id,
@@ -805,6 +848,8 @@ export async function handleChatEvent(ev: ChatEvent, nowMs = Date.now()): Promis
         if (t.messages.some((m) => m.mid === ev.mid)) return null;
         t.messages = keepLast([...t.messages, { _key: newKey(), from: "them", text: ev.text.slice(0, 2000), at: ev.at, mid: ev.mid }]);
         if (ev.name && !t.name) t.name = ev.name.slice(0, 120);
+        // The answers go from the number they wrote to.
+        if (ev.line) t.line = ev.line;
         if (wantsNoReplies(ev.text)) t.optedOut = true;
         return t;
       },
@@ -812,15 +857,22 @@ export async function handleChatEvent(ev: ChatEvent, nowMs = Date.now()): Promis
     );
     if (!kept || !kept.messages.some((m) => m.mid === ev.mid)) return;
     let thread: ChatThread = kept;
-    if (!thread.leadId) {
+    // Someone new on Niko's own number joins Prospects only once the assistant has seen it's about the homes (below).
+    const waitForLead = Boolean(own) && !thread.leadId && !thread.messages.some((m) => m.from === "agent");
+    if (!thread.leadId && !waitForLead) {
       const leadId = await ensureLead(thread);
       if (leadId) thread = (await updateThread(id, (t) => ({ ...t, leadId }), fresh)) ?? thread;
     }
-    await leadNote(thread.leadId, `${CHANNEL_NAMES[ev.channel]}, ${thread.name ? firstName(thread.name) : "they"}: ${ev.text}`);
+    if (!waitForLead) await leadNote(thread.leadId, `${CHANNEL_NAMES[ev.channel]}, ${thread.name ? firstName(thread.name) : "they"}: ${ev.text}`);
 
     const paused = !chatAgentOn() || (await readChatSwitch()).paused;
     const quiet = paused ? "The chat agent is paused." : quietReason(thread, nowMs);
     if (quiet) {
+      // His own number: he sees every message on his phone, so no alert; and someone new isn't kept.
+      if (own) {
+        if (waitForLead) await forgetThread(id);
+        return;
+      }
       // Waiting for Niko: make sure he knows there's more. That includes a chat he wrote in himself: the assistant then
       // stays out of it for hours, and an answer to him must not wait unseen in Business Suite (30 Nov 2026).
       const his = Boolean(thread.ownerActiveUntil && Date.parse(thread.ownerActiveUntil) > nowMs);
@@ -846,13 +898,34 @@ export async function handleChatEvent(ev: ChatEvent, nowMs = Date.now()): Promis
     );
     if (!locked) return;
 
+    let forgotten = false;
     try {
       for (let round = 0; round < 3; round += 1) {
         const current: ChatThread = (await readThread(id)) ?? thread;
         // Only "ok", "thanks", "bye" or a sticker after words of ours that asked nothing: no answer (2 Dec 2026).
         if (nothingToAnswer(current)) break;
         const seen = current.messages.length;
-        const drafted = await draft(current, Date.now());
+        const drafted = await draft(current, Date.now(), { ownNumber: Boolean(own) });
+        // Niko's own number: a first message that is for him (or that couldn't be answered) is his. Nothing is sent
+        // and nothing of it is kept; one for him personally makes the chat his for good.
+        if (drafted.leaveToNiko) {
+          if (drafted.leaveToNiko === "personal") await addKnown([current.senderId, ev.userId]);
+          else console.error(`[chat] no answer could be written to someone new on ${own?.display ?? "his number"}: left to Niko`);
+          if (!current.leadId) {
+            await forgetThread(id);
+            forgotten = true;
+          }
+          break;
+        }
+        // Someone new on his own number asking about the homes: now they join Prospects, with what they wrote.
+        if (waitForLead && !current.leadId) {
+          const leadId = await ensureLead(current);
+          if (leadId) {
+            thread = (await updateThread(id, (t) => ({ ...t, leadId }), fresh)) ?? { ...current, leadId };
+            for (const m of current.messages.filter((x) => x.from === "them"))
+              await leadNote(leadId, `${CHANNEL_NAMES[current.channel]}, ${current.name ? firstName(current.name) : "they"}: ${m.text}`);
+          }
+        }
         const booking = drafted.book ? await bookFromChat(current, drafted) : null;
         const d: Drafted = booking
           ? {
@@ -916,7 +989,8 @@ export async function handleChatEvent(ev: ChatEvent, nowMs = Date.now()): Promis
             thread,
             `${CHANNEL_NAMES[current.channel]}: ${name} ${sendError ? "needs an answer (the assistant's couldn't be sent)" : why}`,
             [`They wrote: "${lastTheirs}"`, ...(mid ? [`The assistant answered: "${d.text}"`] : [`Not answered: ${sendError}`])],
-            Date.now()
+            Date.now(),
+            own
           );
           if (sent) await updateThread(id, (t) => ({ ...t, notifiedAt: new Date().toISOString() }), fresh);
           break;
@@ -927,11 +1001,18 @@ export async function handleChatEvent(ev: ChatEvent, nowMs = Date.now()): Promis
         if (!newer) break;
       }
     } finally {
-      await updateThread(id, (t) => ({ ...t, lockedUntil: null }), fresh).catch(() => undefined);
+      if (!forgotten) await updateThread(id, (t) => ({ ...t, lockedUntil: null }), fresh).catch(() => undefined);
     }
   } catch (error) {
     console.error("[chat] the message couldn't be handled:", error instanceof Error ? error.message : error);
   }
+}
+
+/** A chat on Niko's own number that turned out to be his (not about the homes): nothing of it stays here. */
+async function forgetThread(id: string): Promise<void> {
+  await getBuyersClient()
+    .delete(id)
+    .catch((error: unknown) => console.error("[chat] a chat for Niko couldn't be removed:", error instanceof Error ? error.message : error));
 }
 
 // ---- one follow-up when a chat goes quiet (the rules are in chatCore.ts) ------------------------------------

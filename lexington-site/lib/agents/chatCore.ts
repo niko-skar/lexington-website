@@ -47,6 +47,11 @@ export interface ChatThread {
   channel: ChatChannel;
   /** Who it is on that channel: a Messenger or Instagram id, or a WhatsApp number. */
   senderId: string;
+  /**
+   * WhatsApp: the number of ours they last wrote to (Meta's id for it), which the answers go from. Not set on chats
+   * from before 14 Dec 2026: those go from The Lexington's number (WHATSAPP_PHONE_NUMBER_ID).
+   */
+  line?: string | null;
   name?: string | null;
   leadId?: string | null;
   messages: ChatMessage[];
@@ -294,7 +299,7 @@ export const HANDOVER_WORDS: Record<Exclude<HandoverTopic, "none">, string> = {
   unknown: "asked something the website doesn't answer",
 };
 
-export const CHAT_SYSTEM = (channel: ChatChannel) => `You answer messages people send to The Lexington, a residential building under construction in Shiashie, East Legon, Accra, Ghana, on ${CHANNEL_NAMES[channel]}. You are The Lexington's assistant; the sales team sees every message and can step in.
+export const CHAT_SYSTEM = (channel: ChatChannel, opts: { ownNumber?: boolean } = {}) => `You answer messages people send to The Lexington, a residential building under construction in Shiashie, East Legon, Accra, Ghana, on ${CHANNEL_NAMES[channel]}. You are The Lexington's assistant; the sales team sees every message and can step in.
 
 HOW YOU WRITE: like someone on the sales team texting a buyer from their phone. People stop answering long messages, above all from an assistant.
 - Short: usually one sentence, two at most, under 160 characters. Never a paragraph, never a list.
@@ -351,7 +356,20 @@ ALSO
 - seller: true only for someone selling or offering us something (see SELLERS AND SUPPLIERS), else false.
 - name, email, phone, interest, budget: what they have told you so far in this chat (empty when not said). interest is the unit type or unit they want.
 - topic: what kind of question needs the team: viewing, payment, price, legal, complaint, person, unknown, or none. A visit you booked yourself is "none".
-- visit_time: the free time you booked, as "YYYY-MM-DD HH:00", or "".`;
+- visit_time: the free time you booked, as "YYYY-MM-DD HH:00", or "".${opts.ownNumber ? OWN_NUMBER_RULES : ""}`;
+
+/**
+ * On Niko's own WhatsApp number (the WhatsApp Business app on his phone, connected too since 14 Dec 2026): people who
+ * know him write there as well. The code already leaves alone his contacts, his earlier chats, workers, suppliers and
+ * buyers (lib/agents/whatsappLines.ts); this is for anyone else whose first message isn't about the homes.
+ */
+const OWN_NUMBER_RULES = `
+
+THIS IS NIKO'S OWN WHATSAPP NUMBER (the WhatsApp Business app on his phone: he sees every message and may answer himself)
+- People who know him write to this number too. Before you answer someone's first message, decide whether they are asking about buying or renting a home at The Lexington (an estate agent with buyers counts), or selling to us (SELLERS AND SUPPLIERS).
+- If neither, personal is true and nothing is sent: a personal message, family or a friend, a worker, contractor or supplier about the building work, a buyer or tenant about their own home, a bank or an office, a wrong number. Niko answers those himself. Then reply is "", cards empty, handover false, topic "none", temperature "cold".
+- When you can't tell (only "Hi", "Hello" or a greeting), personal is false: answer as usual and ask how you can help with The Lexington.
+- personal is false for anyone asking about the homes, prices, the site, a visit or paying.`;
 
 export const CHAT_SCHEMA = {
   type: "object",
@@ -374,6 +392,13 @@ export const CHAT_SCHEMA = {
   additionalProperties: false,
 } as const;
 
+/** The same, on Niko's own WhatsApp number: also whether the message is for him rather than about the homes. */
+export const CHAT_SCHEMA_OWN_NUMBER = {
+  ...CHAT_SCHEMA,
+  properties: { ...CHAT_SCHEMA.properties, personal: { type: "boolean" } },
+  required: [...CHAT_SCHEMA.required, "personal"],
+} as const;
+
 export interface ChatOut {
   reply: string;
   /** Unit numbers to send as cards after the reply (checked against the available units). */
@@ -391,6 +416,8 @@ export interface ChatOut {
   visit_time: string;
   /** They sell or offer us something: the fixed answer (SELLER_REPLY) goes instead, and the chat goes quiet. */
   seller?: boolean;
+  /** On Niko's own number only: a first message for him, not about the homes. Nothing is sent; he answers it himself. */
+  personal?: boolean;
 }
 
 /** The conversation for Claude: the facts, then the last messages, oldest first. */
@@ -448,7 +475,19 @@ export function holdingMessage(name?: string | null): string {
 
 /** A message from someone, or one Niko sent himself (from Business Suite, Messenger, Instagram or the WhatsApp Business app). */
 export type ChatEvent =
-  | { kind: "incoming"; channel: ChatChannel; senderId: string; text: string; mid: string; at: string; name?: string }
+  | {
+      kind: "incoming";
+      channel: ChatChannel;
+      senderId: string;
+      text: string;
+      mid: string;
+      at: string;
+      name?: string;
+      /** WhatsApp: which of our numbers it came to (Meta's id for the number), so the answer goes from the same one. */
+      line?: string;
+      /** WhatsApp: their WhatsApp user id, when Meta gives one (beside or instead of the number). */
+      userId?: string;
+    }
   | {
       kind: "owner";
       channel: ChatChannel;
@@ -459,6 +498,9 @@ export type ChatEvent =
       fromAgent: boolean;
       /** Sent by Meta for the Page, not typed by Niko: the lead form's automatic chat starter (a template). */
       automated?: boolean;
+      /** WhatsApp: which of our numbers he wrote from (in the WhatsApp Business app on his phone). */
+      line?: string;
+      userId?: string;
     }
   | {
       /** A comment under one of the Page's posts or adverts (30 Nov 2026): answered by a private message in Messenger. */
@@ -561,10 +603,14 @@ export function parseWebhook(body: unknown, appId?: string): ChatEvent[] {
     for (const entry of b.entry) {
       for (const change of entry.changes ?? []) {
         const value = change.value ?? {};
+        // Which of our numbers it is (14 Dec 2026: there can be more than one), so answers go from the same one.
+        const lineId = String((value.metadata as { phone_number_id?: unknown } | undefined)?.phone_number_id ?? "").trim();
+        const line = /^\d+$/.test(lineId) ? { line: lineId } : {};
         if (change.field === "messages") {
-          const contacts = (value.contacts as Array<{ wa_id?: string; profile?: { name?: string } }> | undefined) ?? [];
+          const contacts = (value.contacts as Array<{ wa_id?: string; user_id?: string; profile?: { name?: string } }> | undefined) ?? [];
           type WaMessage = {
             from?: string;
+            from_user_id?: string;
             id?: string;
             timestamp?: string;
             type?: string;
@@ -572,19 +618,46 @@ export function parseWebhook(body: unknown, appId?: string): ChatEvent[] {
             // A tap on a template's quick-reply button, or on an interactive message's button or list row.
             button?: { text?: string };
             interactive?: { button_reply?: { title?: string }; list_reply?: { title?: string } };
+            errors?: Array<{ code?: number | string }>;
           };
           for (const m of (value.messages as WaMessage[] | undefined) ?? []) {
             if (!m.from || !m.id) continue;
+            // A message Meta held back (131060, a first message on a number that is also in a phone's WhatsApp Business
+            // app): there are no words to answer; lib/agents/whatsappLinesCore.ts tells Niko instead.
+            if (m.type === "unsupported" && m.errors?.some((e) => Number(e.code) === 131060)) continue;
             const tapped = m.button?.text ?? m.interactive?.button_reply?.title ?? m.interactive?.list_reply?.title ?? "";
             const text = (m.text?.body ?? "").trim() || tapped.trim() || `[${m.type ?? "message"}]`;
-            const name = contacts.find((c) => c.wa_id === m.from)?.profile?.name;
-            out.push({ kind: "incoming", channel: "whatsapp", senderId: m.from, text, mid: m.id, at: new Date(Number(m.timestamp ?? 0) * 1000 || Date.now()).toISOString(), ...(name && { name }) });
+            const contact = contacts.find((c) => c.wa_id === m.from);
+            const name = contact?.profile?.name;
+            const userId = m.from_user_id ?? contact?.user_id;
+            out.push({
+              kind: "incoming",
+              channel: "whatsapp",
+              senderId: m.from,
+              text,
+              mid: m.id,
+              at: new Date(Number(m.timestamp ?? 0) * 1000 || Date.now()).toISOString(),
+              ...(name && { name }),
+              ...line,
+              ...(userId && { userId }),
+            });
           }
         } else if (change.field === "smb_message_echoes") {
           // Sent from the WhatsApp Business app on Niko's phone (messages the agent sends don't come back here).
-          for (const m of (value.message_echoes as Array<{ to?: string; id?: string; timestamp?: string; type?: string; text?: { body?: string } }> | undefined) ?? []) {
+          type Echo = { to?: string; to_user_id?: string; id?: string; timestamp?: string; type?: string; text?: { body?: string } };
+          for (const m of (value.message_echoes as Echo[] | undefined) ?? []) {
             if (!m.to || !m.id) continue;
-            out.push({ kind: "owner", channel: "whatsapp", senderId: m.to, text: (m.text?.body ?? "").trim() || `[${m.type ?? "message"}]`, mid: m.id, at: new Date(Number(m.timestamp ?? 0) * 1000 || Date.now()).toISOString(), fromAgent: false });
+            out.push({
+              kind: "owner",
+              channel: "whatsapp",
+              senderId: m.to,
+              text: (m.text?.body ?? "").trim() || `[${m.type ?? "message"}]`,
+              mid: m.id,
+              at: new Date(Number(m.timestamp ?? 0) * 1000 || Date.now()).toISOString(),
+              fromAgent: false,
+              ...line,
+              ...(m.to_user_id && { userId: m.to_user_id }),
+            });
           }
         }
       }
