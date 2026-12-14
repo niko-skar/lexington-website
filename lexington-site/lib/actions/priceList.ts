@@ -1,19 +1,16 @@
 "use server";
 
 import { headers } from "next/headers";
-import { Resend } from "resend";
 
 import { notifyOwner } from "@/lib/alerts/notify";
 import { firstName } from "@/lib/crm";
 import { savePriceListLead } from "@/lib/crmIntake";
-import { priceListEmail } from "@/lib/email/templates";
-import { formatUSD, whatsappNumberOf, whatsappUrl } from "@/lib/format";
+import { whatsappUrl } from "@/lib/format";
 import { parsePriceListContact } from "@/lib/priceList/contact";
-import { PRICE_LIST_PATH, priceListFileName, type PriceListData } from "@/lib/priceList/data";
+import { PRICE_LIST_PATH } from "@/lib/priceList/data";
+import { emailPriceList, makePriceList } from "@/lib/priceList/send";
 import { newMetaEvent, reportToMeta } from "@/lib/meta/conversions";
 import type { MetaWebsiteEvent } from "@/lib/meta/conversionsCore";
-import { loadPriceList } from "@/lib/priceList/load";
-import { buildPriceListPdf } from "@/lib/priceList/pdf";
 import { allow, connectionKey } from "@/lib/reservation/limit";
 import { client } from "@/lib/sanity/client";
 import { siteSettingsQuery } from "@/lib/sanity/queries";
@@ -40,7 +37,6 @@ export interface PriceListFormState {
 
 // A name and one more box take longer than this.
 const MIN_FILL_MS = 2500;
-const FROM = "The Lexington <sales@lexington.com.gh>";
 
 const text = (formData: FormData, name: string, max: number) => String(formData.get(name) ?? "").trim().slice(0, max);
 
@@ -82,51 +78,11 @@ export async function requestPriceList(_prev: PriceListFormState, formData: Form
   const email = contact.kind === "email" ? contact.email : "";
   const phone = contact.kind === "whatsapp" ? contact.phone : "";
 
-  const [settings, made] = await Promise.all([
-    client.fetch<SiteSettings>(siteSettingsQuery),
-    (async () => {
-      try {
-        const data = await loadPriceList();
-        return { data, pdf: await buildPriceListPdf(data) };
-      } catch (error) {
-        console.error("[price list] could not be made:", error instanceof Error ? error.message : error);
-        return null;
-      }
-    })(),
-  ]);
+  const [settings, made] = await Promise.all([client.fetch<SiteSettings>(siteSettingsQuery), makePriceList()]);
   const link = `${SITE_URL}${PRICE_LIST_PATH}`;
 
-  // 1) The email, with the PDF.
-  let emailed = false;
-  if (email && made) {
-    const apiKey = process.env.RESEND_API_KEY;
-    if (!apiKey) console.error("RESEND_API_KEY is not set: the price list can't be emailed.");
-    else {
-      try {
-        const mail = priceListEmail({
-          name,
-          kinds: kindsAtAGlance(made.data),
-          offerLine: made.data.offer ? `${made.data.offer.headline}: ${made.data.offer.detail}` : "",
-          vatOn: made.data.vatOn,
-          links: { residences: made.data.links.residences, visit: made.data.links.visit },
-          whatsappHref: whatsappUrl(whatsappNumberOf(settings), `Hi, I'm ${first}. I've just received your price list.`),
-          siteSettings: settings,
-        });
-        const result = await new Resend(apiKey).emails.send({
-          from: FROM,
-          to: email,
-          replyTo: settings.contactEmail,
-          subject: mail.subject,
-          html: mail.html,
-          attachments: [{ filename: priceListFileName(made.data.issuedOn), content: Buffer.from(made.pdf).toString("base64") }],
-        });
-        if (result.error) console.error("[price list] Resend refused the email:", result.error);
-        else emailed = true;
-      } catch (error) {
-        console.error("[price list] the email could not be sent:", error instanceof Error ? error.message : error);
-      }
-    }
-  }
+  // 1) The email, with the PDF (lib/priceList/send.ts, shared with the lead forms' price-list-only budgets).
+  const emailed = Boolean(email && made && (await emailPriceList({ name, email, made, settings })).ok);
 
   // 2) Their record in Prospects, with what happened and the next step.
   const outcome = emailed
@@ -182,11 +138,4 @@ export async function requestPriceList(_prev: PriceListFormState, formData: Form
     firstName: first,
     meta,
   };
-}
-
-/** Each kind of home in a line for the email: "Studios", "from $76,800", "9 available". */
-function kindsAtAGlance(data: PriceListData) {
-  return data.kinds
-    .filter((k) => k.available > 0)
-    .map((k) => ({ label: k.label, from: k.from !== null ? `from ${formatUSD(k.from)}${data.vatSuffix}` : "", available: `${k.available} available` }));
 }

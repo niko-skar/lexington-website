@@ -350,9 +350,15 @@ async function ensureLead(thread: ChatThread): Promise<string | null> {
     const said = thread.messages.filter((m) => m.from === "them").map((m) => formStarterContacts(m.text)).find((c) => c.email || c.phone) ?? { name: "", phone: "", email: "" };
     const phone = thread.channel === "whatsapp" ? `+${thread.senderId}` : said.phone;
     const id = chatLeadId(thread._id);
+    // The ad they came from, as on a lead form entry (metaAdId).
+    const adId = thread.adReferral?.sourceType === "ad" ? thread.adReferral.sourceId : undefined;
     const same = await samePerson(said.email, phone, id);
     if (same) {
-      await buyers.patch(same).setIfMissing({ chatThread: thread._id }).commit().catch(() => undefined);
+      await buyers
+        .patch(same)
+        .setIfMissing({ chatThread: thread._id, ...(adId && { metaAdId: adId }) })
+        .commit()
+        .catch(() => undefined);
       return same;
     }
     const now = new Date().toISOString();
@@ -369,6 +375,7 @@ async function ensureLead(thread: ChatThread): Promise<string | null> {
       tasks: [],
       notes: [{ _key: newKey(), at: now, kind: "system", text: `Started a chat on ${CHANNEL_NAMES[thread.channel]}; The Lexington's assistant answers it.` }],
       chatThread: thread._id,
+      ...(adId && { metaAdId: adId }),
     });
     return doc._id;
   } catch (error) {
@@ -861,6 +868,8 @@ export async function handleChatEvent(ev: ChatEvent, nowMs = Date.now()): Promis
         if (ev.name && !t.name) t.name = ev.name.slice(0, 120);
         // The answers go from the number they wrote to.
         if (ev.line) t.line = ev.line;
+        // The ad they came from, the first time Meta says (which ads bring which chats, 14 Dec 2026).
+        if (ev.referral && !t.adReferral) t.adReferral = ev.referral;
         if (wantsNoReplies(ev.text)) t.optedOut = true;
         return t;
       },

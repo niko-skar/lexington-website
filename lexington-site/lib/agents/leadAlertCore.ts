@@ -65,6 +65,8 @@ export interface LeadAlertInput {
   reply?: { status?: string; sentVia?: string; temperature?: string; temperatureReason?: string } | null;
   /** What happened to the first WhatsApp, when one was tried this run. */
   whatsapp?: "sent" | "failed" | null;
+  /** A budget below every home: emailed the price list and nothing else (lib/agents/leadReply.ts, 14 Dec 2026). */
+  priceListOnly?: { emailed?: boolean } | null;
 }
 
 /** The alert for one new lead: the title and the lines (the phone shows the title and the first three lines). */
@@ -76,14 +78,19 @@ export function leadAlertText(lead: LeadAlertInput): { title: string; lines: str
   const title =
     level === "top" || level === "high"
       ? `💰 ${capital(budget)} budget · ${name}`
-      : budget
-        ? `Facebook lead · ${budget} · ${name}`
-        : `Facebook lead · ${name}`;
+      : lead.priceListOnly
+        ? `Price list only · ${budget || "low budget"} · ${name}`
+        : budget
+          ? `Facebook lead · ${budget} · ${name}`
+          : `Facebook lead · ${name}`;
 
   const wants = [a.type || a.purpose, a.when, a.where ? place(a.where) : ""].filter(Boolean).map(capital).join(" · ");
   const r = lead.reply;
-  const replied =
-    r?.status === "sent" && r.sentVia === "auto-email"
+  const replied = lead.priceListOnly
+    ? lead.priceListOnly.emailed
+      ? "Budget below every home: emailed the price list, nothing else (no WhatsApp, no follow-ups)."
+      : "Budget below every home: the price list email did NOT go out. Send it by hand."
+    : r?.status === "sent" && r.sentVia === "auto-email"
       ? "First reply emailed automatically."
       : r?.status === "draft"
         ? "A suggested first reply is ready: read and send it."
@@ -92,4 +99,18 @@ export function leadAlertText(lead: LeadAlertInput): { title: string; lines: str
   const whatsapp =
     lead.whatsapp === "sent" ? "First WhatsApp sent." : lead.whatsapp === "failed" ? "The first WhatsApp could NOT be sent: see their record." : "";
   return { title, lines: [wants, replied, temperature, whatsapp].filter(Boolean), level };
+}
+
+/**
+ * The budget below which a lead form entry gets the price list and nothing else (Niko, 14 Dec 2026: "make a lower budget
+ * that skips the messages, like 50k to 70k just sends them the price list. to weed out those that always only click the
+ * lowest one"). The form's lowest answer, "$50,000 to $70,000", is below it; "$75,000 to $90,000" is not.
+ */
+export const PRICE_LIST_ONLY_UNDER = 75_000;
+
+/** Their budget answer when even its top is below PRICE_LIST_ONLY_UNDER ("$50,000 to $70,000", "Under $70,000"), else "". Pure. */
+export function priceListOnlyBudget(answers: FormAnswer[] | null | undefined): string {
+  const budget = formAnswersOf(answers).budget;
+  const top = budget ? budgetIn(budget).max : undefined;
+  return top !== undefined && top < PRICE_LIST_ONLY_UNDER ? budget : "";
 }

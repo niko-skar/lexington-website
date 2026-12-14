@@ -69,6 +69,45 @@ export interface ChatThread {
   followedUpAt?: string | null;
   /** When it turned out they sell or offer us something rather than want a home (13 Nov 2026): no more replies. */
   seller?: string | null;
+  /** WhatsApp: the ad (or post) their first message came from, when Meta says (a click-to-WhatsApp ad, 14 Dec 2026). */
+  adReferral?: AdReferral | null;
+}
+
+/**
+ * The ad a WhatsApp chat came from (Niko, 14 Dec 2026: "start saving which ad each WhatsApp chat came from"). Meta puts a
+ * "referral" on the message someone sends after tapping a click-to-WhatsApp ad: the ad's id, its headline, and a click
+ * id that can later tell Meta which chats became buyers (the Conversions API for messaging).
+ */
+export interface AdReferral {
+  /** The ad's id when sourceType is "ad" (a post's id when it is "post"). */
+  sourceId?: string;
+  sourceType?: string;
+  headline?: string;
+  sourceUrl?: string;
+  /** Meta's click id ("ctwa_clid"). */
+  ctwaClid?: string;
+  at: string;
+}
+
+/** What we keep of a WhatsApp message's "referral", or null when there is none. Pure. */
+export function adReferralOf(referral: unknown, at: string): AdReferral | null {
+  if (!referral || typeof referral !== "object") return null;
+  const r = referral as Record<string, unknown>;
+  const clean = (v: unknown, max: number) => (typeof v === "string" && v.trim() ? v.trim().slice(0, max) : "");
+  const sourceId = clean(r.source_id, 40);
+  const sourceType = clean(r.source_type, 20);
+  const headline = clean(r.headline, 200);
+  const sourceUrl = clean(r.source_url, 500);
+  const ctwaClid = clean(r.ctwa_clid, 500);
+  if (!sourceId && !ctwaClid && !sourceUrl) return null;
+  return {
+    ...(sourceId && { sourceId }),
+    ...(sourceType && { sourceType }),
+    ...(headline && { headline }),
+    ...(sourceUrl && { sourceUrl }),
+    ...(ctwaClid && { ctwaClid }),
+    at,
+  };
 }
 
 export const OWNER_QUIET_HOURS = 12;
@@ -558,6 +597,8 @@ export type ChatEvent =
       line?: string;
       /** WhatsApp: their WhatsApp user id, when Meta gives one (beside or instead of the number). */
       userId?: string;
+      /** WhatsApp: the ad they tapped to start writing, when Meta says. */
+      referral?: AdReferral;
     }
   | {
       kind: "owner";
@@ -690,6 +731,8 @@ export function parseWebhook(body: unknown, appId?: string): ChatEvent[] {
             button?: { text?: string };
             interactive?: { button_reply?: { title?: string }; list_reply?: { title?: string } };
             errors?: Array<{ code?: number | string }>;
+            // A tap on a click-to-WhatsApp ad: which ad (adReferralOf).
+            referral?: unknown;
           };
           for (const m of (value.messages as WaMessage[] | undefined) ?? []) {
             if (!m.from || !m.id) continue;
@@ -701,16 +744,19 @@ export function parseWebhook(body: unknown, appId?: string): ChatEvent[] {
             const contact = contacts.find((c) => c.wa_id === m.from);
             const name = contact?.profile?.name;
             const userId = m.from_user_id ?? contact?.user_id;
+            const at = new Date(Number(m.timestamp ?? 0) * 1000 || Date.now()).toISOString();
+            const referral = adReferralOf(m.referral, at);
             out.push({
               kind: "incoming",
               channel: "whatsapp",
               senderId: m.from,
               text,
               mid: m.id,
-              at: new Date(Number(m.timestamp ?? 0) * 1000 || Date.now()).toISOString(),
+              at,
               ...(name && { name }),
               ...line,
               ...(userId && { userId }),
+              ...(referral && { referral }),
             });
           }
         } else if (change.field === "smb_message_echoes") {

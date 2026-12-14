@@ -53,6 +53,8 @@ export interface FirstWhatsAppLead {
   /** Its email reply: written (waiting for Niko), sent (by itself or by him), or put aside. */
   replyDraft?: { status?: string; sentVia?: string } | null;
   whatsappFirst?: { status?: string; attempts?: number } | null;
+  /** A budget below every home: the price list by email and nothing else (14 Dec 2026). */
+  priceListOnly?: { at?: string } | null;
 }
 
 /** How long after the form entry the first WhatsApp may still go (older entries are left to Niko). */
@@ -83,6 +85,8 @@ export function firstWindowStart(nowMs: number, since?: string | null): number {
 export function mayWhatsAppFirst(lead: FirstWhatsAppLead, nowMs: number, fromMs = nowMs - FIRST_WITHIN_HOURS * 3_600_000): boolean {
   if (!lead.metaLeadId || !whatsAppNumber(lead.phone)) return false;
   if (lead.chatThread || lead.metaInboxUrl) return false;
+  // A budget below every home gets the price list and nothing else (Niko, 14 Dec 2026).
+  if (lead.priceListOnly) return false;
   const first = lead.whatsappFirst;
   if (first && !(first.status === "retry" && (first.attempts ?? 0) < MAX_ATTEMPTS)) return false;
   const draft = lead.replyDraft;

@@ -197,10 +197,10 @@ export async function sendFirstWhatsApps(nowMs = Date.now(), max = 5, onlyIds: s
   const found = await buyers.fetch<Candidate[]>(
     `*[_type == "lead" && defined(metaLeadId) && defined(phone) && defined(replyDraft) && !defined(chatThread) && !defined(metaInboxUrl)
        && coalesce(stage, "new") in ["new", "contacted"] && (!defined(whatsappFirst) || whatsappFirst.status == "retry") && _createdAt > $since
-       && count(*[_type == "siteVisit" && leadId == ^._id]) == 0
+       && count(*[_type == "siteVisit" && leadId == ^._id]) == 0 && !defined(priceListOnly)
        && ($ids == null || _id in $ids)]
        | order(_createdAt asc)[0...25]{ _id, _rev, _createdAt, name, phone, metaLeadId, metaInboxUrl, chatThread, stage,
-         "replyDraft": replyDraft{ status, sentVia }, whatsappFirst, formAnswers }`,
+         "replyDraft": replyDraft{ status, sentVia }, whatsappFirst, formAnswers, priceListOnly }`,
     { since, ids: onlyIds }
   );
   const run: FirstWhatsAppRun = { sent: [], failed: [], later: 0 };

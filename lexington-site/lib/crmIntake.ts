@@ -320,7 +320,8 @@ export async function saveMetaLead(input: MetaFormLead): Promise<{ id: string; i
           let next = p
             .append("notes", [entry])
             .set({ replyWanted: true, metaLeadId: input.metaLeadId, formAnswers: answers, ...fromAd })
-            .unset(["replyDraft"]);
+            // A new entry is judged afresh, its budget too (the price list rule, lib/agents/leadReply.ts).
+            .unset(["replyDraft", "priceListOnly"]);
           if (email) next = next.setIfMissing({ email });
           if (phone) next = next.setIfMissing({ phone });
           return existing!.stage === "lost" ? next.set({ stage: "new" }).unset(["lostReason"]) : next;

@@ -11,9 +11,13 @@ import { getBuyersClient } from "@/lib/sanity/buyersClient";
 import { answeredAnotherWay } from "@/lib/crmReplies";
 import { client } from "@/lib/sanity/client";
 import type { Lead, ReplyDraft } from "@/lib/sanity/crmTypes";
+import { emailPriceList, makePriceList } from "@/lib/priceList/send";
+import { siteSettingsQuery } from "@/lib/sanity/queries";
+import type { SiteSettings } from "@/lib/sanity/types";
 
 import { loadFactPack } from "./facts";
 import { factCheck } from "./factcheck";
+import { priceListOnlyBudget, type FormAnswer } from "./leadAlertCore";
 import {
   LEAD_REPLY_SCHEMA,
   LEAD_REPLY_SYSTEM,
@@ -254,6 +258,8 @@ export function autoReplyMode(): AutoReplyMode {
  * needs checking. Never throws.
  */
 export async function respondToNewLead(leadId: string, opts: { message?: string } = {}): Promise<ReplyDraft | null> {
+  // A lead form budget below every home: the price list, and nothing else (below).
+  if (await priceListInstead(leadId)) return null;
   const draft = await draftReply(leadId, opts);
   const mode = autoReplyMode();
   if (!draft || mode === "off") return draft;
@@ -274,6 +280,83 @@ export async function respondToNewLead(leadId: string, opts: { message?: string 
     console.error("[lead responder] automatic reply failed:", error instanceof Error ? error.message : error);
   }
   return draft;
+}
+
+/**
+ * A lead form entry whose budget is below every home ("$50,000 to $70,000": priceListOnlyBudget) gets today's price list
+ * by email, with the PDF, and nothing else: no written reply, no WhatsApp, no follow-up step (Niko, 14 Dec 2026: "make a
+ * lower budget that skips the messages, like 50k to 70k just sends them the price list. to weed out those that always
+ * only click the lowest one"). If they write or call after it, they are answered like anyone else. Only while automatic
+ * replies are on, and only for someone still New or Contacted. True when it took the lead (the email went, or a step to
+ * send it by hand was left); false when the usual reply should be written. Never throws.
+ */
+async function priceListInstead(leadId: string): Promise<boolean> {
+  if (autoReplyMode() === "off") return false;
+  const buyers = getBuyersClient();
+  type Entry = { _rev: string; name: string; email?: string; stage?: string; metaLeadId?: string; formAnswers?: FormAnswer[]; tasks?: Lead["tasks"] };
+  let lead: Entry | null;
+  try {
+    lead = await buyers.fetch<Entry | null>(`*[_type == "lead" && _id == $id][0]{ _rev, name, email, stage, metaLeadId, formAnswers, tasks }`, { id: leadId });
+  } catch (error) {
+    console.error("[lead responder] could not read the prospect for the price list rule:", error instanceof Error ? error.message : error);
+    return false;
+  }
+  const budget = lead?.metaLeadId ? priceListOnlyBudget(lead.formAnswers) : "";
+  const stage = lead?.stage ?? "new";
+  if (!lead || !budget || (stage !== "new" && stage !== "contacted")) return false;
+
+  // Taken first, so no other run can send it twice: from here on this prospect gets no written reply.
+  const at = new Date().toISOString();
+  try {
+    await buyers.patch(leadId).ifRevisionId(lead._rev).set({ replyWanted: false, priceListOnly: { at, budget } }).commit();
+  } catch (error) {
+    // Changed meanwhile (or Sanity is down): nothing was sent; the next run looks again.
+    console.error("[lead responder] price list rule: the prospect changed or could not be saved:", error instanceof Error ? error.message : error);
+    return true;
+  }
+
+  const email = lead.email?.includes("@") ? lead.email.trim() : "";
+  let sent: { ok: true } | { ok: false; error: string };
+  try {
+    const [settings, made] = await Promise.all([client.fetch<SiteSettings>(siteSettingsQuery), makePriceList()]);
+    sent = !email
+      ? { ok: false, error: "no email address on the form" }
+      : !made
+        ? { ok: false, error: "the price list could not be made" }
+        : await emailPriceList({ name: lead.name, email, made, settings });
+  } catch (error) {
+    sent = { ok: false, error: error instanceof Error ? error.message : String(error) };
+  }
+
+  const first = firstName(lead.name);
+  const replySteps = (lead.tasks ?? []).filter((t) => !t.done && /^reply to\b/i.test(t.text));
+  const note = sent.ok
+    ? `Budget "${budget}" is below every home, so they were emailed today's price list (with the PDF) and nothing else: no written reply, no WhatsApp, no follow-ups. If they write back, answer them as usual.`
+    : `Budget "${budget}" is below every home: price list only. The email did NOT go out (${sent.error.slice(0, 160)}): a step to send it by hand was added.`;
+  try {
+    let tx = buyers
+      .transaction()
+      .patch(leadId, (p) => p.setIfMissing({ tasks: [], notes: [] }))
+      .patch(leadId, (p) => {
+        let next = p.set({ priceListOnly: { at, budget, emailed: sent.ok, ...(!sent.ok && { error: sent.error.slice(0, 200) }) } });
+        for (const t of replySteps) next = next.set({ [`tasks[_key=="${t._key}"].done`]: true, [`tasks[_key=="${t._key}"].doneAt`]: at });
+        if (sent.ok && stage === "new") next = next.set({ stage: "contacted" });
+        return next;
+      })
+      // One append per patch: two on the same patch overwrite each other.
+      .patch(leadId, (p) => p.append("notes", [{ _key: newKey(), at, kind: "system", text: note }]));
+    if (sent.ok && stage === "new") {
+      tx = tx.patch(leadId, (p) => p.append("notes", [{ _key: newKey(), at, kind: "stage", text: "Moved: New enquiry → Contacted" }]));
+    }
+    if (!sent.ok) {
+      const step = { _key: newKey(), text: `Email ${first} the price list (it could not go by itself)`, due: todayISO(), waitingOn: "me", done: false, createdAt: at };
+      tx = tx.patch(leadId, (p) => p.append("tasks", [step]));
+    }
+    await tx.commit();
+  } catch (error) {
+    console.error("[lead responder] the price list went, but the prospect could not be updated:", error instanceof Error ? error.message : error);
+  }
+  return true;
 }
 
 /**

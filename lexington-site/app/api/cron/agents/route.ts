@@ -38,8 +38,10 @@ export async function GET(request: Request) {
 
     if (meta?.added.length) {
       const ids = meta.added.map((a) => a.id);
-      const leads = await getBuyersClient().fetch<Array<{ _id: string; name: string; replyDraft?: ReplyDraft; formAnswers?: FormAnswer[] }>>(
-        `*[_type == "lead" && _id in $ids]{ _id, name, replyDraft, formAnswers }`,
+      const leads = await getBuyersClient().fetch<
+        Array<{ _id: string; name: string; replyDraft?: ReplyDraft; formAnswers?: FormAnswer[]; priceListOnly?: { emailed?: boolean } }>
+      >(
+        `*[_type == "lead" && _id in $ids]{ _id, name, replyDraft, formAnswers, priceListOnly }`,
         { ids }
       );
       // One alert (and one buzz) per lead, the budget first in its title: the phone shows it before he opens anything
@@ -50,10 +52,12 @@ export async function GET(request: Request) {
           formAnswers: lead.formAnswers,
           reply: lead.replyDraft,
           whatsapp: whatsapp?.sent.some((s) => s.id === lead._id) ? "sent" : whatsapp?.failed.some((s) => s.id === lead._id) ? "failed" : null,
+          priceListOnly: lead.priceListOnly,
         });
         await notifyOwner({
           kind: "lead",
-          urgent: true,
+          // A budget below every home that got its price list: in the Alerts tab, without a buzz (14 Dec 2026).
+          urgent: !lead.priceListOnly?.emailed,
           title: text.title,
           lines: text.lines,
           links: [{ label: "Open their record", url: `/admin/crm/${lead._id}` }],
