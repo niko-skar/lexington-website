@@ -130,7 +130,8 @@ async function formInputs(): Promise<FormInputs> {
 
 function formInputsFrom(expenses: readonly Expense[], buyers: Pick<BuyersData, "buyers" | "lastRate">): FormInputs {
   return {
-    expenses: expenses.filter((x) => x.kind !== "inflow").map(formExpense),
+    // The MoMo charges sent on top of the wages (Payday) are no one's pay and no supplier's payment: no return has them.
+    expenses: expenses.filter((x) => x.kind !== "inflow" && x.payday?.kind !== "charges").map(formExpense),
     buyers: buyers.buyers.map(
       (b): FormBuyer => ({
         id: b.id,

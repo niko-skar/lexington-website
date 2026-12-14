@@ -573,7 +573,7 @@ export interface PaydayEntryData {
   floor: string;
   /** The workers' tax and SSNIT kept back (from the switch-over), or null. */
   taxKept: number | null;
-  payday: { week: string; kind: "workers" | "machines"; lines: Array<{ id: string; name: string; group: string; amount: number; tax?: number; ssnit?: number; employee?: boolean; at: string; ref: string | null }> };
+  payday: { week: string; kind: "workers" | "machines" | "charges"; lines: Array<{ id: string; name: string; group: string; amount: number; tax?: number; ssnit?: number; employee?: boolean; at: string; ref: string | null }> };
 }
 
 /**

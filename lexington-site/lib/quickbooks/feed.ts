@@ -512,7 +512,7 @@ export function planFor(x: FeedDoc, s: FeedSettings, lists: Lists, conn: QboConn
               return {
                 Amount: l.amount,
                 DetailType: "AccountBasedExpenseLineDetail",
-                Description: clip(`${l.name}: ${paid.kind === "machines" ? "steel machines" : "wages"}, week from ${paid.week}${l.ref ? ` (${l.ref})` : ""}`, 4000),
+                Description: clip(`${l.name}: ${paid.kind === "machines" ? "steel machines" : paid.kind === "charges" ? "MoMo charge on the pay" : "wages"}, week from ${paid.week}${l.ref ? ` (${l.ref})` : ""}`, 4000),
                 AccountBasedExpenseLineDetail: { AccountRef: { value: costAccount }, ...(lc ? { ClassRef: { value: lc } } : {}) },
               };
             })

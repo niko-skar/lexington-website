@@ -1014,7 +1014,7 @@ export function ExpenseForm({
     return (
       <div id="exp-form" className={`${site.card} ${site.cardEditing}`}>
         <h2 className={site.formTitle}>
-          {x.ref ?? ""} · {paid.kind === "machines" ? "steel machines" : "wages"} from Payday
+          {x.ref ?? ""} · {paid.kind === "machines" ? "steel machines" : paid.kind === "charges" ? "MoMo charges" : "wages"} from Payday
         </h2>
         <p className={site.storeNote}>
           {x.description} · {money(x.amount)} by {x.method}. It follows Payday: change or take back a payment there and this changes too (and QuickBooks with it).

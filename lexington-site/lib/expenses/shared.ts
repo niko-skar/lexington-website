@@ -160,7 +160,8 @@ export interface PaydayLine {
 export interface PaydayInfo {
   /** The pay week's Monday, YYYY-MM-DD. */
   week: string;
-  kind: "workers" | "machines";
+  /** The workers' wages, the steel machines, or the MoMo charges sent on top of the pay with the Affinity file (a line per payment). */
+  kind: "workers" | "machines" | "charges";
   lines: PaydayLine[];
 }
 

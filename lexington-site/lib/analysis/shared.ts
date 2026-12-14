@@ -29,8 +29,8 @@ export interface CostLine {
   typed: TypedMaterial[] | null;
   /** The app's category for it ("Material", "Service", "Other"), when it's the app's. */
   category: string | null;
-  /** Wages (or the steel machines) paid in Payday. */
-  payday: "workers" | "machines" | null;
+  /** Wages (or the steel machines, or the MoMo charges on the wages) paid in Payday. */
+  payday: "workers" | "machines" | "charges" | null;
   /** Tons typed for it on the steel page, when typed. */
   steelTons: number | null;
   /** EXP-0012, BILL-0003: the app's own number, when it has one. */
