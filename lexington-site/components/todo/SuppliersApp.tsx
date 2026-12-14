@@ -23,8 +23,11 @@ import { useUploadSlot } from "./useUploadSlot";
 // "+ New bill" (it goes into QuickBooks as a Bill); "Pay" opens the expense form filled in for that bill.
 
 type ToastData = { text: string; tone?: "error" };
-/** What "Pay" hands the expense form. */
-export type BillPayment = { billId: string; supplier: string; amount: number; description: string; bill: OpenBill; receipt: { id: string; url: string; type: string } | null };
+/**
+ * What "Pay" hands the expense form. "Pay part" (Niko, 12 Dec 2026: "can you make it so i can make partial payments
+ * against bills"): the amount is left to type, and what it doesn't pay stays on the bill.
+ */
+export type BillPayment = { billId: string; supplier: string; amount: number; description: string; bill: OpenBill; receipt: { id: string; url: string; type: string } | null; part?: boolean };
 /** A new bill started for the user: "Make it a bill" on a purchase order (lib/orders), with a line saying so. */
 export type BillPrefill = {
   poId: string;
@@ -189,12 +192,13 @@ export function SuppliersApp({
             onBack={() => setOpenId(null)}
             onNewBill={() => setBillSheet({ bill: null, vendorId: open.vendor.id })}
             onBill={(b) => setBillSheet({ bill: b, vendorId: b.vendorId })}
-            onPay={(b) =>
+            onPay={(b, part) =>
               onPay({
                 billId: b.id,
                 supplier: b.supplier,
-                amount: b.left,
-                description: `Pays ${b.appRef ?? "the bill"}${b.ref ? ` (their ${b.ref})` : ""}: ${b.description}`.slice(0, 200),
+                amount: part ? 0 : b.left,
+                part,
+                description: `${part ? "Pays part of" : "Pays"} ${b.appRef ?? "the bill"}${b.ref ? ` (their ${b.ref})` : ""}: ${b.description}`.slice(0, 200),
                 bill: { id: b.id, appRef: b.appRef, supplier: b.supplier, description: b.description, amount: b.amount, left: b.left, due: b.due },
                 // Niko, 3 Nov 2026: "when i add a bill for a supplier and attach a photo, that photo should also carry over to the expense when it's paid".
                 receipt: b.photoId && b.photoUrl ? { id: b.photoId, url: b.photoUrl, type: b.photoType ?? "image/jpeg" } : null,
@@ -310,7 +314,8 @@ function SupplierView({
   onBack: () => void;
   onNewBill: () => void;
   onBill: (b: BillState) => void;
-  onPay: (b: BillState) => void;
+  /** "Pay" (what's left) or "Pay part" (part: true). */
+  onPay: (b: BillState, part: boolean) => void;
 }) {
   const [showPaid, setShowPaid] = useState(false);
   const bills = data.bills.filter((b) => b.vendorId === r.vendor.id);
@@ -377,7 +382,7 @@ function SupplierView({
       ) : (
         <div className={sp.bills}>
           {openBills.map((b) => (
-            <BillCard key={b.id} bill={b} today={data.today} onOpen={() => onBill(b)} onPay={() => onPay(b)} />
+            <BillCard key={b.id} bill={b} today={data.today} onOpen={() => onBill(b)} onPay={(part) => onPay(b, part)} />
           ))}
         </div>
       )}
@@ -432,7 +437,13 @@ function SupplierView({
   );
 }
 
-function BillCard({ bill: b, today, onOpen, onPay }: { bill: BillState; today: string; onOpen: () => void; onPay?: () => void }) {
+function BillCard({ bill: b, today, onOpen, onPay }: { bill: BillState; today: string; onOpen: () => void; onPay?: (part: boolean) => void }) {
+  // Part paid: what has paid it so far (the payments come newest first): "paid today", "paid on Sat 12 Dec".
+  const last = b.payments[0];
+  const when = (day: string) => {
+    const d = niceDate(day);
+    return d === "Today" || d === "Yesterday" ? d.toLowerCase() : `on ${d}`;
+  };
   return (
     <article className={b.overdue ? `${sp.bill} ${sp.billLate}` : sp.bill} aria-label={`Bill ${b.appRef ?? ""}`}>
       <button type="button" className={sp.billMain} onClick={onOpen}>
@@ -443,6 +454,11 @@ function BillCard({ bill: b, today, onOpen, onPay }: { bill: BillState; today: s
           </small>
           <b>{b.description}</b>
           <small className={b.overdue ? sp.lateWords : undefined}>{dueWords(b, today)}</small>
+          {b.left > 0 && last && (
+            <small>
+              {money(b.paid)} paid {b.payments.length > 1 ? `in ${b.payments.length} payments, the last ${when(last.date)}` : when(last.date)}
+            </small>
+          )}
         </span>
         <span className={sp.billAmounts}>
           <b>{money(b.left > 0 ? b.left : b.amount)}</b>
@@ -451,9 +467,14 @@ function BillCard({ bill: b, today, onOpen, onPay }: { bill: BillState; today: s
       </button>
       {b.qboError && <p className={sp.warn}>QuickBooks: {b.qboError}</p>}
       {onPay && (
-        <button type="button" className={sp.pay} onClick={onPay}>
-          Pay {money(b.left)}
-        </button>
+        <div className={sp.payRow}>
+          <button type="button" className={sp.pay} onClick={() => onPay(false)}>
+            Pay {money(b.left)}
+          </button>
+          <button type="button" className={sp.payPart} onClick={() => onPay(true)}>
+            Pay part
+          </button>
+        </div>
       )}
     </article>
   );

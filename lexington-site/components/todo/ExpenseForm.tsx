@@ -525,7 +525,8 @@ export function ExpenseForm({
   const [date, setDate] = useState(() => x?.date ?? p?.date ?? todayISO());
   const [dateTouched, setDateTouched] = useState(!!x || !!p);
   const [dateOpen, setDateOpen] = useState(false);
-  const [amount, setAmount] = useState(x ? (x.amount || 0).toFixed(2) : p ? p.amount.toFixed(2) : "");
+  // Started for the user with no amount ("Pay part" on a bill): left empty to type.
+  const [amount, setAmount] = useState(x ? (x.amount || 0).toFixed(2) : p && p.amount > 0 ? p.amount.toFixed(2) : "");
   const [vat, setVat] = useState(x?.vat ?? false);
   const [vatRate, setVatRate] = useState(String(x?.vatRate ?? VAT_RATE));
   // Paying a purchase order: what it was for, its materials, floor and cost type as the order had them.
@@ -816,6 +817,8 @@ export function ExpenseForm({
   // Paying a bill more than it's owed (the transport on top): the rest can be its own cost.
   const payingBill = !x && billKept ? (supplierBills.find((b) => b.id === billId) ?? null) : null;
   const overBill = payingBill && parsedAmount() > 0 ? Math.round((ownAmount() - payingBill.left) * 100) / 100 : 0;
+  // Paying less than the bill has left (a part payment, 12 Dec 2026): the rest stays on it.
+  const underBill = payingBill && ownAmount() > 0 ? Math.round((payingBill.left - ownAmount()) * 100) / 100 : 0;
   const materials = useMemo(() => {
     const stats = new Map<string, { name: string; count: number; lastAt: string }>();
     for (const e of expenses) {
@@ -1135,6 +1138,11 @@ export function ExpenseForm({
           <span>GH₵</span>
           <input id="exp-amount" ref={amountRef} type="text" inputMode="decimal" enterKeyHint="next" placeholder="0.00" value={amount} onChange={(e) => setAmount(e.target.value)} />
         </div>
+        {payingBill && underBill > 0.004 && (
+          <p className={site.storeNote} role="status">
+            Part payment: <b>{money(underBill)}</b> stays on {payingBill.appRef ?? "the bill"} to pay later.
+          </p>
+        )}
         {twins.length > 0 && (
           <p className={site.receiptNeeded} role="status">
             Already in for this day:{" "}

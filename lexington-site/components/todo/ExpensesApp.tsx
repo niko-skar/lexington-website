@@ -234,7 +234,7 @@ export function ExpensesApp({
   /** Opens the steel page (the steel card's button). */
   onSteel: () => void;
   /** "Pay" on a supplier's bill (lib/suppliers): the form starts filled in for it. "at" makes the same one count again. */
-  payBill?: { payment: { billId: string; supplier: string; amount: number; description: string; bill: OpenBill; receipt?: { id: string; url: string; type: string } | null }; at: number } | null;
+  payBill?: { payment: { billId: string; supplier: string; amount: number; description: string; bill: OpenBill; receipt?: { id: string; url: string; type: string } | null; part?: boolean }; at: number } | null;
   /** "Pay it now" on a purchase order (lib/orders): the form starts filled in for it. */
   payOrder?: { prefill: ExpensePrefill; at: number } | null;
   /** Finance's tabs, under the header. */
@@ -396,12 +396,20 @@ export function ExpensesApp({
       setFormKey((k) => k + 1);
       const stockNote = expense.toStore && expense.qty ? ` · ${expense.qty} into the store` : "";
       const extraNote = extras.length ? ` + ${extras.map((e) => `${e.description} ${money(e.amount)}`).join(", ")}` : "";
-      showToast({ text: wasEdit ? `Changes saved · ${expense.ref ?? ""}` : `${isInflow(expense) ? "Money in saved" : "Expense saved"} · ${expense.ref ?? ""} · ${money(expense.amount)}${extraNote}${stockNote}` });
+      // A new payment of a supplier's bill: what's left on it now (all its payments, this one too), or that it's paid off.
+      const bill = !wasEdit && expense.billId ? bills.find((b) => b.id === expense.billId) : undefined;
+      let billNote = "";
+      if (bill) {
+        const before = expenses.filter((e) => e.id !== expense.id && e.kind === "expense" && e.billId === bill.id).reduce((n, e) => n + e.amount, 0);
+        const left = Math.round((bill.amount - before - expense.amount) * 100) / 100;
+        billNote = left > 0.004 ? ` · ${money(left)} left on ${bill.appRef ?? "the bill"}` : ` · ${bill.appRef ?? "the bill"} paid off`;
+      }
+      showToast({ text: wasEdit ? `Changes saved · ${expense.ref ?? ""}` : `${isInflow(expense) ? "Money in saved" : "Expense saved"} · ${expense.ref ?? ""} · ${money(expense.amount)}${billNote}${extraNote}${stockNote}` });
       // The store's stock may have moved (a purchase into the store room, or one changed), a bank debit matched it, or a
       // supplier's bill has less left to pay.
       if (expense.toStore || wasEdit || expense.billId || pendingCount.current > 0) void refresh();
     },
-    [refresh, showToast]
+    [refresh, showToast, bills, expenses]
   );
 
   const onDeleted = useCallback(
@@ -458,12 +466,14 @@ export function ExpensesApp({
     [expenses]
   );
 
-  // "Pay" on a supplier's bill: a new expense to that supplier for what's left, paying that bill.
+  // "Pay" on a supplier's bill: a new expense to that supplier for what's left, paying that bill. "Pay part": the
+  // amount is left to type, and what it doesn't pay stays on the bill.
   useEffect(() => {
     if (!payBill) return;
     const timer = setTimeout(() => {
       if (saving.current) return;
       const { payment } = payBill;
+      const bill = payment.bill.appRef ?? "the bill";
       // The bill may be newer than the bills this part read: add it, or the form can't keep it.
       setBills((bs) => (bs.some((b) => b.id === payment.bill.id) ? bs : [...bs, payment.bill]));
       setEditing(null);
@@ -471,11 +481,13 @@ export function ExpensesApp({
         billId: payment.billId,
         receipt: payment.receipt ?? null,
         date: todayISO(),
-        amount: payment.amount,
+        amount: payment.part ? 0 : payment.amount,
         method: null,
         supplier: payment.supplier,
         description: payment.description,
-        note: "Paying a supplier's bill: say how it was paid, add the receipt, and save. In QuickBooks it goes in as that bill's payment.",
+        note: payment.part
+          ? `Paying part of ${bill} (${money(payment.bill.left)} left): type what you paid now, say how it was paid, and save. The rest stays on the bill to pay later. In QuickBooks it goes in as a part payment of that bill.`
+          : `Paying ${bill}: say how it was paid, add the receipt, and save. In QuickBooks it goes in as that bill's payment. Paying only part of it? Change the amount: the rest stays on the bill.`,
       });
       setJustSaved(false);
       setFormKey((k) => k + 1);
@@ -642,7 +654,7 @@ export function ExpensesApp({
               onCancel={onCancel}
               onBusy={onBusy}
               onOpenReceipt={onOpenReceipt}
-              focusAmount={justSaved}
+              focusAmount={justSaved || (!!prefill?.billId && !(prefill.amount > 0))}
               buyersOk={buyersOk}
               onFromBuyer={setBuyerFor}
               onBuyerChanged={onBuyerMoney}
