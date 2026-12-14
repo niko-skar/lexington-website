@@ -3,7 +3,7 @@ import Link from "next/link";
 
 import { PageIntro } from "@/components/PageIntro";
 import { ManageVisit } from "@/components/visit/ManageVisit";
-import { whatsappUrl } from "@/lib/format";
+import { whatsappNumberOf, whatsappUrl } from "@/lib/format";
 import { googleMapsUrl } from "@/lib/maps";
 import { client } from "@/lib/sanity/client";
 import { siteSettingsQuery } from "@/lib/sanity/queries";
@@ -33,7 +33,7 @@ export default async function ManageVisitPage({ searchParams }: { searchParams: 
   const id = one(params.v).slice(0, 40);
   const token = one(params.t).slice(0, 40);
   const { nowMs, siteSettings, visit, free } = await load(id, token);
-  const whatsappHref = whatsappUrl(siteSettings.contactPhone, "Hi, it's about my site visit to The Lexington.");
+  const whatsappHref = whatsappUrl(whatsappNumberOf(siteSettings), "Hi, it's about my site visit to The Lexington.");
 
   return (
     <>

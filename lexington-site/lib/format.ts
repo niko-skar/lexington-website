@@ -45,3 +45,10 @@ export function internationalDigits(phone: string) {
 export function whatsappUrl(phone: string, message?: string) {
   return `https://wa.me/${internationalDigits(phone)}${message ? `?text=${encodeURIComponent(message)}` : ""}`;
 }
+
+// The number the site's WhatsApp buttons open: Settings' "WhatsApp number" when it's
+// filled in (the assistant's own line, from 14 Dec 2026), otherwise the Phone. Calls
+// (tel: links) always use the Phone.
+export function whatsappNumberOf(settings: { contactPhone: string; whatsappPhone?: string | null }) {
+  return settings.whatsappPhone?.trim() || settings.contactPhone;
+}

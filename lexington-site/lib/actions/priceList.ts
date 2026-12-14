@@ -7,7 +7,7 @@ import { notifyOwner } from "@/lib/alerts/notify";
 import { firstName } from "@/lib/crm";
 import { savePriceListLead } from "@/lib/crmIntake";
 import { priceListEmail } from "@/lib/email/templates";
-import { formatUSD, whatsappUrl } from "@/lib/format";
+import { formatUSD, whatsappNumberOf, whatsappUrl } from "@/lib/format";
 import { parsePriceListContact } from "@/lib/priceList/contact";
 import { PRICE_LIST_PATH, priceListFileName, type PriceListData } from "@/lib/priceList/data";
 import { newMetaEvent, reportToMeta } from "@/lib/meta/conversions";
@@ -109,7 +109,7 @@ export async function requestPriceList(_prev: PriceListFormState, formData: Form
           offerLine: made.data.offer ? `${made.data.offer.headline}: ${made.data.offer.detail}` : "",
           vatOn: made.data.vatOn,
           links: { residences: made.data.links.residences, visit: made.data.links.visit },
-          whatsappHref: whatsappUrl(settings.contactPhone, `Hi, I'm ${first}. I've just received your price list.`),
+          whatsappHref: whatsappUrl(whatsappNumberOf(settings), `Hi, I'm ${first}. I've just received your price list.`),
           siteSettings: settings,
         });
         const result = await new Resend(apiKey).emails.send({

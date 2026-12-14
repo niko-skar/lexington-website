@@ -5,6 +5,7 @@ import { calcHomesFrom, calcOfferFrom } from "@/lib/calculatorHomes";
 import { RESERVATION_FEE_USD } from "@/lib/reservation/config";
 import { client } from "@/lib/sanity/client";
 import { financingPlanQuery, packageTiersQuery, siteSettingsQuery, unitsQuery } from "@/lib/sanity/queries";
+import { whatsappNumberOf } from "@/lib/format";
 import type { FinancingPlan, PackageTiers, SiteSettings, Unit } from "@/lib/sanity/types";
 import { pageMetadata } from "@/lib/seo";
 import { vatFrom } from "@/lib/vat";
@@ -49,7 +50,7 @@ export default async function PriceCalculatorPage() {
             mortgagePct={mortgagePctFrom(plan?.mortgageNote)}
             deposit={RESERVATION_FEE_USD}
             vatOn={vat.on}
-            contactPhone={settings.contactPhone}
+            whatsappPhone={whatsappNumberOf(settings)}
           />
         </div>
       </section>

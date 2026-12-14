@@ -1,6 +1,6 @@
 import { PageIntro } from "@/components/PageIntro";
 import { VisitBooker } from "@/components/visit/VisitBooker";
-import { phoneHref, whatsappUrl } from "@/lib/format";
+import { phoneHref, whatsappNumberOf, whatsappUrl } from "@/lib/format";
 import { googleMapsUrl } from "@/lib/maps";
 import { client } from "@/lib/sanity/client";
 import { siteSettingsQuery } from "@/lib/sanity/queries";
@@ -33,7 +33,7 @@ async function load() {
 
 export default async function VisitPage() {
   const { nowMs, siteSettings, free } = await load();
-  const whatsappHref = whatsappUrl(siteSettings.contactPhone, "Hi, I'd like to visit The Lexington.");
+  const whatsappHref = whatsappUrl(whatsappNumberOf(siteSettings), "Hi, I'd like to visit The Lexington.");
 
   return (
     <>

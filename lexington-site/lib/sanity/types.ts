@@ -135,6 +135,8 @@ export interface SiteSettings {
   /** VAT on prices (see lib/vat.ts): off until The Lexington is VAT-registered. */
   vat?: { on?: boolean | null; rate?: number | null } | null;
   contactPhone: string;
+  /** The number the site's WhatsApp buttons open; empty = contactPhone (lib/format.ts whatsappNumberOf). */
+  whatsappPhone?: string | null;
   contactEmail: string;
   notificationEmail: string;
   officeAddress: string;

@@ -59,6 +59,13 @@ export const siteSettings = defineType({
     }),
 
     defineField({ name: "contactPhone", title: "Phone", type: "string", group: "contact" }),
+    defineField({
+      name: "whatsappPhone",
+      title: "WhatsApp number",
+      description: "The number the website's WhatsApp buttons open. Leave empty to use the Phone above. Calls always go to the Phone.",
+      type: "string",
+      group: "contact",
+    }),
     defineField({ name: "contactEmail", title: "Email", type: "string", group: "contact" }),
     defineField({
       name: "notificationEmail",

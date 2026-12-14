@@ -1,5 +1,5 @@
 import { extrasFor } from "@/lib/extras";
-import { formatUSD } from "@/lib/format";
+import { formatUSD, whatsappNumberOf } from "@/lib/format";
 import { inclVatSuffix, vatFrom, withVat } from "@/lib/vat";
 import { pageMetadata } from "@/lib/seo";
 import { lowestPriceUSD } from "@/lib/fromPrice";
@@ -56,7 +56,7 @@ export default async function ResidencesPage() {
 
       <section className="section sectionStone" style={{ paddingTop: "clamp(32px, 4vw, 56px)" }}>
         <div className="wrap">
-          <UnitFinder units={units} tiers={tiers} vat={vatFrom(siteSettings)} contactPhone={siteSettings.contactPhone} />
+          <UnitFinder units={units} tiers={tiers} vat={vatFrom(siteSettings)} whatsappPhone={whatsappNumberOf(siteSettings)} />
         </div>
       </section>
 

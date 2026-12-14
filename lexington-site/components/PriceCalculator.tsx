@@ -30,7 +30,7 @@ export function PriceCalculator({
   mortgagePct,
   deposit,
   vatOn,
-  contactPhone,
+  whatsappPhone,
 }: {
   homes: CalcHome[];
   tiers: Array<{ key: string; name: string }>;
@@ -38,7 +38,8 @@ export function PriceCalculator({
   mortgagePct: number | null;
   deposit: number;
   vatOn: boolean;
-  contactPhone: string;
+  /** The number "Ask on WhatsApp" opens. */
+  whatsappPhone: string;
 }) {
   const [picked, setPicked] = useState<string[]>([]);
   const [kind, setKind] = useState<string>("all");
@@ -312,7 +313,7 @@ export function PriceCalculator({
                     </a>
                     <a
                       className={styles.whatsapp}
-                      href={whatsappUrl(contactPhone, `Hi, I'm interested in ${home.unitNumber} at The Lexington (${home.type}, ${home.areaSqm} sqm), ${howWords}, ${tierName} finish. Can you tell me more?`)}
+                      href={whatsappUrl(whatsappPhone, `Hi, I'm interested in ${home.unitNumber} at The Lexington (${home.type}, ${home.areaSqm} sqm), ${howWords}, ${tierName} finish. Can you tell me more?`)}
                       target="_blank"
                       rel="noopener noreferrer"
                     >

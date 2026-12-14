@@ -4,7 +4,7 @@ import { client } from "@/lib/sanity/client";
 import { siteSettingsQuery } from "@/lib/sanity/queries";
 import type { SiteSettings } from "@/lib/sanity/types";
 import { googleMapsUrl, LEXINGTON_COORDS } from "@/lib/maps";
-import { phoneHref, whatsappUrl } from "@/lib/format";
+import { phoneHref, whatsappNumberOf, whatsappUrl } from "@/lib/format";
 import { OLYMPIAN_URL } from "@/lib/olympian";
 import styles from "./SiteFooter.module.css";
 
@@ -81,7 +81,7 @@ export async function SiteFooter() {
               <p className={styles.groupTitle}>Contact</p>
               <a href={phoneHref(siteSettings.contactPhone)}>{siteSettings.contactPhone}</a>
               <a
-                href={whatsappUrl(siteSettings.contactPhone, "Hi, I'm interested in The Lexington.")}
+                href={whatsappUrl(whatsappNumberOf(siteSettings), "Hi, I'm interested in The Lexington.")}
                 target="_blank"
                 rel="noopener noreferrer"
               >

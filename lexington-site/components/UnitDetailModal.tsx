@@ -27,8 +27,8 @@ interface UnitDetailModalProps {
   tiers: PackageTier[];
   selectedTier: PackageTierKey;
   vat: Vat;
-  /** The sales number (Site settings), for the pop-up's WhatsApp button. */
-  contactPhone: string;
+  /** The WhatsApp number (Site settings), for the pop-up's WhatsApp button. */
+  whatsappPhone: string;
   onClose: () => void;
 }
 
@@ -48,7 +48,7 @@ export function UnitDetailModal({
   tiers,
   selectedTier,
   vat,
-  contactPhone,
+  whatsappPhone,
   onClose,
 }: UnitDetailModalProps) {
   const dialogRef = useDialog<HTMLDivElement>(onClose);
@@ -75,7 +75,7 @@ export function UnitDetailModal({
   const chosenTier = tiers.find((t) => t.key === selectedTier);
   const finish = !clamped && chosenTier && chosenTier.ratePerSqm > 0 ? chosenTier.name : null;
   const whatsappHref = whatsappUrl(
-    contactPhone,
+    whatsappPhone,
     unitWhatsAppText({
       unitNumber: unit.unitNumber,
       bedroomType: unit.bedroomType,

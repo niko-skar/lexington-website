@@ -4,7 +4,7 @@ import { siteSettingsQuery, unitOptionsQuery } from "@/lib/sanity/queries";
 import type { SiteSettings, UnitStatus } from "@/lib/sanity/types";
 import { RESERVATION_FEE_USD } from "@/lib/reservation/config";
 import { feeVatSuffix, vatFrom } from "@/lib/vat";
-import { phoneHref, whatsappUrl } from "@/lib/format";
+import { phoneHref, whatsappNumberOf, whatsappUrl } from "@/lib/format";
 
 import { PageIntro } from "@/components/PageIntro";
 import { ReserveForm, type ReserveUnit } from "@/components/ReserveForm";
@@ -34,7 +34,7 @@ export default async function ReservePage() {
     .filter((u) => u.status === "available")
     .map(({ unitNumber, bedroomType, floor, areaSqm, priceUSD }) => ({ unitNumber, bedroomType, floor, areaSqm, priceUSD }));
 
-  const whatsappHref = whatsappUrl(siteSettings.contactPhone, "Hi, I'd like to reserve a residence at The Lexington.");
+  const whatsappHref = whatsappUrl(whatsappNumberOf(siteSettings), "Hi, I'd like to reserve a residence at The Lexington.");
   const vat = vatFrom(siteSettings);
   const fee = `US$${RESERVATION_FEE_USD.toLocaleString("en-US")}${vat.on ? ", VAT included" : ""}`;
 

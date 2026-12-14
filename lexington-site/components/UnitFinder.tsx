@@ -107,15 +107,15 @@ interface UnitFinderProps {
   tiers: PackageTier[];
   /** VAT on the prices (Site settings; off until registered). */
   vat: Vat;
-  /** The sales number (Site settings), for the WhatsApp button in a home's pop-up. */
-  contactPhone: string;
+  /** The WhatsApp number (Site settings), for the WhatsApp button in a home's pop-up. */
+  whatsappPhone: string;
 }
 
 /** The kinds of home as a buyer says them, smallest first (the row of kinds at the top of the list). */
 const TYPE_WORDS = ["Studios", "One bedroom", "Two bedrooms", "Three bedrooms", "Duplex penthouses"];
 const typeWords = (type: string) => TYPE_WORDS[typeRank(type)] ?? type;
 
-export function UnitFinder({ units, tiers, vat, contactPhone }: UnitFinderProps) {
+export function UnitFinder({ units, tiers, vat, whatsappPhone }: UnitFinderProps) {
   // The filters a click picked; null until then (the link's filter, else All).
   const [floorPick, setFloor] = useState<FloorFilter | null>(null);
   const [typePick, setType] = useState<TypeFilter | null>(null);
@@ -549,7 +549,7 @@ export function UnitFinder({ units, tiers, vat, contactPhone }: UnitFinderProps)
           tiers={tiers}
           selectedTier={selectedTier}
           vat={vat}
-          contactPhone={contactPhone}
+          whatsappPhone={whatsappPhone}
           onClose={() => {
             setSelectedUnit(null);
             setLinkClosed(true);

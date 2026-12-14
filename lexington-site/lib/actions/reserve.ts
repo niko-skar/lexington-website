@@ -11,7 +11,7 @@ import {
   reservationNotificationEmail,
   reservationReceivedEmail,
 } from "@/lib/email/templates";
-import { whatsappUrl } from "@/lib/format";
+import { whatsappNumberOf, whatsappUrl } from "@/lib/format";
 import {
   CRM_PAYMENT,
   CRM_SOURCE_FROM_HEARD,
@@ -170,7 +170,7 @@ export async function submitReservation(
 
   const sendForm = Boolean(pdf) && !held && Boolean(resend);
   const amountText = `USD ${RESERVATION_FEE_USD.toLocaleString("en-US")}${feeVatSuffix(vat)}`;
-  const whatsappHref = whatsappUrl(siteSettings.contactPhone, `Hi, I'm ${first}. I've asked for my reservation form for The Lexington.`);
+  const whatsappHref = whatsappUrl(whatsappNumberOf(siteSettings), `Hi, I'm ${first}. I've asked for my reservation form for The Lexington.`);
   const attachment = pdf
     ? [{ filename: "Reservation-fee-form-The-Lexington.pdf", content: Buffer.from(pdf).toString("base64") }]
     : undefined;

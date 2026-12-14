@@ -5,7 +5,7 @@ import { PageIntro } from "@/components/PageIntro";
 import { PriceListForm } from "@/components/PriceListForm";
 import { Reveal } from "@/components/Reveal";
 import { offerSchedule } from "@/lib/agents/factsCore";
-import { formatUSD, whatsappUrl } from "@/lib/format";
+import { formatUSD, whatsappNumberOf, whatsappUrl } from "@/lib/format";
 import { RESERVATION_FEE_USD } from "@/lib/reservation/config";
 import { client } from "@/lib/sanity/client";
 import { siteSettingsQuery } from "@/lib/sanity/queries";
@@ -35,7 +35,7 @@ export default async function BuyingFromAbroadPage() {
   const schedule = offerSchedule(settings.promoBanner, new Date().toISOString().slice(0, 10));
   const planMonths = schedule.now?.planMonths ?? schedule.next?.planMonths ?? null;
   const fee = `${formatUSD(RESERVATION_FEE_USD)} reservation${feeVatSuffix(vat)}`;
-  const whatsappHref = whatsappUrl(settings.contactPhone, "Hi, I live abroad and I'm interested in The Lexington.");
+  const whatsappHref = whatsappUrl(whatsappNumberOf(settings), "Hi, I live abroad and I'm interested in The Lexington.");
 
   const steps: Array<{ title: string; text: string; link?: { href: string; label: string } }> = [
     {
