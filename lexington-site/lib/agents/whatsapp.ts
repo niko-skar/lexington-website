@@ -8,10 +8,10 @@ import { graphBase, startWhatsAppThread, threadIdFor } from "./chat";
 import {
   DEFAULT_TEMPLATE,
   DEFAULT_TEMPLATE_LANG,
-  FIRST_WITHIN_HOURS,
   MAX_ATTEMPTS,
   daytimeFor,
   failureWords,
+  firstWindowStart,
   greetingName,
   mayWhatsAppFirst,
   templateRequest,
@@ -191,10 +191,13 @@ export async function sendFirstWhatsApps(nowMs = Date.now(), max = 5, onlyIds: s
   // A test run names its own throwaway prospects, so it can never reach a real one.
   if (onlyIds && process.env.VERCEL_ENV === "production") return null;
   const buyers = getBuyersClient();
-  const since = new Date(nowMs - FIRST_WITHIN_HOURS * 3_600_000).toISOString();
+  // Three days back, or from WHATSAPP_FIRST_SINCE for a one-off catch-up of older form entries.
+  const fromMs = firstWindowStart(nowMs, process.env.WHATSAPP_FIRST_SINCE);
+  const since = new Date(fromMs).toISOString();
   const found = await buyers.fetch<Candidate[]>(
     `*[_type == "lead" && defined(metaLeadId) && defined(phone) && defined(replyDraft) && !defined(chatThread) && !defined(metaInboxUrl)
        && coalesce(stage, "new") in ["new", "contacted"] && (!defined(whatsappFirst) || whatsappFirst.status == "retry") && _createdAt > $since
+       && count(*[_type == "siteVisit" && leadId == ^._id]) == 0
        && ($ids == null || _id in $ids)]
        | order(_createdAt asc)[0...25]{ _id, _rev, _createdAt, name, phone, metaLeadId, metaInboxUrl, chatThread, stage,
          "replyDraft": replyDraft{ status, sentVia }, whatsappFirst, formAnswers }`,
@@ -203,7 +206,7 @@ export async function sendFirstWhatsApps(nowMs = Date.now(), max = 5, onlyIds: s
   const run: FirstWhatsAppRun = { sent: [], failed: [], later: 0 };
   for (const lead of found) {
     if (run.sent.length + run.failed.length >= max) break;
-    if (!mayWhatsAppFirst(lead, nowMs)) continue;
+    if (!mayWhatsAppFirst(lead, nowMs, fromMs)) continue;
     if (!daytimeFor(whereTheyLive(lead.formAnswers), nowMs)) {
       run.later += 1;
       continue;

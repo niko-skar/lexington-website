@@ -59,6 +59,17 @@ export const FIRST_WITHIN_HOURS = 72;
 export const MAX_ATTEMPTS = 3;
 
 /**
+ * Where the first WhatsApp's window starts: three days back, or further back when WHATSAPP_FIRST_SINCE names an earlier
+ * date (a one-off catch-up, Niko, 14 Dec 2026: "the form ads now you need to email them and whatsapp them to follow up"),
+ * so the form entries since then that only got the email get it too. Pure.
+ */
+export function firstWindowStart(nowMs: number, since?: string | null): number {
+  const usual = nowMs - FIRST_WITHIN_HOURS * 3_600_000;
+  const from = Date.parse(since?.trim() ?? "");
+  return Number.isFinite(from) && from < usual ? from : usual;
+}
+
+/**
  * Whether this prospect gets the first WhatsApp now. Pure.
  * - Only a lead form entry (metaLeadId) with a number that can be a WhatsApp number, from the last three days.
  * - Never one already in a chat (Messenger, Instagram, or WhatsApp with us), nor one that already had it (sent, or
@@ -67,7 +78,7 @@ export const MAX_ATTEMPTS = 3;
  *   Niko, or Contacted by that email (sent by itself or by him). Not when he put the reply aside ("I answered another
  *   way"), sent it on WhatsApp from his phone, or the prospect moved on.
  */
-export function mayWhatsAppFirst(lead: FirstWhatsAppLead, nowMs: number): boolean {
+export function mayWhatsAppFirst(lead: FirstWhatsAppLead, nowMs: number, fromMs = nowMs - FIRST_WITHIN_HOURS * 3_600_000): boolean {
   if (!lead.metaLeadId || !whatsAppNumber(lead.phone)) return false;
   if (lead.chatThread || lead.metaInboxUrl) return false;
   const first = lead.whatsappFirst;
@@ -78,7 +89,7 @@ export function mayWhatsAppFirst(lead: FirstWhatsAppLead, nowMs: number): boolea
   const emailed = draft.status === "sent" && (draft.sentVia === "auto-email" || draft.sentVia === "email");
   if (!((stage === "new" && draft.status === "draft") || (stage === "contacted" && emailed))) return false;
   const created = Date.parse(lead._createdAt ?? "");
-  return Number.isFinite(created) && nowMs - created <= FIRST_WITHIN_HOURS * 3_600_000;
+  return Number.isFinite(created) && created >= fromMs;
 }
 
 /** Their "Where do you live?" answer on the form, or "". */
