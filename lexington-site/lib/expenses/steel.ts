@@ -72,6 +72,14 @@ export const PART_PAYMENT = /final payment|part payment|\bbalance\b|instal|secon
 export function steelSummary(expenses: readonly Expense[], rate: number, unitOf: (material: string) => string | null = () => null): SteelSummary {
   const bought: SteelBuy[] = [];
   const labour: SteelPay[] = [];
+  // A supplier's bill paid in parts (14 Dec 2026): its steel counts once, with its first payment; the others are part
+  // payments.
+  const firstOfBill = new Map<string, Expense>();
+  for (const x of expenses) {
+    if (!x.billId || !isSteelBuy(x)) continue;
+    const had = firstOfBill.get(x.billId);
+    if (!had || x.date < had.date || (x.date === had.date && (x.createdAt ?? "") < (had.createdAt ?? ""))) firstOfBill.set(x.billId, x);
+  }
   for (const x of expenses) {
     if (isSteelBuy(x)) {
       let tons: number | null = null;
@@ -79,7 +87,7 @@ export function steelSummary(expenses: readonly Expense[], rate: number, unitOf:
       if (typeof x.steelTons === "number") {
         tons = x.steelTons;
         how = "typed";
-      } else if (PART_PAYMENT.test(x.description)) {
+      } else if (PART_PAYMENT.test(x.description) || (x.billId && firstOfBill.get(x.billId)?.id !== x.id)) {
         tons = 0;
         how = "part payment";
       } else if (x.moreLines?.length) {

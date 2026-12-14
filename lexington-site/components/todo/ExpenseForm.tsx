@@ -691,16 +691,30 @@ export function ExpenseForm({
   };
 
   const inflow = kind === "inflow";
-  const isMaterial = !inflow && category === "Material";
+  // This supplier's bills still to pay (and the one this already pays).
+  const supplierBills = useMemo(
+    () => (inflow || !supplier.trim() ? [] : (bills ?? []).filter((b) => supplierKey(b.supplier) === supplierKey(supplier))),
+    [bills, supplier, inflow]
+  );
+  const billKept = !!billId && (supplierBills.some((b) => b.id === billId) || billId === x?.billId);
+  const payingBill = !x && billKept ? (supplierBills.find((b) => b.id === billId) ?? null) : null;
+  // Paying a supplier's bill (a new payment, or one being changed): only a payment. Niko, 14 Dec 2026: "the materials
+  // should already have counted into the store room from the bill as the goods were delivered ... it's just a payment
+  // on an existing bill, not a whole new expense". What it was for, its floor and cost type are the bill's
+  // (lib/expenses/server.ts), and the store room doesn't change: the form asks how much, when, how it was paid, the VAT
+  // (its receipt may carry it) and the receipt.
+  const billPay = !inflow && billKept;
+  const billInfo: OpenBill | null = billPay ? (payingBill ?? (bills ?? []).find((b) => b.id === billId) ?? null) : null;
+  const isMaterial = !inflow && !billPay && category === "Material";
   const match = useMemo(() => (material.trim() ? items.find((i) => key(i.name) === key(material)) : undefined), [items, material]);
   const toStore = isMaterial && (toStoreChoice ?? (forWho === "Site" && (match ? match.stocked : true)));
   // A payment of the company's own taxes: which return it paid, so the books take it off what the company owes and it
   // isn't counted as a building cost (lib/quickbooks/feed.ts), so no floor or cost type. SSNIT's are always SSNIT's;
   // GRA's can be any return.
-  const taxOffice = !inflow && forWho === "Site" && (isTaxOffice(supplier) || !!x?.taxPaid);
+  const taxOffice = !inflow && !billPay && forWho === "Site" && (isTaxOffice(supplier) || !!x?.taxPaid);
   const paysTax: TaxPaidForm | null = taxOffice ? (taxPaidPick === undefined ? (isSsnit(supplier) ? "ssnit" : null) : taxPaidPick) : null;
   const taxMonthNow = taxMonth ?? prevMonth(date.slice(0, 7));
-  const showFloors = !inflow && forWho === "Site" && !paysTax;
+  const showFloors = !inflow && !billPay && forWho === "Site" && !paysTax;
   // The floors, with the books' locations that aren't one ("Foundations", "Stormdrain").
   const areas = useMemo(() => areasWith(FLOORS, books?.locations ?? []), [books]);
   const classes = useMemo(() => books?.classes ?? [], [books]);
@@ -720,7 +734,7 @@ export function ExpenseForm({
   const keptClass: BookNamed | null = x?.costClass && x.costClass.id === classPick ? x.costClass : null;
   const chosenClass: BookNamed | null = classTouched ? (classes.find((c) => c.id === classPick) ?? keptClass) : guessed;
   // Typing the week's wages by hand, now that Payday puts them in by itself.
-  const looksLikeWages = !x && !inflow && forWho === "Site" && date >= WAGES_FROM_WEEK && /payroll|\bwages?\b|labou?r for the week|all labou?r/i.test(`${supplier} ${description}`);
+  const looksLikeWages = !x && !inflow && !billPay && forWho === "Site" && date >= WAGES_FROM_WEEK && /payroll|\bwages?\b|labou?r for the week|all labou?r/i.test(`${supplier} ${description}`);
 
   const parsedAmount = () => {
     const n = parseFloat(amount.replace(/[^0-9.,]/g, "").replace(/,/g, ""));
@@ -729,7 +743,9 @@ export function ExpenseForm({
   // With other costs, the amount is all that was paid: this entry's part is what they leave.
   const extrasTotal = Math.round(extras.reduce((n, l) => n + (toAmount(l.amount) || 0), 0) * 100) / 100;
   const ownAmount = () => Math.round((parsedAmount() - extrasTotal) * 100) / 100;
-  const extraGuess = (l: ExtraDraft) => (showClass ? guessClass({ category: l.category, material: null, description: l.description, supplier }, classes, classHistory) : null);
+  // The other costs' cost types: a bill's payment hides its own (the bill's), not theirs.
+  const extraClassesOn = (showFloors || billPay) && classes.length > 0;
+  const extraGuess = (l: ExtraDraft) => (extraClassesOn ? guessClass({ category: l.category, material: null, description: l.description, supplier }, classes, classHistory) : null);
   const extraClass = (l: ExtraDraft): BookNamed | null => (l.classTouched ? (classes.find((c) => c.id === l.classPick) ?? null) : extraGuess(l));
   const addExtra = (amountText = "") => {
     setExtras((list) => [...list, { key: ++nextExtra.current, description: "", amount: amountText, category: "Service", classPick: null, classTouched: false }]);
@@ -747,12 +763,13 @@ export function ExpenseForm({
           id: x?.id ?? "new",
           ref: x?.ref ?? null,
           date,
-          forWho,
+          forWho: billPay ? "Site" : forWho,
           amount: extras.length ? ownAmount() : parsedAmount(),
           supplier,
           description,
-          category,
-          costClass: chosenClass?.name ?? x?.costClass?.name ?? null,
+          // A bill's payment: what the bill is for, and its cost type.
+          category: billPay ? (billInfo?.category ?? x?.category ?? category) : category,
+          costClass: billPay ? (billInfo?.costClass?.name ?? x?.costClass?.name ?? null) : (chosenClass?.name ?? x?.costClass?.name ?? null),
           wages: !!x?.payday || isWages({ wages: null, machines: false, supplier, description }),
         }
       : null;
@@ -808,14 +825,7 @@ export function ExpenseForm({
     const seen = new Set(suppliers.map((s) => s.toLowerCase()));
     return [...suppliers, ...(vendors ?? []).filter((v) => !seen.has(v.toLowerCase()))];
   }, [suppliers, vendors, inflow]);
-  // This supplier's bills still to pay (and the one this already pays).
-  const supplierBills = useMemo(
-    () => (inflow || !supplier.trim() ? [] : (bills ?? []).filter((b) => supplierKey(b.supplier) === supplierKey(supplier))),
-    [bills, supplier, inflow]
-  );
-  const billKept = !!billId && (supplierBills.some((b) => b.id === billId) || billId === x?.billId);
   // Paying a bill more than it's owed (the transport on top): the rest can be its own cost.
-  const payingBill = !x && billKept ? (supplierBills.find((b) => b.id === billId) ?? null) : null;
   const overBill = payingBill && parsedAmount() > 0 ? Math.round((ownAmount() - payingBill.left) * 100) / 100 : 0;
   // Paying less than the bill has left (a part payment, 12 Dec 2026): the rest stays on it.
   const underBill = payingBill && ownAmount() > 0 ? Math.round((payingBill.left - ownAmount()) * 100) / 100 : 0;
@@ -852,7 +862,7 @@ export function ExpenseForm({
     }
     if (vat && !(rate > 0 && rate <= 50)) return setError("Type the VAT rate in percent, e.g. 20.");
     if (showFloors && !floor) return setError("Pick the floor or area.");
-    if (!inflow && !category) return setError("Pick Material, Service or Other.");
+    if (!inflow && !billPay && !category) return setError("Pick Material, Service or Other.");
     if (isMaterial && !material.trim()) return setError("Write which material you bought.");
     if (isMaterial && lines.some((l) => !l.material.trim())) return setError("Write which material each line is, or take the empty line off.");
     if (toStore && !answeredMain && mustAsk(match?.id ?? null, qty, arrivals)) return setError(`Already in the store? ${material.trim()} was checked in at the store: tap Yes or No.`);
@@ -893,7 +903,9 @@ export function ExpenseForm({
       const body = {
         date,
         kind,
-        forWho,
+        // A bill's payment is the site's, on the bill's floor (the server takes them from the bill; its other costs
+        // go on the same floor).
+        forWho: billPay ? "Site" : forWho,
         amount: extras.length ? ownAmount() : value,
         // The supplier's tax kept back (from the switch-over); without the settings here, an entry keeps what it had.
         ...(tax ? { taxKept: wht && keepWht ? wht.tax : null } : {}),
@@ -903,9 +915,9 @@ export function ExpenseForm({
         vatRate: vat ? rate : null,
         supplier: supplier.trim(),
         description: description.trim(),
-        floor: showFloors ? floor : null,
+        floor: billPay ? billInfo?.floor || "Whole building" : showFloors ? floor : null,
         method,
-        category: inflow ? null : category,
+        category: inflow ? null : billPay ? (billInfo?.category ?? null) : category,
         material: isMaterial ? material.trim() : null,
         qty: isMaterial ? qty : null,
         toStore,
@@ -921,7 +933,7 @@ export function ExpenseForm({
             })
           : [],
         // The QuickBooks class (site expenses); without the lists here, an entry keeps the one it had.
-        costClass: showFloors ? (showClass ? (chosenClass ? { id: chosenClass.id, name: chosenClass.name } : null) : (x?.costClass ?? null)) : null,
+        costClass: billPay ? (billInfo?.costClass ?? null) : showFloors ? (showClass ? (chosenClass ? { id: chosenClass.id, name: chosenClass.name } : null) : (x?.costClass ?? null)) : null,
         // Made from a bank debit: that debit is done once this is saved.
         ...(p?.debitId ? { bankDebitId: p.debitId } : {}),
         // The supplier's bill it pays (money out only).
@@ -932,7 +944,7 @@ export function ExpenseForm({
         ...(!x && !inflow && extras.length
           ? {
               extras: extras.map((l) => {
-                const c = showFloors && showClass ? extraClass(l) : null;
+                const c = extraClassesOn ? extraClass(l) : null;
                 return { description: l.description.trim(), amount: toAmount(l.amount), category: l.category, costClass: c ? { id: c.id, name: c.name } : null };
               }),
             }
@@ -1061,20 +1073,22 @@ export function ExpenseForm({
             Money in
           </button>
         </div>
-        <div className={site.chipsEven} role="group" aria-label="Who it's for">
-          {FOR_WHO.map((f) => (
-            <button key={f} type="button" className={forWho === f ? styles.chipOn : styles.chip} aria-pressed={forWho === f} onClick={() => setForWho(f)}>
-              {f}
-            </button>
-          ))}
-        </div>
+        {!billPay && (
+          <div className={site.chipsEven} role="group" aria-label="Who it's for">
+            {FOR_WHO.map((f) => (
+              <button key={f} type="button" className={forWho === f ? styles.chipOn : styles.chip} aria-pressed={forWho === f} onClick={() => setForWho(f)}>
+                {f}
+              </button>
+            ))}
+          </div>
+        )}
 
         {p && (
           <p className={site.storeNote} role="status">
             {p.note}
           </p>
         )}
-        {!x && !receipt.slot && !kept && (
+        {!x && !billPay && !receipt.slot && !kept && (
           <div className={site.receiptFirst}>
             <span>Have the receipt? Start with it: the app reads it and fills in the rest.</span>
             <div className={styles.slotButtons}>
@@ -1106,7 +1120,7 @@ export function ExpenseForm({
         <div className={site.formHead}>
           <h2 className={site.formTitle}>
             {x ? `Edit ${x.ref ?? ""} ` : "New "}
-            {inflow ? "money in" : "expense"}
+            {inflow ? "money in" : billPay ? "bill payment" : "expense"}
           </h2>
           <div className={site.dateBar}>
             <span>{niceDate(date)}</span>
@@ -1175,7 +1189,7 @@ export function ExpenseForm({
           </>
         )}
 
-        {!inflow && (
+        {!inflow && !billPay && (
           <>
             <span className={styles.label}>What for</span>
             <div className={site.chipsEven} role="group" aria-label="What for">
@@ -1287,7 +1301,7 @@ export function ExpenseForm({
                 key={l.key}
                 n={i + 1}
                 line={l}
-                classes={showFloors && showClass ? classes : null}
+                classes={extraClassesOn ? classes : null}
                 guessed={extraGuess(l)}
                 onChange={(next) => setExtras((list) => list.map((e) => (e.key === l.key ? next : e)))}
                 onRemove={() => setExtras((list) => list.filter((e) => e.key !== l.key))}
@@ -1306,7 +1320,7 @@ export function ExpenseForm({
                 )}
               </p>
             )}
-            {extras.length < MAX_EXTRAS && (
+            {extras.length < MAX_EXTRAS && !billPay && (
               <button type="button" className={site.addLine} onClick={() => addExtra()}>
                 + Transport or another cost
               </button>
@@ -1314,42 +1328,45 @@ export function ExpenseForm({
           </>
         )}
 
-        <div className={site.row2}>
-          <div className={site.field}>
-            <label className={styles.label} htmlFor="exp-supplier">
-              {inflow ? "From" : "Supplier"}
-            </label>
-            <input
-              id="exp-supplier"
-              className={styles.input}
-              list="exp-supplier-list"
-              value={supplier}
-              onChange={(e) => setSupplier(e.target.value)}
-              maxLength={MAX_SUPPLIER}
-              autoCapitalize="words"
-              placeholder={inflow ? "e.g. tenant, buyer, bank" : "e.g. block factory"}
-            />
-            <datalist id="exp-supplier-list">
-              {supplierOptions.map((s) => (
-                <option key={s} value={s} />
-              ))}
-            </datalist>
+        {/* A bill's payment: the supplier and what it pays are the bill's. */}
+        {!billPay && (
+          <div className={site.row2}>
+            <div className={site.field}>
+              <label className={styles.label} htmlFor="exp-supplier">
+                {inflow ? "From" : "Supplier"}
+              </label>
+              <input
+                id="exp-supplier"
+                className={styles.input}
+                list="exp-supplier-list"
+                value={supplier}
+                onChange={(e) => setSupplier(e.target.value)}
+                maxLength={MAX_SUPPLIER}
+                autoCapitalize="words"
+                placeholder={inflow ? "e.g. tenant, buyer, bank" : "e.g. block factory"}
+              />
+              <datalist id="exp-supplier-list">
+                {supplierOptions.map((s) => (
+                  <option key={s} value={s} />
+                ))}
+              </datalist>
+            </div>
+            <div className={site.field}>
+              <label className={styles.label} htmlFor="exp-desc">
+                Description
+              </label>
+              <input
+                id="exp-desc"
+                className={styles.input}
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                maxLength={MAX_DESCRIPTION}
+                autoCapitalize="sentences"
+                placeholder={inflow ? "e.g. deposit for flat 2B" : "e.g. 40 bags cement"}
+              />
+            </div>
           </div>
-          <div className={site.field}>
-            <label className={styles.label} htmlFor="exp-desc">
-              Description
-            </label>
-            <input
-              id="exp-desc"
-              className={styles.input}
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              maxLength={MAX_DESCRIPTION}
-              autoCapitalize="sentences"
-              placeholder={inflow ? "e.g. deposit for flat 2B" : "e.g. 40 bags cement"}
-            />
-          </div>
-        </div>
+        )}
         {!inflow && (supplierBills.length > 0 || billKept) && (
           <>
             <span className={styles.label}>Pays a bill?</span>
@@ -1386,9 +1403,15 @@ export function ExpenseForm({
                 </button>
               </p>
             )}
+            {billPay && (
+              <p className={site.storeNote}>
+                To {supplier.trim() || billInfo?.supplier || "the supplier"}. Only a payment: what it was for, the floor and the cost type stay as the bill has them, and the
+                store room doesn&rsquo;t change.
+              </p>
+            )}
           </>
         )}
-        {suppliers.length > 0 && (
+        {!billPay && suppliers.length > 0 && (
           <div className={styles.chips} aria-label="Recent suppliers">
             {suppliers.slice(0, 5).map((s) => (
               <button key={s} type="button" className={site.smallChip} onClick={() => setSupplier(s)}>
@@ -1661,7 +1684,7 @@ export function ExpenseForm({
           </p>
         )}
         <button type="submit" className={inflow ? site.saveIn : site.save} disabled={saving}>
-          {saving ? (receipt.slot?.state === "uploading" ? "Uploading the receipt…" : "Saving…") : x ? "Save changes" : inflow ? "Save money in" : "Save expense"}
+          {saving ? (receipt.slot?.state === "uploading" ? "Uploading the receipt…" : "Saving…") : x ? "Save changes" : inflow ? "Save money in" : billPay ? "Save payment" : "Save expense"}
         </button>
         {x && (
           <div className={site.editButtons}>

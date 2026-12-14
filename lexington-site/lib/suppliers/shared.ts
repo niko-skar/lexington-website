@@ -45,6 +45,8 @@ export interface Bill {
   createdBy: string;
   /** The purchase order it was made from (lib/orders, 5 Nov 2026), or null. */
   poId: string | null;
+  /** That order's Material, Service or Other (null: none given, or not from an order). */
+  orderCategory: string | null;
   /** In QuickBooks: its bill there, or why not yet. */
   qboTxnId: string | null;
   qboError: string | null;
@@ -91,14 +93,44 @@ export interface SuppliersPage extends SuppliersData {
   payments: Expense[];
 }
 
-/** A bill still to pay, for the expense form's "Pays a bill?". */
-export type OpenBill = Pick<BillState, "id" | "appRef" | "supplier" | "description" | "amount" | "left" | "due">;
+/**
+ * What a payment of a bill counts as among the expenses: its order's Material, Service or Other (an order is
+ * materials unless it says otherwise), else from its cost type ("Materials:…" is materials, any other a service).
+ * Niko, 14 Dec 2026: "it's just a payment on an existing bill, not a whole new expense": a bill's payment isn't
+ * asked what it was for; the bill says, and its floor and cost type are the bill's too.
+ */
+export function billCategory(b: Pick<Bill, "poId" | "orderCategory" | "costClass">): "Material" | "Service" | "Other" {
+  if (b.poId) return b.orderCategory === "Service" || b.orderCategory === "Other" ? b.orderCategory : "Material";
+  const cls = b.costClass?.name.trim().toLowerCase() ?? "";
+  return cls.startsWith("material") ? "Material" : cls ? "Service" : "Other";
+}
+
+/**
+ * A bill still to pay, for the expense form's "Pays a bill?". Its floor, cost type and what it's for (billCategory)
+ * are what its payments get: optional, as a page kept on the phone from before 14 Dec 2026 has bills without them.
+ */
+export type OpenBill = Pick<BillState, "id" | "appRef" | "supplier" | "description" | "amount" | "left" | "due"> & {
+  floor?: string | null;
+  costClass?: { id: string; name: string } | null;
+  category?: "Material" | "Service" | "Other";
+};
 
 /** The bills still to pay (what the expense form offers), from the bills and the expenses. */
 export function openBillsOf(bills: readonly Bill[], expenses: readonly Expense[], today: string): OpenBill[] {
   return suppliersFrom([], bills, expenses, today)
     .bills.filter((b) => b.left > 0)
-    .map((b) => ({ id: b.id, appRef: b.appRef, supplier: b.supplier, description: b.description, amount: b.amount, left: b.left, due: b.due }));
+    .map((b) => ({
+      id: b.id,
+      appRef: b.appRef,
+      supplier: b.supplier,
+      description: b.description,
+      amount: b.amount,
+      left: b.left,
+      due: b.due,
+      floor: b.floor,
+      costClass: b.costClass,
+      category: billCategory(b),
+    }));
 }
 
 /** A name as compared: no case, no extra spaces, no "(supplier)" QuickBooks adds when the name is taken. */

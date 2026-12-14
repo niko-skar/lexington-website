@@ -404,7 +404,7 @@ export function ExpensesApp({
         const left = Math.round((bill.amount - before - expense.amount) * 100) / 100;
         billNote = left > 0.004 ? ` · ${money(left)} left on ${bill.appRef ?? "the bill"}` : ` · ${bill.appRef ?? "the bill"} paid off`;
       }
-      showToast({ text: wasEdit ? `Changes saved · ${expense.ref ?? ""}` : `${isInflow(expense) ? "Money in saved" : "Expense saved"} · ${expense.ref ?? ""} · ${money(expense.amount)}${billNote}${extraNote}${stockNote}` });
+      showToast({ text: wasEdit ? `Changes saved · ${expense.ref ?? ""}` : `${isInflow(expense) ? "Money in saved" : expense.billId ? "Payment saved" : "Expense saved"} · ${expense.ref ?? ""} · ${money(expense.amount)}${billNote}${extraNote}${stockNote}` });
       // The store's stock may have moved (a purchase into the store room, or one changed), a bank debit matched it, or a
       // supplier's bill has less left to pay.
       if (expense.toStore || wasEdit || expense.billId || pendingCount.current > 0) void refresh();

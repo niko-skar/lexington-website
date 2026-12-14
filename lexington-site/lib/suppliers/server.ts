@@ -40,6 +40,7 @@ const BILL_FIELDS = `{
   createdAt,
   "createdBy": coalesce(createdBy, ""),
   "poId": poId,
+  "orderCategory": *[_type == "purchaseOrder" && _id == ^.poId][0].category,
   "qboTxnId": qbo.txnId,
   "qboError": qbo.error
 }`;

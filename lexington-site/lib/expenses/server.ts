@@ -7,6 +7,7 @@ import { cleanOrderLink, orderUsed } from "@/lib/orders/link";
 import { cleanAlreadyIn, orderCheckIns, orderOfPayment } from "@/lib/store/deliveriesServer";
 import { cachedBookLists } from "@/lib/quickbooks/booksCache";
 import { getBuyersClient } from "@/lib/sanity/buyersClient";
+import { billCategory, type Bill } from "@/lib/suppliers/shared";
 import { BILL_PREFIX, EXPENSE_COUNTER_ID, EXPENSE_PREFIX, EXPENSE_SETTINGS_ID, isId, newId, QBO_GONE_PREFIX, SHEET_DELETION_PREFIX } from "@/lib/site/ids";
 import { itemForPurchase } from "@/lib/store/server";
 import { cleanText, TodoError } from "@/lib/todo/server";
@@ -172,17 +173,22 @@ function cleanReceiptId(value: unknown) {
 async function fields(me: TodoMe, body: Record<string, unknown>, receiptId: string | null, self: string | null = null) {
   const kind: "expense" | "inflow" = body.kind === "inflow" ? "inflow" : "expense";
   const inflow = kind === "inflow";
-  const forWho = pick(body.forWho ?? "Site", FOR_WHO, "Pick who it's for: Site, House, Niko or Event.");
   const amount = Math.round(cleanNumber(body.amount, inflow ? "Enter the amount received." : "Enter the amount paid.") * 100) / 100;
+  // Paying a supplier's bill (lib/suppliers): only a payment. Niko, 14 Dec 2026: "the materials should already have
+  // counted into the store room from the bill as the goods were delivered ... it's just a payment on an existing bill,
+  // not a whole new expense". What it was for, its floor and cost type are the bill's (billCategory), and it adds
+  // nothing to the store room.
+  const bill = inflow ? null : await paidBill(body.billId, amount, self);
+  const forWho = bill ? "Site" : pick(body.forWho ?? "Site", FOR_WHO, "Pick who it's for: Site, House, Niko or Event.");
   const method = pick(body.method, METHODS, inflow ? "Pick how the money came in." : "Pick how it was paid.");
-  const category = inflow ? null : pick(body.category, CATEGORIES, "Pick Material, Service or Other.");
+  const category = inflow ? null : bill ? billCategory(bill) : pick(body.category, CATEGORIES, "Pick Material, Service or Other.");
   // A payment of the company's own taxes (to GRA, SSNIT or the pension trustee): which return it pays. Money out only.
-  const taxPaid = inflow ? null : cleanTaxPaid(body.taxPaid);
+  const taxPaid = inflow || bill ? null : cleanTaxPaid(body.taxPaid);
   // The floors, and the QuickBooks locations that aren't one ("Foundations", "Stormdrain"). A tax payment isn't a cost
-  // of any floor: it has none.
+  // of any floor: it has none. A bill's payment is on the bill's (a bill with none is for the whole building).
   const onFloor = !inflow && forWho === "Site" && !taxPaid;
-  const areas = onFloor ? areasWith(FLOORS, (await cachedBookLists().catch(() => ({ locations: [] }))).locations) : [];
-  const floor = onFloor ? pick(body.floor, areas, "Pick the floor or area.") : null;
+  const areas = onFloor && !bill ? areasWith(FLOORS, (await cachedBookLists().catch(() => ({ locations: [] }))).locations) : [];
+  const floor = bill ? bill.floor || "Whole building" : onFloor ? pick(body.floor, areas, "Pick the floor or area.") : null;
   // VAT is in the amount; Niko, 23 Oct 2026: "if VAT is ticked then a photo is required".
   const vat = body.vat === true;
   let vatRate: number | null = null;
@@ -199,7 +205,7 @@ async function fields(me: TodoMe, body: Record<string, unknown>, receiptId: stri
   let itemId: string | null = null;
   let toStore = false;
   let alreadyIn: string | null = null;
-  if (category === "Material") {
+  if (category === "Material" && !bill) {
     material = cleanText(body.material, MAX_MATERIAL, "material").replace(/\s+/g, " ");
     if (!material) throw new TodoError(400, "Write which material you bought.");
     qty = Math.round(cleanNumber(body.qty ?? 1, "Pick how many.") * 1000) / 1000;
@@ -222,24 +228,22 @@ async function fields(me: TodoMe, body: Record<string, unknown>, receiptId: stri
     ...(self && body.taxPaid === undefined ? {} : { taxPaid }),
     vat,
     vatRate,
-    supplier: cleanText(body.supplier, MAX_SUPPLIER, "supplier"),
-    description: cleanText(body.description, MAX_DESCRIPTION, "description"),
+    supplier: cleanText(body.supplier, MAX_SUPPLIER, "supplier") || (bill?.supplier ?? ""),
+    description: cleanText(body.description, MAX_DESCRIPTION, "description") || (bill ? `Pays ${bill.appRef ?? "a bill"}: ${bill.description}`.slice(0, MAX_DESCRIPTION).trim() : ""),
     floor,
     method,
-    category,
-    material,
-    qty,
-    itemId,
-    toStore,
+    // A bill's payment changed later keeps what it was saved as, materials and all: before 14 Dec 2026 a bill's payment
+    // said what it bought, and could put it into the store room (that stock stays as it was counted).
+    ...(bill && self ? {} : { category, material, qty, itemId, toStore }),
     // A change from a page that doesn't know about deliveries leaves the tie as it was.
-    ...(self && body.alreadyIn === undefined ? {} : { alreadyIn }),
-    // The QuickBooks class (cost type): site expenses only (not a tax payment: it isn't a cost).
-    costClass: onFloor ? cleanClass(body.costClass) : null,
+    ...((bill && self) || (self && body.alreadyIn === undefined) ? {} : { alreadyIn }),
+    // The QuickBooks class (cost type): site expenses only (not a tax payment: it isn't a cost). A bill's payment: the bill's.
+    costClass: bill ? bill.costClass : onFloor ? cleanClass(body.costClass) : null,
     // The supplier's bill it pays (lib/suppliers): money out only.
-    billId: inflow ? null : await cleanBillId(body.billId, amount, self),
+    billId: bill?.id ?? null,
     // The purchase order it pays for (lib/orders): set when it's made from one ("Pay it now"); a change leaves it be.
     ...(!self && !inflow && body.poId ? { poId: await cleanOrderLink(body.poId) } : {}),
-    moreLines: category === "Material" ? await cleanMoreLines(me, body.moreLines, self) : [],
+    ...(bill && self ? {} : { moreLines: category === "Material" && !bill ? await cleanMoreLines(me, body.moreLines, self) : [] }),
   };
 }
 
@@ -297,15 +301,22 @@ function cleanMoreReceipts(value: unknown): string[] {
 }
 const moreReceiptRefs = (ids: string[]) => ids.map((id) => ({ _key: randomBytes(4).toString("hex"), ...receiptRef(id) }));
 
+/** A bill being paid: what its payment takes from it. */
+type PaidBill = Pick<Bill, "id" | "appRef" | "supplier" | "description" | "floor" | "costClass" | "poId" | "orderCategory">;
+
 /**
  * The bill a payment pays: one that's there (not deleted), or none. It can't pay more than the bill has left
  * (QuickBooks would refuse the bill payment): the rest goes in as an expense of its own, or the bill is changed first.
  */
-async function cleanBillId(value: unknown, amount: number, self: string | null): Promise<string | null> {
+async function paidBill(value: unknown, amount: number, self: string | null): Promise<PaidBill | null> {
   if (value === null || value === undefined || value === "") return null;
   if (!isId(BILL_PREFIX, value)) throw new TodoError(404, "That bill isn't there any more: pick it again.");
-  const bill = await getBuyersClient().fetch<{ amount: number; appRef: string | null; paid: number | null } | null>(
-    `*[_id == $id && _type == "supplierBill" && !coalesce(deleted, false)][0]{ amount, appRef, "paid": math::sum(*[_type == "siteExpense" && billId == $id && _id != $self && coalesce(kind, "expense") == "expense"].amount) }`,
+  const bill = await getBuyersClient().fetch<(Omit<PaidBill, "id"> & { amount: number; paid: number | null }) | null>(
+    `*[_id == $id && _type == "supplierBill" && !coalesce(deleted, false)][0]{
+      amount, appRef, "supplier": coalesce(supplier, ""), "description": coalesce(description, ""), "floor": floor, "costClass": costClass{ id, name },
+      "poId": poId, "orderCategory": *[_type == "purchaseOrder" && _id == ^.poId][0].category,
+      "paid": math::sum(*[_type == "siteExpense" && billId == $id && _id != $self && coalesce(kind, "expense") == "expense"].amount)
+    }`,
     { id: value, self: self ?? "" }
   );
   if (!bill) throw new TodoError(404, "That bill isn't there any more: pick it again.");
@@ -318,7 +329,16 @@ async function cleanBillId(value: unknown, amount: number, self: string | null):
         : `${bill.appRef ?? "That bill"} is paid off already: pick "No bill".`
     );
   }
-  return value;
+  return {
+    id: value,
+    appRef: bill.appRef ?? null,
+    supplier: bill.supplier,
+    description: bill.description,
+    floor: bill.floor ?? null,
+    costClass: bill.costClass?.id && bill.costClass.name ? { id: bill.costClass.id, name: bill.costClass.name } : null,
+    poId: bill.poId ?? null,
+    orderCategory: bill.orderCategory ?? null,
+  };
 }
 
 function cleanClass(value: unknown): { id: string; name: string } | null {
@@ -346,8 +366,11 @@ export async function createExpense(me: TodoMe, body: Record<string, unknown>, e
   const more = cleanMoreReceipts(body.moreReceiptIds);
   if (more.length && !receiptId) throw new TodoError(400, "Add the receipt first, then the other photos.");
   const data = await fields(me, body, receiptId);
-  // Paying for an order (or its bill) whose goods were checked in already: those lines are tied to the check-ins.
-  const order = data.kind === "expense" ? await orderOfPayment("poId" in data ? data.poId : null, data.billId) : null;
+  // Paying for an order whose goods were checked in already: its lines into the store room are tied to the check-ins.
+  // (A bill's payment has no lines: the bill's goods counted as they came.)
+  const moreLines = data.moreLines ?? [];
+  const intoStore = !!data.toStore || moreLines.some((l) => l.toStore);
+  const order = data.kind === "expense" && intoStore ? await orderOfPayment("poId" in data ? data.poId : null, data.billId) : null;
   if (order) {
     const checkIns = await orderCheckIns(order);
     const tie = (line: { itemId: string | null; toStore: boolean; alreadyIn?: string | null }) => {
@@ -356,9 +379,9 @@ export async function createExpense(me: TodoMe, body: Record<string, unknown>, e
       checkIns.delete(line.itemId);
       return found;
     };
-    const main = tie({ itemId: data.itemId, toStore: data.toStore, alreadyIn: "alreadyIn" in data ? data.alreadyIn : null });
+    const main = tie({ itemId: data.itemId ?? null, toStore: !!data.toStore, alreadyIn: "alreadyIn" in data ? data.alreadyIn : null });
     if (main) Object.assign(data, { alreadyIn: main });
-    for (const l of data.moreLines) l.alreadyIn = tie(l) ?? l.alreadyIn;
+    for (const l of moreLines) l.alreadyIn = tie(l) ?? l.alreadyIn;
   }
   const id = newId(EXPENSE_PREFIX);
   const now = new Date().toISOString();
