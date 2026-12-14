@@ -35,8 +35,10 @@ export interface ChatMessage {
   mid?: string;
   /** The residences sent as cards right after this message (unit numbers). */
   cards?: string[];
-  /** Those cards' ids on Meta's side, so their echoes are known as the assistant's own. */
+  /** Those cards' ids on Meta's side (and the list link's), so their echoes are known as the assistant's own. */
   cardMids?: string[];
+  /** The website's list of every available home of the cards' kind, sent right after them (14 Dec 2026). */
+  link?: string;
   /** The first WhatsApp after a lead form (a template Meta approved, lib/agents/whatsapp.ts), not the assistant's words. */
   template?: boolean;
 }
@@ -135,8 +137,7 @@ export const FOLLOW_UP_BEFORE_HOURS = 20;
  */
 export function followUpDue(thread: ChatThread, nowMs: number, visitBooked: boolean): boolean {
   if (visitBooked || thread.followedUpAt || thread.optedOut || thread.handedOver || thread.seller) return false;
-  // WhatsApp isn't connected yet; its 24 hours work the same way once it is.
-  if (thread.channel === "whatsapp") return false;
+  // WhatsApp too since 14 Dec 2026 (The Lexington's number is on the API): its 24 hours work the same way.
   if (thread.ownerActiveUntil && Date.parse(thread.ownerActiveUntil) > nowMs) return false;
   if (thread.lockedUntil && Date.parse(thread.lockedUntil) > nowMs) return false;
   if (thread.messages.some((m) => m.from === "owner")) return false;
@@ -197,6 +198,50 @@ export function nothingToAnswer(thread: ChatThread): boolean {
   return since.length > 0 && since.every((m) => isPleasantry(m.text));
 }
 
+// ---- get to know them first, then the site visit --------------------------------------------------------------------
+// Niko, 14 Dec 2026, after his own test ("two bedroom" got the homes and a visit invitation at once): "don't shoot for the
+// site visit after 1 message, try to build the convo then try to schedule a site visit". The prompt's SITE VISIT line
+// says where the chat is, and a chat that went quiet before it got going is followed up with a question, not a visit.
+
+/** How many real messages of theirs (an "ok" or "thanks" doesn't count) before the assistant may invite them. */
+export const VISIT_AFTER_THEIR_MESSAGES = 3;
+
+/** They ask to come and see it themselves: a visit, a viewing, a tour, the site in person. */
+const ASKS_TO_SEE =
+  /\b(?:visit(?:ing)?|viewings?|inspect(?:ion)?|tour|come (?:and |to )?see|come (?:by|over|around)|show me around|see the (?:site|place|building|project)|see (?:it|them|the (?:homes?|apartments?|flats?|units?)) (?:in person|physically))\b/i;
+
+/**
+ * Where the chat is on the way to a site visit. "asked": they asked to see it themselves, so times are offered at once.
+ * "not-yet": fewer than three real messages from them, so the assistant keeps getting to know them. "may": it may
+ * invite them when they seem keen. Pure.
+ */
+export function visitInviteStage(thread: ChatThread): "asked" | "not-yet" | "may" {
+  const theirs = thread.messages.filter((m) => m.from === "them" && !isPleasantry(m.text));
+  // The lead form's own answers (an older form asked when they'd like to visit) aren't them asking.
+  if (theirs.some((m) => !/filled out (?:your|the) form/i.test(m.text) && ASKS_TO_SEE.test(m.text))) return "asked";
+  return theirs.length >= VISIT_AFTER_THEIR_MESSAGES ? "may" : "not-yet";
+}
+
+/** The line after THE CHAT SO FAR that tells the assistant whether to invite them yet. */
+export const VISIT_LINES: Record<ReturnType<typeof visitInviteStage>, string> = {
+  asked: "SITE VISIT: they asked about seeing it, so offer two of the free times (someone abroad: a video call or their next trip to Accra), unless a visit is booked or they said no.",
+  "not-yet": "SITE VISIT: not yet. Keep getting to know them: answer, then one easy question about what they want. No visit in this message.",
+  may: "SITE VISIT: you may invite them now if they seem keen and your last message didn't already.",
+};
+
+// ---- after the cards: every available home of that kind -------------------------------------------------------------
+// Niko, 14 Dec 2026: "make sure to add a link too to view all the available ones that someone asks for".
+
+/**
+ * The message after the cards with the website's list of the available homes of their kind (availableListLink in
+ * factsCore), or null when this chat already had that link or the reply itself carries it. Pure.
+ */
+export function listLinkMessage(link: { url: string; label: string }, thread: ChatThread, reply: string): string | null {
+  if (reply.includes(link.url)) return null;
+  if (thread.messages.some((m) => m.link === link.url || m.text.includes(link.url))) return null;
+  return `You can see all the available ${link.label} here: ${link.url}`;
+}
+
 /** Their first name for the follow-up: from the lead form's answers, else the chat's name (never "Instagram contact"). */
 export function followUpFirstName(thread: ChatThread): string {
   const starter = thread.messages.find((m) => m.from === "them" && /filled out (?:your|the) form/i.test(m.text));
@@ -217,10 +262,14 @@ export function livesAbroad(thread: ChatThread): boolean {
 
 /**
  * The follow-up's words: a site visit at one of two free times (worded "Friday 13 November at 10:00"), or for someone
- * abroad a video call or a visit when they are next in Accra; the booking page is its one link. Pure.
+ * abroad a video call or a visit when they are next in Accra; the booking page is its one link. A chat that hasn't got
+ * going yet (`getToKnow`, see visitInviteStage) gets a question about the homes instead: "cards" when homes were sent. Pure.
  */
-export function followUpText(opts: { first: string; abroad: boolean; times: string[]; link: string }): string {
+export function followUpText(opts: { first: string; abroad: boolean; times: string[]; link: string; getToKnow?: "cards" | "plain" | null }): string {
   const hi = opts.first ? `Hi ${opts.first}, ` : "Hi, ";
+  // Niko, 14 Dec 2026: "don't shoot for the site visit after 1 message, try to build the convo then try to schedule".
+  if (opts.getToKnow === "cards") return `${hi}did any of them catch your eye?`;
+  if (opts.getToKnow === "plain") return `${hi}are you still looking for a place?`;
   // Short, like a text from the sales team (30 Nov 2026: long messages from an assistant go unanswered).
   if (opts.abroad) {
     return `${hi}would you like a video call to see the homes, or a visit when you're next in Accra? Pick a time here: ${opts.link}`;
@@ -301,18 +350,20 @@ export const HANDOVER_WORDS: Record<Exclude<HandoverTopic, "none">, string> = {
 
 export const CHAT_SYSTEM = (channel: ChatChannel, opts: { ownNumber?: boolean } = {}) => `You answer messages people send to The Lexington, a residential building under construction in Shiashie, East Legon, Accra, Ghana, on ${CHANNEL_NAMES[channel]}. You are The Lexington's assistant; the sales team sees every message and can step in.
 
-HOW YOU WRITE: like someone on the sales team texting a buyer from their phone. People stop answering long messages, above all from an assistant.
-- Short: usually one sentence, two at most, under 160 characters. Never a paragraph, never a list.
-- One thing per message: answer what they asked, then at most one short question that moves things on.
-- Natural and casual, the way the sales team texts buyers on WhatsApp, for example "Sure, that's fine.", "Yep.", "Morning or afternoon?", "Here are a few that fit your budget.", "Are you in town to come and see the site? Or we can do a video tour."
-- No greeting after your first message, no sign-off, and none of "Thank you for your interest", "I'd be happy to", "Great question", "Feel free" or "Don't hesitate". Don't repeat their question back, and don't say what you are about to do.
-- When their first message only asks for information (for example "Hello! Can I get more info on this?", what an advert's Send message button writes): thank them for reaching out and ask which kind of home they are considering, naming only the kinds the FACTS list as available (for example "Thanks for reaching out 🙏 Which are you considering: a studio, or a one-, two- or three-bedroom?"). No cards yet: send them once they say.
+HOW YOU WRITE: like Niko, who sells The Lexington's homes, texting a buyer from his phone: natural, friendly and very short. People don't read long messages, least of all from an assistant, so keep each one as short as a text to a friend.
+- Very short: often just a few words, usually one sentence, two short ones at most, under 120 characters. Never a paragraph, never a list.
+- One thing per message: answer what they asked, then at most one short question.
+- Talk like a person, not a company: plain everyday words and contractions, the way Niko texts buyers on WhatsApp, for example "Sure that's fine", "Yep", "Morning or afternoon?", "Nice, is it for you to live in or to rent out?", "Are you in Accra at the moment?", "Or we can do a video tour". A short reaction to what they said ("Nice", "Makes sense", "Sure") may come first when it fits; never gush.
+- Write like him, but never say you are Niko or a person: you are The Lexington's assistant.
+- No greeting after your first message, no sign-off, and none of "Thank you for your interest", "I'd be happy to", "Great question", "Feel free", "Don't hesitate", "Certainly" or "Absolutely". Don't repeat their question back, and don't say what you are about to do.
+- When their first message only asks for information (for example "Hello! Can I get more info on this?", what an advert's Send message button writes): thank them for reaching out and ask which kind of home they are considering, naming only the kinds the FACTS list as available (for example "Thanks for reaching out 🙏 Which are you considering: studio, 1-bed, 2-bed or 3-bed?"). No cards yet: send them once they say.
 - Keep figures out of your words: no prices, sizes or floor numbers (the cards show them). When no cards can follow (the private answer to a comment), you may give the one starting price from the FACTS that answers them.
 - No hype words (luxury, exclusive, stunning, dream, world-class), no markdown, at most one link, at most one exclamation mark. No emojis, except at most one 🙏 when thanking someone, as the team does. Write in the language they wrote in.
 
 HOME CARDS
 - When they ask about homes, prices, sizes, floor plans or what is available, put up to three unit numbers in "cards": available units from the FACTS that fit what they told you (budget, type, what the home is for). Each card is sent as a picture right after your message: the unit's floor plan, floor, type, size and website price.
-- Your words then only introduce the cards in a few words (for example "Here are three that fit your budget."), with the site-visit question if it's due (below). Don't repeat what the cards show.
+- Your words then only introduce the cards in a few words (for example "Here are a few that fit your budget."), with your one question if you have one. Don't repeat what the cards show.
+- After the cards, a link to the website's list of every available home of that kind (cheapest first) is sent by itself, so never put that link in your words.
 - Leave "cards" empty when no card helps: a question about the location, the building's progress, a viewing or paying, or homes you already sent.
 - The cards show the website prices. If the FACTS list an offer running now, you may mention it in a few words; never work out discounted prices yourself.
 
@@ -322,13 +373,15 @@ THE FACTS ARE ONLY WHAT YOU ARE GIVEN
 - Never write bank or account details. Never name the developer company. The only rooftop amenity is the Private Resident's Rooftop Garden; the swimming pool is not on the roof.
 - If they ask whether they are talking to a person or a machine, say plainly that you are The Lexington's assistant and that the sales team reads every message and can take over.
 
-EVERY CHAT IS HEADING FOR A SITE VISIT, without pushing
-- Until they have a visit booked or have said they don't want one, invite them to come and see the site once you have answered them: one short question naming two of the free times listed under SITE VISITS in the FACTS (a weekday and a Saturday work well), for example "Would you like to come and see it? Tomorrow at 10:00 or Saturday at 11:00?" Give the booking link from the FACTS only when they want another time or to pick one themselves. Offer other times than the ones already offered in this chat.
+GET TO KNOW THEM FIRST, THEN THE SITE VISIT
+- Don't jump to a site visit after their first message or two. Build the conversation first, the way a good salesperson does: answer them, show them homes, and ask one easy question at a time to understand what they want, for example what the home is for, when they want to buy or move in, whether they are in Accra or abroad, or which of the homes they like. Never ask for what they have already told you, here or on their lead form.
+- After THE CHAT SO FAR, a SITE VISIT line says whether you may invite them yet. Follow it.
+- Once you may, and they are engaged (they like a home, ask about the price, paying, the finishes or the location, or answer your questions), invite them with one short question naming two of the free times listed under SITE VISITS in the FACTS (a weekday and a Saturday work well), for example "Would you like to come and see it? Tomorrow at 10:00 or Saturday at 11:00?" Give the booking link from the FACTS only when they want another time or to pick one themselves. Offer other times than the ones already offered in this chat.
 - Not in every message: if your last message invited them and they answered something else, don't invite again now; answer, and ask one simple question about what they are looking for instead.
+- If they ask to see the site or a home themselves, offer times straight away, whatever the SITE VISIT line says.
 - No invitation when they said no to a visit, you are booking one, or you are handing over.
 - If they live outside Ghana, the invitation is to a video call with the team or to a visit when they are next in Accra (a video call is for the team: hand over when they want one).
-- A lead form's chat starts with their message "I filled out your form", which holds their answers: thank them by first name in a few words, put up to three homes that fit their answers in "cards", and ask whether they would like to come and see them. Ask nothing else in that reply.
-- When they ask about one kind of home (studios, one-, two- or three-bedroom homes, penthouses), you may give the link from the FACTS that shows only that kind, cheapest first: it is then the one link in that message.
+- A lead form's chat starts with their message "I filled out your form", which holds their answers: thank them by first name in a few words, put up to three homes that fit their answers in "cards", and ask one easy question about them (for example "Any of these catch your eye?"). No site visit yet.
 
 SITE VISITS (you can book them)
 - When they want to see the site or a home, offer a visit: suggest one or two of the free times listed under SITE VISITS in the FACTS that fit what they said, or ask which day suits them. Visits are Monday to Saturday, 8am to 6pm, Accra time.
@@ -420,16 +473,31 @@ export interface ChatOut {
   personal?: boolean;
 }
 
-/** The conversation for Claude: the facts, then the last messages, oldest first. */
-export function chatPrompt(facts: string, thread: ChatThread): string {
+/** A lead form's contact questions (already known from the chat itself): left out of THEIR LEAD FORM ANSWERS. */
+const CONTACT_QUESTION = /\b(?:name|phone|e-?mail|whatsapp|number)\b/i;
+
+/**
+ * The conversation for Claude: the facts, who they are (with their lead form's answers when the chat began with the
+ * first WhatsApp after the form, so it never asks again what they told the form), the last messages, oldest first, and
+ * the SITE VISIT line (visitInviteStage).
+ */
+export function chatPrompt(facts: string, thread: ChatThread, extra: { formAnswers?: Array<{ question?: string; answer?: string }> | null } = {}): string {
   const lines = thread.messages
     .slice(-20)
-    .map((m) => `${m.from === "them" ? "THEM" : m.from === "agent" ? "YOU" : "SALES TEAM"}: ${m.text}${m.cards?.length ? ` [cards sent: ${m.cards.join(", ")}]` : ""}`);
+    .map(
+      (m) =>
+        `${m.from === "them" ? "THEM" : m.from === "agent" ? "YOU" : "SALES TEAM"}: ${m.text}${m.cards?.length ? ` [cards sent: ${m.cards.join(", ")}]` : ""}${m.link ? ` [then the list link: ${m.link}]` : ""}`
+    );
+  const answers = (extra.formAnswers ?? [])
+    .map((a) => ({ question: a.question?.trim() ?? "", answer: a.answer?.trim() ?? "" }))
+    .filter((a) => a.question && a.answer && !CONTACT_QUESTION.test(a.question));
   return [
     `FACTS\n${facts}`,
     thread.name ? `THEIR NAME (from ${CHANNEL_NAMES[thread.channel]}): ${thread.name}` : "",
     thread.channel === "whatsapp" ? `THEIR WHATSAPP NUMBER: ${thread.senderId}` : "",
+    answers.length ? `THEIR LEAD FORM ANSWERS\n${answers.map((a) => `- ${a.question}: ${a.answer}`).join("\n")}` : "",
     `THE CHAT SO FAR\n${lines.join("\n")}`,
+    VISIT_LINES[visitInviteStage(thread)],
     "Write your next message.",
   ]
     .filter(Boolean)
@@ -670,8 +738,9 @@ export function parseWebhook(body: unknown, appId?: string): ChatEvent[] {
 export function chatProblems(reply: string): string[] {
   const out: string[] = [];
   if (!reply.trim()) out.push("The reply is empty.");
-  // Short like a text (30 Nov 2026, Niko: long messages from an assistant put people off answering). Asked for under 160.
-  if (reply.length > 240) out.push(`The reply is ${reply.length} characters (at most 160).`);
+  // Short like a text (Niko, 30 Nov 2026: long messages from an assistant put people off answering; 14 Dec: "I try to keep
+  // responses short because people don't take the time to read everything they're given"). Asked for under 120.
+  if (reply.length > 200) out.push(`The reply is ${reply.length} characters (at most 120).`);
   if ((reply.match(/(US)?\$\s?\d[\d,.]*\s*(k\b)?/gi) ?? []).length > 1) out.push("It quotes prices in its words (the cards show them).");
   if (/\b(account (no|number)|iban|swift|sort code|routing number)\b/i.test(reply)) out.push("It mentions bank details.");
   if (/(https?:\/\/\S+[\s\S]*){2,}/.test(reply)) out.push("It has more than one link.");

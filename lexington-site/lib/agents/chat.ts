@@ -40,11 +40,13 @@ import {
   holdingMessage,
   withIntro,
   joinRecords,
+  listLinkMessage,
   livesAbroad,
   nothingToAnswer,
   pickCards,
   quietReason,
   tooChatty,
+  visitInviteStage,
   wantsNoReplies,
   type ChatChannel,
   type ChatEvent,
@@ -56,7 +58,7 @@ import {
 import { factCheck } from "./factcheck";
 import { graphBase } from "./graph";
 import { loadFactPack } from "./facts";
-import { factPackText, type UnitFact } from "./factsCore";
+import { availableListLink, factPackText, type UnitFact } from "./factsCore";
 import { pageAccess } from "./metaLeads";
 import { replyWindowOpen } from "./whatsappCore";
 import { addKnown, isKnown, knownOnRecords, lineFor } from "./whatsappLines";
@@ -524,6 +526,8 @@ async function draft(thread: ChatThread, nowMs: number, opts: { ownNumber?: bool
   // The free site-visit hours of the next days: the assistant may offer and book only these.
   const free = await freeVisitSlots(nowMs, 8).catch(() => [] as SlotKey[]);
   const pack = { ...(await loadFactPack()), visits: { free, nowMs } };
+  // A chat that began with the first WhatsApp after a lead form: what they told the form, so it isn't asked again.
+  const formAnswers = thread.leadId && thread.messages.some((m) => m.template) ? await leadFormAnswers(thread.leadId) : null;
   // What they said since the last reply (theirs may be several messages in a row).
   const lastOurs = thread.messages.map((m) => m.from !== "them").lastIndexOf(true);
   const latest = thread.messages.slice(lastOurs + 1).map((m) => m.text).join("\n");
@@ -539,7 +543,7 @@ async function draft(thread: ChatThread, nowMs: number, opts: { ownNumber?: bool
       const again = attempt ? `\n\nYOUR LAST DRAFT: ${text}\nTO FIX: ${problems.join(" ")} Write it again: one short sentence or two, the figures left to the cards.` : "";
       const written = await writeWithClaude<ChatOut>({
         system: CHAT_SYSTEM(thread.channel, { ownNumber: opts.ownNumber }),
-        content: [{ type: "text", text: chatPrompt(factPackText(pack), thread) + again }],
+        content: [{ type: "text", text: chatPrompt(factPackText(pack), thread, { formAnswers }) + again }],
         schema: opts.ownNumber ? CHAT_SCHEMA_OWN_NUMBER : CHAT_SCHEMA,
         effort: "low",
         maxTokens: 3000,
@@ -587,6 +591,13 @@ async function draft(thread: ChatThread, nowMs: number, opts: { ownNumber?: bool
           .filter((u): u is UnitFact => Boolean(u))
       : [];
   return { text, cards, handover, topic, reason, out, vat: pack.vat, book };
+}
+
+/** A prospect's lead form answers, for a chat that began with the first WhatsApp after the form. Never throws. */
+async function leadFormAnswers(leadId: string): Promise<Array<{ question?: string; answer?: string }> | null> {
+  return getBuyersClient()
+    .fetch<Array<{ question?: string; answer?: string }> | null>(`*[_id == $id][0].formAnswers`, { id: leadId })
+    .catch(() => null);
 }
 
 /** "That time isn't free": the free hours that day (or the next days), else the booking page. */
@@ -957,18 +968,43 @@ export async function handleChatEvent(ev: ChatEvent, nowMs = Date.now()): Promis
           )) ?? current;
         // Then the homes, as the website's cards; kept on the reply so their echoes are known as ours.
         const cards = mid ? await sendCards(current, d.cards, d.vat ?? NO_VAT) : [];
+        // Then the website's list of every available home of that kind, once per kind in a chat (Niko, 14 Dec 2026: "make
+        // sure to add a link too to view all the available ones that someone asks for").
+        const list = cards.length ? availableListLink(cards.map((c) => d.cards.find((u) => u.unitNumber === c.unit)?.type ?? "")) : null;
+        const listText = list ? listLinkMessage(list, current, d.text) : null;
+        let listMid: string | null = null;
+        if (listText) {
+          try {
+            listMid = await send(current, { text: listText });
+          } catch (error) {
+            console.error("[chat] the list link couldn't be sent:", error instanceof Error ? error.message : error);
+          }
+        }
         if (cards.length) {
           thread =
             (await updateThread(
               id,
               (t) => {
-                t.messages = t.messages.map((m) => (m._key === key ? { ...m, cards: cards.map((c) => c.unit), cardMids: cards.map((c) => c.mid) } : m));
+                t.messages = t.messages.map((m) =>
+                  m._key === key
+                    ? {
+                        ...m,
+                        cards: cards.map((c) => c.unit),
+                        cardMids: [...cards.map((c) => c.mid), ...(listMid ? [listMid] : [])],
+                        ...(listMid && list ? { link: list.url } : {}),
+                      }
+                    : m
+                );
                 return t;
               },
               fresh
             )) ?? thread;
         }
-        if (mid) await leadNote(thread.leadId, `${CHANNEL_NAMES[current.channel]}, assistant: ${d.text}${cards.length ? ` [cards: ${cards.map((c) => c.unit).join(", ")}]` : ""}`);
+        if (mid)
+          await leadNote(
+            thread.leadId,
+            `${CHANNEL_NAMES[current.channel]}, assistant: ${d.text}${cards.length ? ` [cards: ${cards.map((c) => c.unit).join(", ")}]` : ""}${listMid ? ` ${listText}` : ""}`
+          );
         // The assistant has answered them: their enquiry no longer waits for a first reply (19 Nov 2026).
         if (mid) await answeredInChat(thread.leadId, current.channel, "assistant", d.text);
         if (d.out) {
@@ -1018,8 +1054,9 @@ async function forgetThread(id: string): Promise<void> {
 // ---- one follow-up when a chat goes quiet (the rules are in chatCore.ts) ------------------------------------
 
 /**
- * Sends the site-visit follow-up to each chat that is due one, at most `max` a run (the agents' run calls this once an
- * hour). A chat gets one at most, ever: it is marked before the message goes. Never throws.
+ * Sends the follow-up to each chat that is due one, at most `max` a run (the agents' run calls this once an hour): a
+ * site-visit invitation, or in a chat that hasn't got going yet a question about the homes (Niko, 14 Dec 2026). A chat
+ * gets one at most, ever: it is marked before the message goes. Never throws.
  */
 export async function followUpQuietChats(nowMs = Date.now(), max = 5): Promise<{ sent: string[]; failed: string[] }> {
   const done = { sent: [] as string[], failed: [] as string[] };
@@ -1042,7 +1079,9 @@ export async function followUpQuietChats(nowMs = Date.now(), max = 5): Promise<{
     const free = await freeVisitSlots(nowMs, 8).catch(() => [] as SlotKey[]);
     const times = twoFreeTimes(free, nowMs).map((k) => slotLabel(k));
     for (const thread of due) {
-      const text = followUpText({ first: followUpFirstName(thread), abroad: livesAbroad(thread), times, link: `${SITE_URL}/visit` });
+      const young = visitInviteStage(thread) === "not-yet";
+      const getToKnow = young ? (thread.messages.some((m) => m.cards?.length) ? "cards" : "plain") : null;
+      const text = followUpText({ first: followUpFirstName(thread), abroad: livesAbroad(thread), times, link: `${SITE_URL}/visit`, getToKnow });
       // Marked first, so no later run can send it again.
       let claimed = false;
       await updateThread(

@@ -348,6 +348,27 @@ export function typeLinksFor(units: ReadonlyArray<{ type: string; status: string
   }));
 }
 
+/** The kinds as a chat names them (Niko texts "1-bed", "2-bed"); the penthouse first, as a duplex penthouse is "3BR …". */
+const CHAT_KINDS: Array<[RegExp, string, string]> = [
+  [/penthouse/i, "penthouse", "penthouses"],
+  [/^studio/i, "studio", "studios"],
+  [/^one\b/i, "1-bed", "1-beds"],
+  [/^two\b/i, "2-bed", "2-beds"],
+  [/^three\b/i, "3-bed", "3-beds"],
+];
+
+/**
+ * The Residences page with only the available homes of the cards' kind, cheapest first (?type=2-bed&status=available),
+ * or every available home, cheapest first, when the cards are of several kinds. Sent after a chat's cards (Niko, 14 Dec
+ * 2026: "make sure to add a link too to view all the available ones that someone asks for"). Pure.
+ */
+export function availableListLink(types: ReadonlyArray<string>): { url: string; label: string } {
+  const kinds = new Set(types.map((t) => CHAT_KINDS.find(([kind]) => kind.test(t)) ?? null));
+  const only = kinds.size === 1 ? [...kinds][0] : null;
+  if (only) return { url: `${SITE_URL}/residences?type=${only[1]}&status=available`, label: only[2] };
+  return { url: `${SITE_URL}/residences?status=available`, label: "homes" };
+}
+
 /** The pack as the plain text Claude is given. Everything a reply may say is in here. */
 export function factPackText(pack: FactPack): string {
   const lines: string[] = [];
