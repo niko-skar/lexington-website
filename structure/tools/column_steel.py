@@ -16,11 +16,21 @@ import pathlib
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
+def poured(spec, note):
+    """'5' is one gridline; 'B-G' is the run of lettered gridlines from B to G."""
+    if not spec:
+        return None
+    if "-" in spec:
+        a, b = spec.split("-", 1)
+        return {"from": a.strip(), "to": b.strip(), "note": note}
+    return {"line": spec, "note": note}
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("sheet")
     ap.add_argument("out")
-    ap.add_argument("--poured", help="gridline poured, shown first")
+    ap.add_argument("--poured", help="gridline poured (5), or a run of gridlines (B-G); shown first")
     ap.add_argument("--poured-note", default="", help="when it was poured, e.g. 'Thu 10 Dec'")
     a = ap.parse_args()
 
@@ -41,7 +51,7 @@ def main():
         "slab": s["corners"],
         "members": members,
         "cores": [{"ref": c["ref"], "box": c["box"], "wall": c.get("wall", 300)} for c in s.get("cores", [])],
-        "poured": {"line": a.poured, "note": a.poured_note} if a.poured else None,
+        "poured": poured(a.poured, a.poured_note),
     }
     tpl = (ROOT / "steel" / "index.html").read_text()
     assert "/*DATA*/null" in tpl

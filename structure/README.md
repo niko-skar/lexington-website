@@ -93,15 +93,18 @@ python3 structure/tools/draw_sheet.py structure/private/sheets/sheet-2.json stru
 ## Column steel (3D)
 
 `structure/steel/index.html` is a 3D page of the steel cages for the columns and shear walls that rise from a floor,
-with the quantities per bar size, a cut list by bar mark and the 12 m bars to buy, for the whole floor, a gridline or
-one column. The bar layouts, marks and cut lengths are typed into the page from the engineer's column and wall
+with the quantities per bar size, a cut list by bar mark and the 12 m bars to buy, for the whole floor, a gridline, a
+run of gridlines or one column. The bar layouts, marks and cut lengths are typed into the page from the engineer's column and wall
 details (18 Feb 2026 set, sheets 009 to 012, lift +7.20 to +10.50); the starters are drawn where the floor below
 was taped. Build it from a sheet export (above):
 
 ```
 python3 structure/tools/column_steel.py structure/private/sheets/sheet-2.json structure/private/steel/index.html \
-    [--poured 5 --poured-note "Thu 10 Dec"]
+    [--poured B-G --poured-note "Thu 10 Dec"]
 ```
+
+`--poured` takes one gridline (`5`) or a run of lettered gridlines (`B-G`); the page opens on it. "To buy" is the
+weight of the 12 m bars, offcuts included; "fixed" is the steel left in the cages.
 
 The built page carries as-built positions, so it stays in the private folder.
 
