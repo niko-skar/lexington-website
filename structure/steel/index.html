@@ -1,0 +1,472 @@
+<title>2nd floor column steel</title>
+<meta name="claude:search" content="A 3D model of the reinforcement cages for the columns that continue up from a building's 2nd floor slab, with steel quantities per bar size. Pick a gridline or tap a column to see its vertical bars, links and starter bars, and how many 12 m bars of each size to buy. Works like a bar bending schedule beside a rotating 3D view.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: a site engineer's steel take-off
+   IDEA the engineer's column details sheet: bar marks, cut lengths, and the cage itself, turned in 3D
+   PICTURE the as-built 2nd floor slab with every continuing cage, bars coloured by size, cast-in starters grey
+   COLOUR white ground, cobalt title strip, rust 20 mm, cobalt 16 mm, green 10 mm links, grey for what is already there
+   TYPE Space Grotesk 600 + Inter
+   LAYOUT laptop: strip, then 3D left (sticky) with picker and tables right; phone: strip, 3D, picker, tables */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0a0d18);--ink:light-dark(#0b1020,#e7ebf7);--muted:light-dark(#4b556b,#a3abc0);--rule:light-dark(#dbe1ee,#243052);--zone:light-dark(#eef2ff,#111a31);--stage:light-dark(#f1f4fb,#0d1426);--cobalt:light-dark(#1240e0,#2a4fe0);--concrete:light-dark(#7f889c,#8d97ad);--clay:light-dark(#b4532a,#e3825a);--h20:light-dark(#c4420e,#ff8148);--h16:light-dark(#1240e0,#809aff);--h10:light-dark(#0e8a51,#3fd08f);--st:light-dark(#9aa1b0,#5d667c)}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 Inter,system-ui,sans-serif;overflow-x:clip}
+button{font-family:inherit}
+.strip{background:var(--cobalt);color:#fff;padding-block:18px;padding-left:max(4vw,16px,env(safe-area-inset-left,0px));padding-right:max(4vw,16px,env(safe-area-inset-right,0px))}
+.strip .in{max-width:1560px;margin:0 auto;display:flex;flex-wrap:wrap;gap:14px 40px;align-items:flex-end;justify-content:space-between}
+h1{margin:0;font:600 clamp(28px,3.2vw,40px)/1.05 "Space Grotesk",Inter,sans-serif;letter-spacing:-.02em}
+.sub{margin:8px 0 0;font-size:15px;color:#dfe6ff;max-width:62ch}
+.figs{display:flex;flex-wrap:wrap;gap:10px 28px}
+.fig b{display:block;font:600 clamp(26px,2.6vw,34px)/1.05 "Space Grotesk",Inter,sans-serif;font-variant-numeric:tabular-nums;white-space:nowrap}
+.fig span{font-size:13px;color:#dfe6ff;white-space:nowrap}
+.sw{display:inline-block;width:11px;height:11px;border-radius:3px;margin-right:6px;vertical-align:-1px}
+.strip .sw{box-shadow:0 0 0 1.5px #fff}
+.d20{background:var(--h20)}
+.d16{background:var(--h16)}
+.d10{background:var(--h10)}
+.dst{background:var(--st)}
+.work{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(0,1fr);max-width:1560px;margin:0 auto}
+.view{position:sticky;top:0;align-self:start;height:min(100svh,940px);display:flex;flex-direction:column;border-right:1px solid var(--rule)}
+#stage{position:relative;flex:1;background:var(--stage);overflow:hidden}
+#c{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab}
+.hud{position:absolute;top:12px;left:12px;right:12px;display:flex;flex-wrap:wrap;gap:6px}
+.tool{font:600 14px/1 Inter,sans-serif;height:40px;padding:0 14px;border-radius:8px;border:1px solid var(--rule);background:color-mix(in srgb,var(--bg) 90%,transparent);color:var(--ink);cursor:pointer}
+.tool:hover{border-color:var(--cobalt)}
+.tool[aria-pressed=false]{color:var(--muted);text-decoration:line-through}
+.hint{position:absolute;left:12px;right:12px;bottom:10px;margin:0;font-size:13px;color:var(--muted);pointer-events:none}
+.msg{position:absolute;inset:0;display:grid;place-items:center;margin:0;padding:16px;color:var(--muted);text-align:center}
+.legend{display:flex;flex-wrap:wrap;gap:6px 18px;padding:10px 16px;font-size:13px;color:var(--muted);border-top:1px solid var(--rule)}
+.legend .ring{display:inline-block;width:11px;height:11px;border:2px solid var(--clay);border-radius:2px;margin-right:6px;vertical-align:-1px}
+.panel{padding:22px max(4vw,16px,env(safe-area-inset-right,0px)) 48px 28px;container-type:inline-size}
+@container (max-width:440px){table{font-size:13px}th,td{padding:7px 5px}}
+.pick{display:grid;gap:8px}
+.pick .row{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.pick .lab{font-size:13px;color:var(--muted);width:64px}
+.chip{font:600 15px/1 Inter,sans-serif;min-width:42px;height:42px;padding:0 13px;border-radius:21px;border:1px solid var(--rule);background:var(--bg);color:var(--ink);cursor:pointer;font-variant-numeric:tabular-nums;position:relative}
+.chip:hover{border-color:var(--cobalt)}
+.chip[aria-pressed=true]{background:var(--cobalt);border-color:var(--cobalt);color:#fff}
+.chip.poured::after{content:"";position:absolute;top:-3px;right:-3px;width:12px;height:12px;border-radius:50%;background:var(--h20);border:2px solid var(--bg)}
+.tog{display:flex;gap:10px;align-items:center;margin:14px 0 0;font-size:15px;cursor:pointer}
+.tog input{width:20px;height:20px;accent-color:var(--cobalt)}
+h2{font:600 28px/1.1 "Space Grotesk",Inter,sans-serif;letter-spacing:-.01em;margin:24px 0 4px}
+h3{font:600 15px/1.3 Inter,sans-serif;margin:26px 0 8px}
+.selS{margin:0;color:var(--muted)}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+th,td{padding:8px 10px;border-bottom:1px solid var(--rule);text-align:right;white-space:nowrap}
+th:first-child,td:first-child{text-align:left;padding-left:0}
+th:last-child,td:last-child{padding-right:0}
+thead th{font-weight:600;font-size:13px;color:var(--muted)}
+tfoot td{font-weight:600;border-bottom:0}
+td small{display:block;font-size:13px;color:var(--muted);white-space:normal}
+.dl{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:6px 14px;margin:14px 0 0;padding:14px 16px;background:var(--zone);border-radius:10px}
+.dl dt{color:var(--muted)}
+.dl dd{margin:0}
+.dl .warn{color:var(--clay);font-weight:600}
+.mems{display:flex;flex-wrap:wrap;gap:6px}
+.mem{font:500 14px/1 Inter,sans-serif;height:38px;padding:0 11px;border:1px solid var(--rule);border-radius:8px;background:var(--bg);color:var(--ink);cursor:pointer}
+.mem b{font-weight:600;margin-right:5px}
+.mem.off{border-color:var(--clay)}
+.mem.dim{color:var(--muted)}
+.mem[aria-pressed=true]{background:var(--zone);border-color:var(--cobalt)}
+.notes{margin:0;padding-left:18px;color:var(--muted);font-size:14px}
+.notes li{margin:7px 0}
+.notes b{color:var(--ink);font-weight:600}
+@media(max-width:900px){.work{grid-template-columns:minmax(0,1fr)}.view{position:relative;height:62svh;min-height:360px;border-right:0}.panel{padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}}
+@media(max-width:600px){table{font-size:13px}th,td{padding:7px 5px}.fig b{font-size:24px}.hint{display:none}}
+</style>
+
+<header class="strip">
+  <div class="in">
+    <div>
+      <h1>2nd floor column steel</h1>
+      <p class="sub">The cages for the columns rising from the 2nd floor slab (+7.20) to the next slab (+10.50). Bar counts are 12 m lengths to buy.</p>
+    </div>
+    <div class="figs" id="figs" aria-live="polite"></div>
+  </div>
+</header>
+
+<main class="work">
+  <section class="view" aria-label="3D model">
+    <div id="stage">
+      <canvas id="c" aria-label="3D model of the column cages on the 2nd floor"></canvas>
+      <div class="hud"><button class="tool" id="fit" type="button">Fit</button><button class="tool" id="top" type="button">From above</button><button class="tool" id="st" type="button" aria-pressed="true">Starters</button></div>
+      <p class="hint">Drag to turn, pinch or scroll to zoom, right-drag to pan. Tap a column or a grid bubble.</p>
+      <p class="msg" id="msg">Loading the 3D view</p>
+    </div>
+    <div class="legend">
+      <span><i class="sw d20"></i>20 mm verticals</span>
+      <span><i class="sw d16"></i>16 mm verticals and wall bars</span>
+      <span><i class="sw d10"></i>10 mm links</span>
+      <span><i class="sw dst"></i>Starters already cast in</span>
+      <span><i class="ring"></i>Taped off the drawing</span>
+    </div>
+  </section>
+
+  <aside class="panel">
+    <div class="pick" id="pick"></div>
+    <label class="tog"><input type="checkbox" id="walls"> Count the shear walls too (SW4 to SW7)</label>
+    <h2 id="selT">Whole floor</h2>
+    <p class="selS" id="selS"></p>
+    <div id="detail"></div>
+    <h3>Per bar size</h3>
+    <div class="scroll"><table id="bySize"></table></div>
+    <h3>Cut list</h3>
+    <div class="scroll"><table id="cut"></table></div>
+    <h3>In this selection</h3>
+    <div class="mems" id="mems"></div>
+    <h3>Notes</h3>
+    <ul class="notes" id="notes">
+      <li><b>Verticals are cut 5.10 m:</b> 3.10 m straight, a 250 mm crank, then 1.75 m that laps with the next lift above +10.50. Two come out of each 12 m bar.</li>
+      <li><b>Links are 10 mm at 150 mm,</b> 22 sets per column from +7.30 to +10.45.</li>
+      <li><b>Weights are the steel in the columns.</b> The 12 m bars you buy weigh about 15% more because of offcuts.</li>
+      <li><b>The next lift up</b> (+10.50 to +13.80) takes the same bars.</li>
+      <li><b>B5 and C5</b> were taped at 300 &times; 1200 and 300 &times; 1000 on this floor; the drawing has 300 &times; 600. They are drawn and counted with the drawn cage, so the engineer needs to size their steel.</li>
+      <li id="stNote"></li>
+      <li><b>C6 (G5, G7, L5, L7):</b> the bending schedule swaps the H1010 and H1011 counts. This follows the drawn section: 2 &times; H1009, 1 &times; H1010 and 2 &times; H1011 per set.</li>
+      <li><b>The lift cores</b> at D/5 and J/5 are outlines only; their steel isn't counted here.</li>
+      <li id="srcNote"></li>
+    </ul>
+  </aside>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script>
+{
+const D = /*DATA*/null;
+const $ = s => document.querySelector(s);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+const f0 = n => Math.round(n).toLocaleString("en-GB");
+const f1 = n => n.toLocaleString("en-GB", {minimumFractionDigits: 1, maximumFractionDigits: 1});
+const KG = {10: .617, 16: 1.578, 20: 2.466, 25: 3.853};
+const MM = .001, SLAB = 7200, NEXT = 10500, LEVELS = 22, L0 = 7300, STEP = 150;
+const ZK = 10300, ZC = 10550, ZT = 12300, ZS = 8950;
+const MARKS = {
+  H2001: {d: 20, L: 5100, s: "vertical: 3.10 m, crank, 1.75 m lap"},
+  H1601: {d: 16, L: 5100, s: "vertical: 3.10 m, crank, 1.75 m lap"},
+  H1605: {d: 16, L: 1820, s: "wall horizontal: 1420 with two 200 returns"},
+  H1607: {d: 16, L: 2945, s: "wall horizontal: 2545 with two 200 returns"},
+  H1001: {d: 10, L: 1680, s: "link 220 × 520"},
+  H1002: {d: 10, L: 1468, s: "inner link 114 × 520"},
+  H1003: {d: 10, L: 900, s: "link 130 × 220"},
+  H1004: {d: 10, L: 370, s: "C-hook 220"},
+  H1005: {d: 10, L: 930, s: "link 145 × 220"},
+  H1006: {d: 10, L: 670, s: "tie 520 with hooks"},
+  H1009: {d: 10, L: 1880, s: "link 220 × 620"},
+  H1010: {d: 10, L: 1868, s: "inner link 114 × 720"},
+  H1011: {d: 10, L: 960, s: "link 160 × 220"},
+  H1012: {d: 10, L: 1466, s: "end-zone link 220 × 413"},
+  H1013: {d: 10, L: 1124, s: "end-zone link 220 × 242"}
+};
+const face = (us, vs, m) => vs.flatMap(v => us.map(u => [u, v, m]));
+const ends = (e, vs, m) => [-e, e].flatMap(u => vs.map(v => [u, v, m]));
+const rect = (m, c, hu, hv) => ({m, p: [[c - hu, -hv], [c + hu, -hv], [c + hu, hv], [c - hu, hv], [c - hu, -hv]]});
+const U7 = [-242, -172, -85, 0, 85, 172, 242], U6 = [-241, -156, -50, 50, 156, 241], U8 = [-342, -241, -121, 0, 121, 241, 342];
+const SET18 = [rect("H1001", 0, 255, 105), rect("H1002", 0, 255, 52), rect("H1003", -128, 60, 105), rect("H1003", 128, 60, 105), {m: "H1004", p: [[-36, -105], [14, -105], [14, 105], [-36, 105]]}];
+const col = (L, m, sd, us, side, set) => ({L, W: 300, bars: [...face(us, [-92, 92], m), ...side], sd, set});
+const wall = (L, n, s, hm) => {
+  const h = L / 2, e = h - 45, x = h - 48, bars = [], set = [];
+  for (let i = 0; i < 5; i++) for (const u of [-1, 1]) for (const v of [-90, 90]) bars.push([u * (h - 60 - i * 100), v, "H2001"]);
+  for (let i = 0; i < n; i++) for (const v of [-90, 90]) bars.push([(i - (n - 1) / 2) * s, v, "H1601"]);
+  for (const u of [-1, 1]) set.push(rect("H1012", u * (e - 201), 201, 105), rect("H1013", u * (e - 297), 116, 105));
+  for (const v of [-106, 106]) { const r = v - Math.sign(v) * 200; set.push({m: hm, p: [[-x, r], [-x, v], [x, v], [x, r]]}); }
+  return {L, W: 300, bars, sd: {H2001: 20, H1601: 16}, set, wall: true};
+};
+const TYPES = {
+  C1: col(600, "H1601", {H1601: 20}, U7, ends(242, [-38, 38], "H1601"), SET18),
+  C2: col(600, "H1601", {H1601: 20}, U7, ends(242, [-38, 38], "H1601"), SET18),
+  C3: col(600, "H1601", {H1601: 20}, U7, ends(242, [-38, 38], "H1601"), SET18),
+  C1b: col(600, "H2001", {H2001: 25}, U7, ends(242, [-38, 38], "H2001"), SET18),
+  C1a: col(600, "H2001", {H2001: 25}, U6, ends(241, [0], "H2001"), [rect("H1001", 0, 255, 105), rect("H1005", -103, 67, 105), rect("H1005", 103, 67, 105), {m: "H1006", p: [[-262, -40], [-262, 14], [262, 14], [262, -40]]}]),
+  C6: col(800, "H2001", {H2001: 25}, U8, ends(342, [-38, 38], "H2001"), [rect("H1009", -50, 305, 105), rect("H1009", 50, 305, 105), rect("H1010", 0, 355, 52), rect("H1011", -60, 75, 105), rect("H1011", 60, 75, 105)]),
+  SW4: wall(1500, 4, 150, "H1605"), SW5: wall(1500, 4, 150, "H1605"), SW6: wall(1500, 4, 150, "H1605"), SW7: wall(2625, 8, 200, "H1607")
+};
+const pieces = t => { const o = {}; for (const b of t.bars) o[b[2]] = (o[b[2]] || 0) + 1; for (const s of t.set) o[s.m] = (o[s.m] || 0) + LEVELS; return o; };
+
+function start() {
+  const order = ax => Object.fromEntries(D.grid[ax].map((g, i) => [g[0], i]));
+  const ox = order("x"), oy = order("y");
+  const M = D.members.map((m, i) => {
+    const t = TYPES[m.type] || null, [x0, y0, x1, y1] = m.box, b = m.below;
+    const c = [(x0 + x1) / 2, (y0 + y1) / 2], bc = b ? [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2] : null;
+    const dz = m.design ? [m.design[2] - m.design[0], m.design[3] - m.design[1]] : [x1 - x0, y1 - y0];
+    return {...m, i, t, c, bc, ax: (x1 - x0) >= (y1 - y0), pcs: t ? pieces(t) : {}, size: [Math.round(x1 - x0), Math.round(y1 - y0)], drawn: dz.map(Math.round), off: bc ? [bc[0] - c[0], bc[1] - c[1]] : [0, 0]};
+  });
+  const big = m => m.measured && (m.size[0] !== m.drawn[0] || m.size[1] !== m.drawn[1]);
+  const rows = [...new Set(M.map(m => m.y))].sort((a, b) => oy[a] - oy[b]);
+  const lets = [...new Set(M.map(m => m.x))].sort((a, b) => ox[a] - ox[b]);
+  let sel = {k: "all"}, walls = false, view = null;
+  const inSel = m => sel.k === "all" || (sel.k === "line" && (m.x === sel.id || m.y === sel.id)) || (sel.k === "m" && m.key === sel.id);
+  const counted = m => !!m.t && inSel(m) && (m.kind !== "wall" || walls || sel.k === "m");
+
+  const qty = list => {
+    const pcs = {};
+    for (const m of list) for (const [k, n] of Object.entries(m.pcs)) pcs[k] = (pcs[k] || 0) + n;
+    const rowsQ = Object.entries(pcs).map(([k, n]) => { const mk = MARKS[k], per = Math.floor(12000 / mk.L), len = n * mk.L / 1000; return {k, d: mk.d, L: mk.L, s: mk.s, n, len, kg: len * KG[mk.d], bars: Math.ceil(n / per)}; })
+      .sort((a, b) => b.d - a.d || a.k.localeCompare(b.k));
+    const by = {};
+    for (const r of rowsQ) { const o = by[r.d] || (by[r.d] = {d: r.d, n: 0, len: 0, kg: 0, bars: 0}); o.n += r.n; o.len += r.len; o.kg += r.kg; o.bars += r.bars; }
+    const tot = Object.values(by).reduce((a, o) => ({n: a.n + o.n, len: a.len + o.len, kg: a.kg + o.kg, bars: a.bars + o.bars}), {n: 0, len: 0, kg: 0, bars: 0});
+    return {rows: rowsQ, by: Object.values(by).sort((a, b) => b.d - a.d), tot};
+  };
+  const dir = (v, pos, neg) => Math.abs(v) < 10 ? "" : `${Math.round(Math.abs(v))} mm ${v > 0 ? pos : neg}`;
+  const offText = m => [dir(m.off[1], "south", "north"), dir(m.off[0], "east", "west")].filter(Boolean).join(", ");
+  const barsText = t => { const c = {}; for (const b of t.bars) c[b[2]] = (c[b[2]] || 0) + 1; return Object.entries(c).map(([k, n]) => `${n} × ${MARKS[k].d} mm (${k})`).join(" + "); };
+  const linkText = t => { const c = {}; for (const s of t.set) c[s.m] = (c[s.m] || 0) + 1; return Object.entries(c).map(([k, n]) => (n > 1 ? n + " × " : "") + k).join(", "); };
+
+  function renderPanel() {
+    const list = M.filter(counted), q = qty(list);
+    const nc = list.filter(m => m.kind !== "wall").length, nw = list.filter(m => m.kind === "wall").length;
+    const skipped = M.filter(m => inSel(m) && m.kind === "wall" && !counted(m)).length;
+    const sm = sel.k === "m" ? M.find(m => m.key === sel.id) : null;
+    const title = sel.k === "all" ? "Whole floor" : sel.k === "line" ? "Gridline " + sel.id : (sm.kind === "wall" ? "Wall " : "Column ") + sm.ref;
+    $("#selT").textContent = title;
+    let s = `${nc} column${nc === 1 ? "" : "s"}` + (nw ? ` and ${nw} wall${nw === 1 ? "" : "s"}` : "") + " counted";
+    if (skipped) s += `; ${skipped} wall${skipped === 1 ? "" : "s"} on ${sel.k === "all" ? "the floor" : "this line"} not counted`;
+    if (sel.k === "line" && D.poured && D.poured.line === sel.id) s += `. Poured ${D.poured.note || ""}`.trimEnd();
+    if (sel.k === "line" && !nc && !nw && !skipped) s = "No continuing columns on this line.";
+    $("#selS").textContent = s + (s.endsWith(".") ? "" : ".");
+    const fig = d => { const o = q.by.find(x => x.d === d); return `<div class="fig"><b>${o ? f0(o.bars) : 0}</b><span><i class="sw d${d}"></i>${d} mm bars</span></div>`; };
+    $("#figs").innerHTML = fig(20) + fig(16) + fig(10) + `<div class="fig"><b>${f0(q.tot.kg)} kg</b><span>${esc(title)}</span></div>`;
+    $("#bySize").innerHTML = `<thead><tr><th>Bar</th><th>Pieces</th><th>Length</th><th>Weight</th><th>12 m bars</th></tr></thead><tbody>` +
+      (q.by.length ? q.by.map(o => `<tr><td><i class="sw d${o.d}"></i>${o.d} mm</td><td>${f0(o.n)}</td><td>${f1(o.len)} m</td><td>${f0(o.kg)} kg</td><td>${f0(o.bars)}</td></tr>`).join("") : `<tr><td colspan="5">Nothing counted</td></tr>`) +
+      `</tbody><tfoot><tr><td>Total</td><td>${f0(q.tot.n)}</td><td>${f1(q.tot.len)} m</td><td>${f0(q.tot.kg)} kg</td><td>${f0(q.tot.bars)}</td></tr></tfoot>`;
+    $("#cut").innerHTML = `<thead><tr><th>Mark</th><th>Cut length</th><th>Pieces</th><th>12 m bars</th></tr></thead><tbody>` +
+      q.rows.map(r => `<tr><td><b>${r.k}</b><small>${r.d} mm ${esc(r.s)}</small></td><td>${f0(r.L)} mm</td><td>${f0(r.n)}</td><td>${f0(r.bars)}</td></tr>`).join("") + `</tbody>`;
+    if (sm && sm.t) {
+      const t = sm.t, sd = Object.values(t.sd)[0];
+      $("#detail").innerHTML = `<dl class="dl"><dt>Type</dt><dd>${esc(sm.type)}, ${sm.drawn[0]} × ${sm.drawn[1]} drawn</dd>` +
+        (big(sm) ? `<dt>Taped</dt><dd class="warn">${sm.size[0]} × ${sm.size[1]}: steel needs the engineer</dd>` : "") +
+        `<dt>Verticals</dt><dd>${barsText(t)}</dd><dt>Links</dt><dd>${LEVELS} sets of ${linkText(t)}</dd>` +
+        (sm.bc ? `<dt>Starters</dt><dd>${t.wall ? "the wall's bars" : t.bars.length + " × " + sd + " mm"} from the 1st floor${offText(sm) ? `, <span class="warn">${offText(sm)}</span> of this ${sm.kind} by the 1st floor tape` : ", in line"}</dd>` : "") + `</dl>`;
+    } else $("#detail").innerHTML = "";
+    const shown = sel.k === "all" ? M : M.filter(m => sel.k === "m" ? m.key === sel.id || (sm && (m.x === sm.x || m.y === sm.y)) : inSel(m));
+    $("#mems").innerHTML = shown.map(m => `<button class="mem${big(m) ? " off" : ""}${counted(m) ? "" : " dim"}" type="button" data-k="${esc(m.key)}" aria-pressed="${sel.k === "m" && m.key === sel.id}"><b>${esc(m.ref)}</b>${esc(m.type)}</button>`).join("");
+    for (const b of document.querySelectorAll(".chip")) b.setAttribute("aria-pressed", String((sel.k === "all" && b.dataset.l === "all") || (sel.k === "line" && b.dataset.l === sel.id)));
+  }
+
+  const chip = l => `<button class="chip${D.poured && D.poured.line === l ? " poured" : ""}" type="button" data-l="${esc(l)}"${D.poured && D.poured.line === l ? ` title="Poured ${esc(D.poured.note || "")}"` : ""}>${esc(l)}</button>`;
+  $("#pick").innerHTML = `<div class="row"><span class="lab">Show</span><button class="chip" type="button" data-l="all">Whole floor</button></div><div class="row"><span class="lab">Numbers</span>${rows.map(chip).join("")}</div><div class="row"><span class="lab">Letters</span>${lets.map(chip).join("")}</div>`;
+  const offs = M.filter(m => m.bc && Math.hypot(m.off[0], m.off[1]) > 25);
+  const offRows = [...new Set(offs.map(m => m.y))].sort((a, b) => oy[a] - oy[b]);
+  const offMax = offs.reduce((a, m) => Math.max(a, Math.hypot(m.off[0], m.off[1])), 0);
+  $("#stNote").innerHTML = offs.length ? `<b>Starters (grey) are drawn where the 1st floor columns were taped:</b> up to ${f0(offMax)} mm off these columns on rows ${offRows.map(esc).join(", ")}. Check them on site before the cages go on; the row 3 tapes clash with the riser voids, so they may be wrong.` : "<b>Starters (grey)</b> are drawn where the 1st floor columns were taped.";
+  $("#srcNote").innerHTML = `<b>Sources:</b> bars and cut lengths from the column and wall details of 18 Feb 2026 (sheets 009 to 012); positions from the as-built app, ${esc(new Date(D.exported).toLocaleDateString("en-GB", {day: "numeric", month: "short", year: "numeric"}))}.`;
+
+  function select(s, fly = true) {
+    sel = s;
+    renderPanel();
+    if (view) { view.paint(); if (fly) view.fit(); }
+    const h = s.k === "all" ? "all" : s.k === "line" ? "line-" + s.id : "col-" + s.id;
+    try { history.replaceState(null, "", "#" + h); } catch (e) {}
+  }
+  const fromHash = () => {
+    const h = decodeURIComponent(location.hash.slice(1));
+    if (h.startsWith("line-") && D.grid.x.concat(D.grid.y).some(g => g[0] === h.slice(5))) return {k: "line", id: h.slice(5)};
+    if (h.startsWith("col-") && M.some(m => m.key === h.slice(4))) return {k: "m", id: h.slice(4)};
+    if (h === "all") return {k: "all"};
+    return null;
+  };
+  $("#pick").addEventListener("click", e => { const b = e.target.closest(".chip"); if (b) select(b.dataset.l === "all" ? {k: "all"} : {k: "line", id: b.dataset.l}); });
+  $("#mems").addEventListener("click", e => { const b = e.target.closest(".mem"); if (b) select({k: "m", id: b.dataset.k}); });
+  $("#walls").addEventListener("change", e => { walls = e.target.checked; select(sel, false); });
+  addEventListener("hashchange", () => { const s = fromHash(); if (s) select(s); });
+  sel = fromHash() || (D.poured ? {k: "line", id: D.poured.line} : {k: "all"});
+  renderPanel();
+  try { view = make3d(M, () => sel, inSel, counted, s => select(s)); view.paint(); view.fit(true); $("#msg").hidden = true; }
+  catch (e) { $("#msg").textContent = "The 3D view couldn't start here. The quantities still work."; }
+}
+
+function make3d(M, getSel, inSel, counted, select) {
+  if (!window.THREE || !THREE.OrbitControls) throw new Error("three.js did not load");
+  const stage = $("#stage"), canvas = $("#c");
+  const renderer = new THREE.WebGLRenderer({canvas, antialias: true});
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(38, 1, .1, 800);
+  const controls = new THREE.OrbitControls(camera, canvas);
+  controls.enableDamping = true; controls.dampingFactor = .12; controls.maxPolarAngle = Math.PI * .49; controls.screenSpacePanning = true;
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x8a92a4, .95));
+  const sun = new THREE.DirectionalLight(0xffffff, .55); sun.position.set(30, 60, 45); scene.add(sun);
+  const V = (x, y, z) => new THREE.Vector3(x * MM, z * MM, y * MM);
+  const probe = document.createElement("span"); probe.hidden = true; document.body.appendChild(probe);
+  const pal = {};
+  const readPal = () => { for (const k of ["h20", "h16", "h10", "st", "stage", "ink", "muted", "concrete", "clay", "cobalt", "bg"]) { probe.style.color = `var(--${k})`; pal[k] = new THREE.Color(getComputedStyle(probe).color); } pal.h25 = pal.h20; };
+  readPal();
+  scene.background = pal.stage;
+
+  const xs = D.slab.map(p => p[0]), ys = D.slab.map(p => p[1]);
+  const bx = [Math.min(...xs), Math.max(...xs)], by = [Math.min(...ys), Math.max(...ys)];
+  const shape = new THREE.Shape(D.slab.map(([x, y]) => new THREE.Vector2(x * MM, y * MM)));
+  const sg = new THREE.ExtrudeGeometry(shape, {depth: .175, bevelEnabled: false}); sg.rotateX(Math.PI / 2); sg.translate(0, SLAB * MM, 0);
+  const slabMat = new THREE.MeshStandardMaterial({color: pal.concrete, transparent: true, opacity: .3, roughness: .95, depthWrite: false, side: THREE.DoubleSide});
+  const slabEdge = new THREE.LineBasicMaterial({color: pal.concrete, transparent: true, opacity: .7});
+  scene.add(new THREE.Mesh(sg, slabMat), new THREE.LineSegments(new THREE.EdgesGeometry(sg, 30), slabEdge));
+
+  const gridMat = new THREE.LineDashedMaterial({color: pal.muted, dashSize: .5, gapSize: .3, transparent: true, opacity: .8});
+  const bubbles = [], texCache = {};
+  const bubbleTex = (id, on) => {
+    const key = id + (on ? "+" : "");
+    if (texCache[key]) return texCache[key];
+    const cv = document.createElement("canvas"); cv.width = cv.height = 128; const g = cv.getContext("2d");
+    g.beginPath(); g.arc(64, 64, 56, 0, 7); g.fillStyle = on ? "#1240e0" : "#ffffff"; g.fill(); g.lineWidth = 7; g.strokeStyle = on ? "#1240e0" : "#0b1020"; g.stroke();
+    g.fillStyle = on ? "#ffffff" : "#0b1020"; g.font = `600 ${id.length > 1 ? 50 : 62}px Inter, system-ui, sans-serif`; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(id, 64, 68);
+    return (texCache[key] = new THREE.CanvasTexture(cv));
+  };
+  const addLine = (a, b) => { const l = new THREE.Line(new THREE.BufferGeometry().setFromPoints([a, b]), gridMat); l.computeLineDistances(); scene.add(l); };
+  const addBubble = (id, p) => { const s = new THREE.Sprite(new THREE.SpriteMaterial({map: bubbleTex(id, false), depthTest: false, sizeAttenuation: false})); s.position.copy(p); s.scale.set(.025, .025, 1); s.renderOrder = 5; s.userData.id = id; scene.add(s); bubbles.push(s); };
+  const zG = SLAB + 8, pad = 2200, out = 3300;
+  const minor = id => /[a-z]$/.test(id);
+  for (const [id, x] of D.grid.x) { addLine(V(x, by[0] - pad, zG), V(x, by[1] + pad, zG)); if (!minor(id)) { addBubble(id, V(x, by[0] - out, zG)); addBubble(id, V(x, by[1] + out, zG)); } }
+  for (const [id, y] of D.grid.y) { addLine(V(bx[0] - pad, y, zG), V(bx[1] + pad, y, zG)); if (!minor(id)) { addBubble(id, V(bx[0] - out, y, zG)); addBubble(id, V(bx[1] + out, y, zG)); } }
+
+  const textSprite = (txt, p, h = .017) => {
+    const cv = document.createElement("canvas"), g = cv.getContext("2d"); g.font = "600 44px Inter, system-ui, sans-serif";
+    cv.width = Math.ceil(g.measureText(txt).width) + 24; cv.height = 64; g.font = "600 44px Inter, system-ui, sans-serif";
+    g.fillStyle = "rgba(255,255,255,.9)"; g.fillRect(0, 0, cv.width, cv.height); g.fillStyle = "#0b1020"; g.textBaseline = "middle"; g.fillText(txt, 12, 34);
+    const s = new THREE.Sprite(new THREE.SpriteMaterial({map: new THREE.CanvasTexture(cv), depthTest: false, sizeAttenuation: false})); s.scale.set(h * cv.width / cv.height, h, 1); s.position.copy(p); s.renderOrder = 6; return s;
+  };
+  const lv = [bx[0] - 1200, by[1] + 5600];
+  addLine(V(lv[0], lv[1], SLAB), V(lv[0], lv[1], NEXT));
+  scene.add(textSprite("+7.20 slab", V(lv[0], lv[1], SLAB + 250)), textSprite("+10.50 next slab", V(lv[0], lv[1], NEXT + 250)));
+  const arrow = new THREE.Shape([new THREE.Vector2(0, -1.4), new THREE.Vector2(.55, .2), new THREE.Vector2(0, -.15), new THREE.Vector2(-.55, .2)]);
+  const ag = new THREE.ShapeGeometry(arrow); ag.rotateX(Math.PI / 2);
+  const am = new THREE.Mesh(ag, new THREE.MeshBasicMaterial({color: pal.ink, side: THREE.DoubleSide})); am.position.copy(V(bx[1] + 5200, by[0] - 1500, zG)); scene.add(am);
+  scene.add(textSprite("N", V(bx[1] + 5200, by[0] - 3600, zG), .026));
+
+  const cyl = new THREE.CylinderGeometry(1, 1, 1, 6, 1, true);
+  const segN = [], segS = [];
+  const seg = (arr, a, b, d, key, mi) => arr.push({a: V(...a), b: V(...b), r: d * .75 * MM, key, mi});
+  for (const m of M) {
+    const t = m.t; if (!t) continue;
+    const at = (c, u, v) => m.ax ? [c[0] + u, c[1] + v] : [c[0] + v, c[1] + u];
+    for (const [u, v, mk] of t.bars) {
+      const d = MARKS[mk].d, ds = t.sd[mk], alongU = !t.wall && Math.abs(u) / (t.L / 2) >= Math.abs(v) / (t.W / 2);
+      const du = alongU ? -Math.sign(u) : 0, dv = alongU ? 0 : -Math.sign(v) || -1, k = 1.2 * d;
+      const [x, y] = at(m.c, u, v), [xc, yc] = at(m.c, u + du * k, v + dv * k);
+      seg(segN, [x, y, SLAB], [x, y, ZK], d, "h" + d, m.i); seg(segN, [x, y, ZK], [xc, yc, ZC], d, "h" + d, m.i); seg(segN, [xc, yc, ZC], [xc, yc, ZT], d, "h" + d, m.i);
+      if (m.bc && ds) { const o = (d + ds) / 2 + 2, [sx, sy] = at(m.bc, u + du * o, v + dv * o); seg(segS, [sx, sy, SLAB - 150], [sx, sy, ZS], ds, "st", m.i); }
+    }
+    for (let k = 0; k < LEVELS; k++) {
+      const z = L0 + k * STEP;
+      for (const s of t.set) { const d = MARKS[s.m].d; for (let j = 0; j + 1 < s.p.length; j++) seg(segN, [...at(m.c, ...s.p[j]), z], [...at(m.c, ...s.p[j + 1]), z], d, "h" + d, m.i); }
+    }
+  }
+  const inst = arr => {
+    const im = new THREE.InstancedMesh(cyl, new THREE.MeshStandardMaterial({roughness: .5, metalness: .2}), arr.length);
+    const up = new THREE.Vector3(0, 1, 0), dv = new THREE.Vector3(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), mid = new THREE.Vector3(), mx = new THREE.Matrix4();
+    arr.forEach((g, i) => { dv.subVectors(g.b, g.a); const len = dv.length(); dv.normalize(); q.setFromUnitVectors(up, dv); mid.addVectors(g.a, g.b).multiplyScalar(.5); sc.set(g.r, len, g.r); mx.compose(mid, q, sc); im.setMatrixAt(i, mx); im.setColorAt(i, pal.ink); });
+    im.instanceMatrix.needsUpdate = true; scene.add(im); return im;
+  };
+  const steel = inst(segN), starts = inst(segS);
+
+  const ghosts = [];
+  for (const m of M) {
+    const [x0, y0, x1, y1] = m.box, g = new THREE.BoxGeometry((x1 - x0) * MM, (NEXT - SLAB) * MM, (y1 - y0) * MM);
+    const mesh = new THREE.Mesh(g, new THREE.MeshBasicMaterial({color: pal.concrete, transparent: true, opacity: .06, depthWrite: false}));
+    mesh.position.copy(V((x0 + x1) / 2, (y0 + y1) / 2, (SLAB + NEXT) / 2)); mesh.userData.m = m;
+    const off = m.measured && m.status === "off";
+    const e = new THREE.LineSegments(new THREE.EdgesGeometry(g), new THREE.LineBasicMaterial({color: off ? pal.clay : pal.concrete, transparent: true, opacity: .5}));
+    e.position.copy(mesh.position); scene.add(mesh, e);
+    let foot = null;
+    if (m.below) { const [a, b, c, d] = m.below; foot = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints([V(a, b, SLAB + 4), V(c, b, SLAB + 4), V(c, d, SLAB + 4), V(a, d, SLAB + 4)]), new THREE.LineDashedMaterial({color: pal.st, dashSize: .08, gapSize: .06})); foot.computeLineDistances(); scene.add(foot); }
+    ghosts.push({m, mesh, e, foot, off});
+  }
+  const coreLabels = [];
+  for (const c of D.cores) {
+    const [x0, y0, x1, y1] = c.box, w = c.wall || 300, h = (NEXT - SLAB) * MM;
+    for (const [a, b, cc, d] of [[x0, y0, x1, y0 + w], [x0, y1 - w, x1, y1], [x0, y0, x0 + w, y1], [x1 - w, y0, x1, y1]]) {
+      const g = new THREE.BoxGeometry((cc - a) * MM, h, (d - b) * MM), p = V((a + cc) / 2, (b + d) / 2, (SLAB + NEXT) / 2);
+      const mesh = new THREE.Mesh(g, new THREE.MeshBasicMaterial({color: pal.concrete, transparent: true, opacity: .1, depthWrite: false})); mesh.position.copy(p);
+      const e = new THREE.LineSegments(new THREE.EdgesGeometry(g), new THREE.LineBasicMaterial({color: pal.concrete, transparent: true, opacity: .45})); e.position.copy(p); scene.add(mesh, e);
+    }
+    const cl = textSprite("Lift core, steel not counted", V((x0 + x1) / 2, (y0 + y1) / 2, NEXT + 500), .014); coreLabels.push(cl); scene.add(cl);
+  }
+
+  let labels = [];
+  const paint = () => {
+    const sel = getSel(), c = new THREE.Color();
+    const lit = M.map(m => counted(m));
+    segN.forEach((g, i) => { c.copy(pal[g.key]); if (!lit[g.mi]) c.lerp(pal.stage, .84); steel.setColorAt(i, c); });
+    segS.forEach((g, i) => { c.copy(pal.st); if (!lit[g.mi]) c.lerp(pal.stage, .75); starts.setColorAt(i, c); });
+    steel.instanceColor.needsUpdate = true; starts.instanceColor.needsUpdate = true;
+    for (const g of ghosts) { const on = lit[g.m.i]; g.mesh.material.opacity = on ? .1 : .035; g.e.material.opacity = on ? .75 : .2; if (g.foot) { g.foot.material.transparent = true; g.foot.material.opacity = on ? 1 : .3; } }
+    for (const s of bubbles) s.material.map = bubbleTex(s.userData.id, sel.k === "line" && sel.id === s.userData.id);
+    for (const l of coreLabels) l.visible = sel.k === "all";
+    for (const l of labels) { scene.remove(l); l.material.map.dispose(); l.material.dispose(); }
+    labels = sel.k === "all" ? [] : M.filter(m => inSel(m)).map(m => textSprite(`${m.ref} ${m.type}`, V(m.c[0], m.c[1], ZT + 450), .015));
+    labels.forEach(l => scene.add(l));
+  };
+
+  let anim = null, moved = false;
+  const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const flyTo = (t, p) => {
+    if (reduce) { controls.target.copy(t); camera.position.copy(p); return; }
+    const t0 = performance.now(), a = controls.target.clone(), b = camera.position.clone();
+    anim = now => { const k = Math.min(1, (now - t0) / 700), e = k < .5 ? 2 * k * k : 1 - ((2 - 2 * k) ** 2) / 2; controls.target.lerpVectors(a, t, e); camera.position.lerpVectors(b, p, e); if (k >= 1) anim = null; };
+  };
+  const fit = (first, dirOverride) => {
+    const sel = getSel(), box = new THREE.Box3(), narrow = camera.aspect < 1.05;
+    const isX = sel.k === "line" && D.grid.x.some(g => g[0] === sel.id);
+    let list = M.filter(m => inSel(m));
+    if (sel.k === "all" || !list.length) { box.expandByPoint(V(bx[0], by[0], SLAB)); box.expandByPoint(V(bx[1], by[1], ZT)); }
+    for (const m of list) { box.expandByPoint(V(m.box[0], m.box[1], SLAB)); box.expandByPoint(V(m.box[2], m.box[3], ZT)); }
+    if (sel.k === "line") for (const s of bubbles) if (s.userData.id === sel.id) box.expandByPoint(s.position);
+    let d = dirOverride ? dirOverride.clone() : null;
+    if (!d) {
+      if (sel.k === "all") d = narrow ? new THREE.Vector3(1, 1, .5) : new THREE.Vector3(.45, .7, 1);
+      else if (sel.k === "line") d = isX ? (narrow ? new THREE.Vector3(.5, .6, 1) : new THREE.Vector3(1, .55, .3)) : (narrow ? new THREE.Vector3(1, .6, .5) : new THREE.Vector3(.8, .5, 1));
+      else { d = camera.position.clone().sub(controls.target); if (d.lengthSq() < 1e-6) d.set(.45, .7, 1); }
+    }
+    d.normalize();
+    const ctr = box.getCenter(new THREE.Vector3());
+    const right = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), d);
+    if (right.lengthSq() < 1e-8) right.set(1, 0, 0);
+    right.normalize();
+    const up = new THREE.Vector3().crossVectors(d, right).normalize();
+    const tv = Math.tan(camera.fov * Math.PI / 360), th = tv * camera.aspect;
+    let need = 3;
+    for (let i = 0; i < 8; i++) {
+      const p = new THREE.Vector3(i & 1 ? box.max.x : box.min.x, i & 2 ? box.max.y : box.min.y, i & 4 ? box.max.z : box.min.z).sub(ctr);
+      const z = p.dot(d);
+      need = Math.max(need, Math.abs(p.dot(right)) / th + z, Math.abs(p.dot(up)) / tv + z);
+    }
+    const p = ctr.clone().add(d.multiplyScalar(need * 1.06));
+    moved = false;
+    if (first) { controls.target.copy(ctr); camera.position.copy(p); } else flyTo(ctr, p);
+  };
+
+  const ray = new THREE.Raycaster(), ndc = new THREE.Vector2(); let down = null;
+  canvas.addEventListener("pointerdown", e => { down = [e.clientX, e.clientY]; anim = null; moved = true; });
+  canvas.addEventListener("wheel", () => { moved = true; }, {passive: true});
+  canvas.addEventListener("pointerup", e => {
+    if (!down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 6) return;
+    const r = canvas.getBoundingClientRect(); ndc.set((e.clientX - r.left) / r.width * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+    ray.setFromCamera(ndc, camera);
+    const hb = ray.intersectObjects(bubbles)[0]; if (hb) return select({k: "line", id: hb.object.userData.id});
+    const hg = ray.intersectObjects(ghosts.map(g => g.mesh))[0]; if (hg) select({k: "m", id: hg.object.userData.m.key});
+  });
+  $("#fit").addEventListener("click", () => fit(false));
+  $("#top").addEventListener("click", () => fit(false, new THREE.Vector3(0, 1, .02)));
+  $("#st").addEventListener("click", e => { const on = e.currentTarget.getAttribute("aria-pressed") !== "true"; e.currentTarget.setAttribute("aria-pressed", String(on)); starts.visible = on; for (const g of ghosts) if (g.foot) g.foot.visible = on; });
+
+  const ro = new ResizeObserver(() => { const w = stage.clientWidth, h = stage.clientHeight; if (!w || !h) return; renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); if (!moved && !anim) fit(true); });
+  ro.observe(stage);
+  const retheme = () => { readPal(); scene.background = pal.stage; slabMat.color.copy(pal.concrete); slabEdge.color.copy(pal.concrete); gridMat.color.copy(pal.muted); am.material.color.copy(pal.ink); for (const g of ghosts) { g.e.material.color.copy(g.off ? pal.clay : pal.concrete); g.mesh.material.color.copy(pal.concrete); if (g.foot) g.foot.material.color.copy(pal.st); } paint(); };
+  const mq = matchMedia("(prefers-color-scheme: dark)");
+  if (mq.addEventListener) mq.addEventListener("change", retheme);
+  const mo = new MutationObserver(retheme); mo.observe(document.documentElement, {attributes: true, attributeFilter: ["data-theme"]});
+  { const w = stage.clientWidth || 800, h = stage.clientHeight || 500; renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); }
+  renderer.setAnimationLoop(now => { if (anim) anim(now); controls.update(); renderer.render(scene, camera); });
+  return {paint, fit};
+}
+
+if (D) start();
+else $("#msg").textContent = "This copy has no floor data. Build it with structure/tools/column_steel.py.";
+}
+</script>
