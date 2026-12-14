@@ -317,6 +317,9 @@ async function writeAd(
   running: string[],
   learnings: string[]
 ): Promise<{ copy: AdCopy; writer: "claude" | "template" } | { error: string }> {
+  // Ads never carry the building's map pin (it is for chats and email replies): it is left out of the facts the
+  // copywriter sees, and the fact check then flags it like any other outside link.
+  pack = { ...pack, links: { ...pack.links, map: "" } };
   const check = (copy: AdCopy) => [
     ...adCopyProblems(copy, { withOffer: item.withOffer, soldOut: soldOutWords(pack) }),
     ...factCheck(`${copy.primary_text}\n${copy.headline}\n${copy.description}`, pack),

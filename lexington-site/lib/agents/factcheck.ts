@@ -3,7 +3,8 @@
  *
  * It does not judge the writing; it holds every checkable claim against the fact
  * pack: each dollar amount, percentage, size and unit number must be one the
- * website itself shows, each link must go to a real page of the website, and a
+ * website itself shows, each link must go to a real page of the website (or be the
+ * building's Google Maps pin), and a
  * short list of claims the website never makes (a rooftop pool, rental returns,
  * bank details, the developer's company name...) is looked for. Anything it finds
  * is shown to Niko as "check before sending", and a reply with anything found is
@@ -139,6 +140,7 @@ export function factCheck(text: string, pack: FactPack, theirWords = ""): string
     } catch {
       continue;
     }
+    if (pack.links?.map && raw.replace(/\/$/, "") === pack.links.map.replace(/\/$/, "")) continue; // the building's Google Maps pin
     if (url.host.replace(/^www\./, "") !== host) {
       flag(`Links to another website: ${raw}`);
     } else if (!SITE_PATHS.includes(url.pathname.replace(/\/$/, "") || "/")) {

@@ -16,6 +16,7 @@
 import { SQFT_PER_SQM } from "@/lib/area";
 import { extrasFor } from "@/lib/extras";
 import { formatUSD } from "@/lib/format";
+import { googleMapsUrl } from "@/lib/maps";
 import { has3DModel } from "@/lib/models3d";
 import { RESERVATION_FEE_USD, unitTypeFor } from "@/lib/reservation/config";
 import { ESTIMATED_COMPLETION, POSTAL_ADDRESS, SITE_URL } from "@/lib/seo";
@@ -121,7 +122,8 @@ export interface FactPack {
   latestUpdate: { date: string; title: string; text: string } | null;
   contact: { phone: string; email: string; office: string };
   address: string;
-  links: { residences: string; reserve: string; gallery: string; amenities: string; progress: string; contact: string; visit: string };
+  /** map: the building's Google Maps pin (lib/maps), or "" where it must not be used (ads). */
+  links: { residences: string; reserve: string; gallery: string; amenities: string; progress: string; contact: string; visit: string; map: string };
   /** The Residences page showing one kind of home only, cheapest first (/residences?type=2-bed): the kinds still available. */
   typeLinks?: Array<{ label: string; url: string }>;
   /** The site-visit hours free to book now (only the chat assistant is given them: it can book one). */
@@ -326,6 +328,7 @@ export function buildFactPack(raw: RawFacts, today: string): FactPack {
       progress: `${SITE_URL}/progress`,
       contact: `${SITE_URL}/contact`,
       visit: `${SITE_URL}/visit`,
+      map: googleMapsUrl(),
     },
     typeLinks: typeLinksFor(units),
   };
@@ -378,6 +381,9 @@ export function factPackText(pack: FactPack): string {
   add(
     "THE BUILDING",
     `- The Lexington, ${pack.address}. Eight storeys of homes for sale: studios, one-, two- and three-bedroom apartments and duplex penthouses.`,
+    // Niko, 14 Dec 2026, after a buyer asked for the GPS location and the assistant left it to him: "Why can't the
+    // assistant look it up and serve it instead of asking me? ... it's on the website".
+    ...(pack.links.map ? [`- Its pin on Google Maps, for anyone who asks where it is, for the location, GPS or directions: ${pack.links.map}`] : []),
     `- Under construction. Estimated completion: ${pack.completion}.`,
     `- Photos of the building work so far: ${pack.links.progress}`
   );
