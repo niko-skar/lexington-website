@@ -15,7 +15,7 @@ import { siteSettingsQuery } from "@/lib/sanity/queries";
 import type { SiteSettings } from "@/lib/sanity/types";
 import { SITE_URL } from "@/lib/seo";
 
-import { visitIcs } from "./ics";
+import { calendarKey, calendarKeyOk, officeCalendarIcs, visitIcs } from "./ics";
 import {
   BOOK_AHEAD_DAYS,
   MIN_NOTICE_MS,
@@ -698,6 +698,24 @@ export async function listVisits(nowMs = Date.now()): Promise<VisitsData> {
     open: openSlots(nowMs, BOOK_AHEAD_DAYS, 0),
     now: new Date(nowMs).toISOString(),
   };
+}
+
+// ---- the office's own calendar (15 Dec 2026) ---------------------------------------------------------------------
+
+/** The link Niko's calendar subscribes to (the site app's "Add to my calendar" opens it as webcal://). The office's only. */
+export const officeCalendarUrl = () => `${linkBase()}/api/site-visits/calendar/${calendarKey(secret())}`;
+export const officeCalendarKeyOk = (key: string) => calendarKeyOk(secret(), key);
+
+/** His calendar as it stands: every visit and video tour from a year back on (ics.ts officeCalendarIcs). */
+export async function officeCalendar(nowMs = Date.now()): Promise<string> {
+  const [docs, settings] = await Promise.all([
+    buyers().fetch<VisitDoc[]>(
+      `*[_type == "siteVisit" && string::startsWith(_id, $vp) && status != "cancelled" && slot >= $since] | order(slot asc){ ${VISIT_FIELDS} }`,
+      { vp: VISIT_PREFIX, since: slotKey(nowMs - 365 * DAY) }
+    ),
+    siteSettings().catch(() => null),
+  ]);
+  return officeCalendarIcs({ visits: docs.map(rowOf), address: settings?.officeAddress ?? "", appUrl: `${linkBase()}/todo/visits`, nowMs });
 }
 
 // ---- for the daily jobs (lib/siteVisits/jobs.ts) ----------------------------------------------------------------

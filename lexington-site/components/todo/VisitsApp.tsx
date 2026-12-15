@@ -65,6 +65,8 @@ export function VisitsApp({
   const [toast, setToast] = useState<ToastData | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [accessOpen, setAccessOpen] = useState(false);
+  /** The office's own calendar link (15 Dec 2026): "Add to my calendar" subscribes the phone to every visit. The office only. */
+  const [calendarUrl, setCalendarUrl] = useState<string | null>(null);
   const inFlight = useRef(false);
   const lastLoadedAt = useRef(0);
   const localAt = useRef(0);
@@ -106,6 +108,20 @@ export function VisitsApp({
     else if (Date.now() - lastLoadedAt.current > 4_000) void refresh();
     return startPolling(refresh, 60_000, 180_000);
   }, [active, refresh]);
+
+  useEffect(() => {
+    if (me.kind !== "admin" || !active || calendarUrl) return;
+    let stale = false;
+    fetch("/api/site-visits/calendar", { cache: "no-store" })
+      .then((r) => (r.ok ? (r.json() as Promise<{ url?: string }>) : null))
+      .then((d) => {
+        if (!stale && d?.url) setCalendarUrl(d.url);
+      })
+      .catch(() => undefined);
+    return () => {
+      stale = true;
+    };
+  }, [me.kind, active, calendarUrl]);
 
   /** One change, then the list as the server has it. */
   const act = async (key: string, body: Record<string, unknown>, done: (answer: Answer) => ToastData): Promise<boolean> => {
@@ -234,6 +250,12 @@ export function VisitsApp({
           <button type="button" className={v.tool} onClick={() => setSheet({ kind: "block" })}>
             Block times{data.blocked.length ? ` (${data.blocked.length})` : ""}
           </button>
+          {calendarUrl && (
+            // webcal:// makes the phone offer to subscribe; from then on it fetches the visits again by itself.
+            <a className={v.tool} href={calendarUrl.replace(/^https?:\/\//, "webcal://")}>
+              Add to my calendar
+            </a>
+          )}
           <a className={v.tool} href="/visit" target="_blank" rel="noopener noreferrer">
             Booking page
           </a>
