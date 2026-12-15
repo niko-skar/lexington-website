@@ -7,9 +7,9 @@ import styles from "./Todo.module.css";
 
 const APP_ADDRESS = "https://www.lexington.com.gh/todo";
 
-// Customers is one tick for its two parts, the prospects (the CRM) and the site visits (19 Nov 2026, Niko: "Make me a
-// login for Rahma where she can access our ERP but only access the CRM system").
-const CHIPS: readonly SiteSection[] = SITE_SECTIONS.filter((s) => s !== "visits");
+// Customers is one tick for its parts, the prospects (the CRM) and the site visits (19 Nov 2026, Niko: "Make me a
+// login for Rahma where she can access our ERP but only access the CRM system"), and the WhatsApp chats (15 Dec 2026).
+const CHIPS: readonly SiteSection[] = SITE_SECTIONS.filter((s) => s !== "visits" && s !== "whatsapp");
 const PART: Record<SiteSection, string> = {
   todo: "To-do list",
   store: "Store room",
@@ -18,6 +18,7 @@ const PART: Record<SiteSection, string> = {
   workers: "Workers",
   concrete: "Concrete",
   prospects: "Customers",
+  whatsapp: "Customers",
   visits: "Customers",
 };
 // What each part is for, in the message the office sends with the login.
@@ -28,7 +29,8 @@ const HOW: Record<SiteSection, string> = {
   payday: "Payday: record each payment as you make it.",
   workers: "Workers: add a new worker with their numbers and ID photo.",
   concrete: "Concrete: when a concrete truck arrives, tap Truck arrived and photo its waybill; add the slump and cubes after the test.",
-  prospects: "Customers: Prospects shows who is waiting for a reply and what happens next with each person (tap Done when a step is done, add a note after each call); Site visits shows who is coming to see the site.",
+  prospects: "Customers: Prospects shows who is waiting for a reply and what happens next with each person (tap Done when a step is done, add a note after each call); WhatsApp has every chat on The Lexington's WhatsApp number, where you can answer them; Site visits shows who is coming to see the site.",
+  whatsapp: "",
   visits: "",
 };
 

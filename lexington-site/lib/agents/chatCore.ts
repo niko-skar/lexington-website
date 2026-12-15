@@ -41,6 +41,8 @@ export interface ChatMessage {
   link?: string;
   /** The first WhatsApp after a lead form (a template Meta approved, lib/agents/whatsapp.ts), not the assistant's words. */
   template?: boolean;
+  /** A message typed in the WhatsApp box by a login of the app with Customers: its name (none when the office typed it). */
+  by?: string;
 }
 
 export interface ChatThread {

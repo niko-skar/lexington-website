@@ -43,6 +43,7 @@ import type { UpdatesData } from "./UpdatesPart";
 import { Dashboard, type FirstHome } from "./Dashboard";
 import type { ExpensePrefill } from "./ExpenseForm";
 import type { ProspectsData } from "./ProspectsApp";
+import type { WhatsAppData } from "./WhatsAppApp";
 import { usePhoneAlerts } from "./PhoneAlerts";
 import { keepLoadedFiles, SAVED_AT, savedFigures, usePhoneCopyNews } from "./phoneCopy";
 import { PartBoundary } from "./PartBoundary";
@@ -74,6 +75,7 @@ const StoreApp = dynamic(() => import("./StoreApp").then((m) => m.StoreApp), { l
 const SuppliersApp = dynamic(() => import("./SuppliersApp").then((m) => m.SuppliersApp), { loading: () => <Opening /> });
 const TodoApp = dynamic(() => import("./TodoApp").then((m) => m.TodoApp), { loading: () => <Opening /> });
 const VisitsApp = dynamic(() => import("./VisitsApp").then((m) => m.VisitsApp), { loading: () => <Opening /> });
+const WhatsAppApp = dynamic(() => import("./WhatsAppApp").then((m) => m.WhatsAppApp), { loading: () => <Opening /> });
 // The as-built record's screen is big (the plan, its panels): fetched only when the office opens that part. Site updates
 // (the website's progress reporter) too: the office only, now and then.
 const AsBuiltPart = dynamic(() => import("./AsBuiltPart").then((m) => m.AsBuiltPart), { loading: () => null });
@@ -101,6 +103,7 @@ const PART_CODE: Partial<Record<View, () => Promise<unknown>>> = {
   filings: () => import("./FilingsApp"),
   visits: () => import("./VisitsApp"),
   prospects: () => import("./ProspectsApp"),
+  whatsapp: () => import("./WhatsAppApp"),
   rollcall: () => import("./RollcallPart"),
 };
 /** Parts read only when they're opened (not quietly after the app opens): the as-built record is big; Site updates is rare. */
@@ -131,6 +134,7 @@ export type SiteData = {
   visits?: VisitsData;
   updates?: UpdatesData;
   prospects?: ProspectsData;
+  whatsapp?: WhatsAppData;
 };
 
 // Since 30 Oct 2026 the app opens on its home page (/todo) and the to-do list is /todo/jobs.
@@ -167,6 +171,8 @@ const sectionFrom = (path: string): View | null =>
             ? "asbuilt"
           : path.startsWith("/todo/visits")
             ? "visits"
+          : path.startsWith("/todo/whatsapp")
+            ? "whatsapp"
           : path.startsWith("/todo/updates")
             ? "updates"
           : path.startsWith("/todo/jobs")
@@ -210,6 +216,7 @@ async function load(section: PageSection, get: Get = fromWebsite): Promise<SiteD
   if (section === "visits") return { visits: await get("/api/site-visits") };
   if (section === "updates") return { updates: await get("/api/updates") };
   if (section === "prospects") return { prospects: { list: await get("/api/crm") } };
+  if (section === "whatsapp") return { whatsapp: { list: await get("/api/whatsapp-chats") } };
   const [x, s] = await Promise.all([get("/api/expenses"), get("/api/store")]);
   return { expenses: { expenses: x.expenses, items: s.items, arrivals: s.arrivals, pending: x.pending, books: x.books, bills: x.bills, vendors: x.vendors } };
 }
@@ -390,6 +397,11 @@ export function SiteApp({
   const onProspectsPath = useCallback((path: string) => {
     prospectsPath.current = path;
   }, []);
+  // The WhatsApp tab's own address (the list, or a chat), for coming back to it.
+  const chatsPath = useRef("/todo/whatsapp");
+  const onChatsPath = useCallback((path: string) => {
+    chatsPath.current = path;
+  }, []);
   // The roll call's tab asked for (the address's #week, the home page's Payday tile).
   const [rcAsk, setRcAsk] = useState<{ tab: RollcallTab; at: number } | null>(null);
   useEffect(() => {
@@ -478,7 +490,7 @@ export function SiteApp({
           .catch(() => undefined)
           .finally(open);
       } else open();
-      if (push) window.history.pushState(null, "", next === "prospects" ? prospectsPath.current : hrefOf(next));
+      if (push) window.history.pushState(null, "", next === "prospects" ? prospectsPath.current : next === "whatsapp" ? chatsPath.current : hrefOf(next));
     },
     [me.sections]
   );
@@ -630,6 +642,22 @@ export function SiteApp({
               tabs={customerTabs("prospects")}
               ask={prospectAsk}
               onPath={onProspectsPath}
+            />
+          </PartBoundary>
+        </div>
+      )}
+      {show("whatsapp") && (
+        <div hidden={section !== "whatsapp"}>
+          <PartBoundary>
+            <WhatsAppApp
+              me={me}
+              active={section === "whatsapp"}
+              initial={data.whatsapp ?? null}
+              startedOffline={startedOffline && first === "whatsapp"}
+              fresh={isFresh("whatsapp")}
+              tabs={customerTabs("whatsapp")}
+              onPath={onChatsPath}
+              onProspect={me.sections.includes("prospects") ? openProspect : undefined}
             />
           </PartBoundary>
         </div>

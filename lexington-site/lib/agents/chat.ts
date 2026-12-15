@@ -81,6 +81,8 @@ import type { WhatsAppLine } from "./whatsappLinesCore";
 
 const PROD = process.env.VERCEL_ENV === "production";
 const SWITCH_ID = PROD ? "agentConfig.chat" : "agentConfig.chat-dev";
+/** The Connect page's Pause for the assistant (the WhatsApp page reads it with the chats, lib/whatsappChats.ts). */
+export const CHAT_SWITCH_ID = SWITCH_ID;
 const newKey = () => randomUUID().replace(/-/g, "").slice(0, 12);
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -250,7 +252,8 @@ export async function sendWhatsAppByHand(threadId: string, text: string, by: str
   const saved = await updateThread(
     threadId,
     (t) => {
-      t.messages = keepLast([...t.messages, { _key: newKey(), from: "owner", text: text.slice(0, 2000), at, mid }]);
+      // A login of the app with Customers is named on its message (the WhatsApp page shows who wrote it, 15 Dec 2026).
+      t.messages = keepLast([...t.messages, { _key: newKey(), from: "owner", text: text.slice(0, 2000), at, mid, ...(by !== "you" && { by: by.slice(0, 60) }) }]);
       t.ownerActiveUntil = new Date(Date.parse(at) + OWNER_QUIET_HOURS * 3_600_000).toISOString();
       t.handedOver = null;
       return t;

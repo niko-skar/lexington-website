@@ -47,6 +47,7 @@ const DATA_PATHS = new Set([
   "/api/filings",
   "/api/site-visits",
   "/api/crm",
+  "/api/whatsapp-chats",
 ]);
 
 const here = self.location.origin;

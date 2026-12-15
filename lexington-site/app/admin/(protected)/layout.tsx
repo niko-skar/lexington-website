@@ -11,6 +11,7 @@ export const dynamic = "force-dynamic";
 
 const NAV_LINKS = [
   { href: "/admin/crm", label: "Prospects" },
+  { href: "/admin/whatsapp", label: "WhatsApp" },
   { href: "/admin", label: "Buyers" },
   { href: "/admin/dashboard", label: "Dashboard" },
   { href: "/admin/progress", label: "Site updates" },

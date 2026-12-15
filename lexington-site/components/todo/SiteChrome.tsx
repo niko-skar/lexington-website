@@ -102,6 +102,13 @@ const ICONS: Record<NavItem, React.ReactNode> = {
       <path d="M5.6 16.5c.6-1.9 1.9-2.9 3.4-2.9s2.8 1 3.4 2.9M14.5 10h4M14.5 13.5h3" />
     </svg>
   ),
+  // A speech bubble: the chats on The Lexington's WhatsApp number (Customers' tab, never on the bar itself).
+  whatsapp: (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M4.5 19.5l1.3-3.6A7.5 7.5 0 1 1 8.6 18.6z" />
+      <path d="M9 10.5h6M9 13.5h3.5" />
+    </svg>
+  ),
   // A calendar page: the site visits booked.
   visits: (
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -222,7 +229,7 @@ export function FinanceTabs({ me, current, onGo }: { me: TodoMe; current: Financ
   return <GroupTabs label="Finance" sections={FINANCE_SECTIONS.filter((s) => me.sections.includes(s))} current={current} onGo={onGo} />;
 }
 
-/** Customers' tabs (19 Nov 2026): Prospects and Site visits, under each one's header (none for a login with only one). */
+/** Customers' tabs (19 Nov 2026): Prospects, WhatsApp (15 Dec 2026) and Site visits, under each one's header (none for a login with only one). */
 export function CustomerTabs({ me, current, onGo }: { me: TodoMe; current: CustomerSection; onGo: (view: View) => void }) {
   const sections = CUSTOMER_SECTIONS.filter((s) => me.sections.includes(s));
   return sections.length < 2 ? null : <GroupTabs label="Customers" sections={sections} current={current} onGo={onGo} />;

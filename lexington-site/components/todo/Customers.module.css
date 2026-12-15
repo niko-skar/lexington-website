@@ -88,6 +88,25 @@
   }
 }
 
+/* The WhatsApp tab (WhatsAppApp.tsx, 15 Dec 2026): the chats' panels and bubbles in the app's colours (ours a touch of its
+   green, as in WhatsApp), and on a phone the box to answer kept just above the bar (the bar: 54 px buttons, 6 px above
+   and below, its line). From 1024 px the bar is a rail down the left and the chat sits beside the list. */
+.whatsApp {
+  --wa-surface: var(--x-surface);
+  --wa-pane: var(--x-bg);
+  --wa-theirs: var(--x-surface);
+  --wa-ours: color-mix(in srgb, var(--x-ok) 15%, var(--x-surface));
+  --wa-ok: var(--x-ok);
+}
+.whatsApp.withBar {
+  --wa-bottom: calc(67px + env(safe-area-inset-bottom, 0px));
+}
+@media (min-width: 1024px) {
+  .whatsApp.withBar {
+    --wa-bottom: 0px;
+  }
+}
+
 .missing {
   display: grid;
   gap: 12px;
