@@ -88,6 +88,7 @@ th.txt { text-align: left; }
 .pill.bad { background: color-mix(in srgb, var(--bad) 18%, transparent); color: var(--bad); }
 .btn { border: 1px solid var(--line); background: var(--panel); color: var(--ink); border-radius: 6px; padding: 5px 10px; font: 500 13px var(--font-ui); cursor: pointer; }
 .btn[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); }
+.btn:disabled { opacity: 0.5; cursor: default; }
 .seg { display: grid; grid-template-columns: 1fr 1fr; gap: 0; }
 .seg .btn { border-radius: 0; padding: 7px 10px; }
 .seg .btn:first-child { border-radius: 6px 0 0 6px; }
@@ -100,12 +101,37 @@ kbd { font: 500 11.5px var(--font-num); padding: 0 5px; border: 1px solid var(--
 .bar i { display: block; height: 100%; }
 ul.plain { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
 .loading { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); }
+/* slab edges: the floor's edges as chips, and the panel for trying one at another distance */
+.edge-group { display: grid; grid-template-columns: 5.5em 1fr; gap: 6px 8px; align-items: start; margin-top: 8px; }
+.edge-group > span { font-size: 12px; color: var(--muted); padding-top: 4px; }
+.chips { display: flex; flex-wrap: wrap; gap: 5px; }
+.chip-btn { border: 1px solid var(--line); background: var(--panel); color: var(--ink); border-radius: 999px; padding: 3px 9px; font: 500 12.5px var(--font-ui); cursor: pointer; white-space: nowrap; }
+.chip-btn .num { color: var(--muted); font-size: 12px; }
+.chip-btn.tried { border-color: var(--warn); }
+.chip-btn.tried .num { color: var(--warn); }
+.chip-btn[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); }
+.chip-btn:focus-visible, .linkbtn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.try-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 6px; align-items: center; }
+.try-row input { box-sizing: border-box; width: 100%; min-width: 0; font: 500 16px var(--font-num); padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--ink); text-align: right; }
+.ends { display: flex; justify-content: space-between; font-size: 11.5px; color: var(--muted); }
+.linkbtn { border: 0; background: none; padding: 0; color: var(--accent); font: inherit; cursor: pointer; text-align: left; }
+.trybox { border: 1px solid var(--warn); border-radius: 8px; padding: 10px 12px; background: color-mix(in srgb, var(--warn) 7%, var(--panel)); }
+.hud .chip.try { border-color: var(--warn); }
+.clashbox { border: 1px solid var(--line); border-left: 3px solid var(--bad); border-radius: 8px; padding: 10px 12px; margin-top: 12px; }
+.clashbox summary { cursor: pointer; font-size: 13px; }
+#edge-panel { scroll-margin-top: 48px; }
+.clashbox[open] summary { margin-bottom: 4px; }
+.clashline { border-left: 3px solid var(--bad); padding: 2px 0 2px 8px; margin-top: 8px; font-size: 13px; }
+.hud .chip .linkbtn { margin-left: 6px; }
 @media (max-width: 860px) {
   .app { grid-template-columns: 1fr; grid-template-rows: 58vh auto; height: auto; }
   html, body { height: auto; }
   .panel { border-left: 0; border-top: 1px solid var(--line); overflow: visible; }
   .panel-head, section.tab { padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
   .tabs { top: env(safe-area-inset-top, 0px); }
+  .hud { gap: 6px; }
+  .hud .chip { font-size: 11.5px; padding: 5px 8px; }
+  .hud .chip.look:not(:only-child) { display: none; }
 }
 @media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; } }
 </style>
@@ -146,6 +172,15 @@ ul.plain { margin: 0; padding-left: 18px; display: flex; flex-direction: column;
         </div>
         <p class="note keys-hint" style="margin-top:8px">Keys: <kbd>W</kbd> <kbd>S</kbd> forward and back, <kbd>A</kbd> <kbd>D</kbd> sideways, <kbd>Q</kbd> <kbd>E</kbd> down and up, arrows to look up, down, left and right. Hold <kbd>Shift</kbd> to go faster.</p>
       </div>
+      <div id="edges-box" hidden>
+        <h2>Balconies and jut-outs</h2>
+        <p class="note">Tap a slab edge, balcony, balustrade or outside wall in the model to try that edge further out or in, or pick one here. The walls, windows and balconies redraw as you change it. Nothing here changes the as-built.</p>
+        <div class="row" style="margin-top:8px"><select id="edge-floor" aria-label="Floor"></select></div>
+        <div id="edge-list"></div>
+        <div id="edge-panel" class="detail" style="margin-top:12px" hidden></div>
+        <div id="edge-clash"></div>
+        <div id="edge-tries"></div>
+      </div>
       <div>
         <h2>Layers</h2>
         <div class="layers" id="layers"></div>
@@ -181,6 +216,7 @@ ul.plain { margin: 0; padding-left: 18px; display: flex; flex-direction: column;
 
 <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script src="skin.js"></script>
 <script>
 (function () {
   "use strict";
@@ -368,13 +404,18 @@ ul.plain { margin: 0; padding-left: 18px; display: flex; flex-direction: column;
     return new THREE.CanvasTexture(cv);
   }
 
-  function buildArchitecture(lv) {
+  // the skin's merged meshes and downlights, for every floor or (when a slab edge is tried elsewhere) for the floors
+  // in `only`, whose old meshes clearArchitecture() has taken away
+  let glowTex = null;
+  function buildArchitecture(lv, only) {
     const A = DATA.layers.architecture || {};
     const zOf = {};
     DATA.levels.forEach((l) => (zOf[l.key] = l.z));
+    const want = (key) => !only || only.has(key);
     const perLevel = {};
     const Bs = (key) => perLevel[key] || (perLevel[key] = Object.fromEntries(Object.keys(AMAT).map((k) => [k, new Builder()])));
     (A.walls || []).forEach((w) => {
+      if (!want(w.level)) return;
       const B = Bs(w.level);
       let k = w.kind;
       if (k === "parapet") k = "facade";
@@ -391,21 +432,26 @@ ul.plain { margin: 0; padding-left: 18px; display: flex; flex-direction: column;
       if (!AMAT[k]) k = k.startsWith("plan-") ? "plan-partition" : "facade";
       wallBox(B[k], w, B[k].item({ kind: w.kind, data: w }));
     });
-    (A.windows || []).forEach((wd) => windowParts(Bs(wd.level), wd, zOf[wd.level] || 0));
+    (A.windows || []).forEach((wd) => want(wd.level) && windowParts(Bs(wd.level), wd, zOf[wd.level] || 0));
     Object.entries(perLevel).forEach(([key, B]) => {
       Object.entries(B).forEach(([type, b]) => {
         const m = b.mesh(AMAT[type]);
         if (!m) return;
         groups.architecture.add(m);
-        const o = { mesh: m, kind: "arch-merged", type, data: null, lvlIdx: lv[key] ?? 0, base: m.position.clone() };
+        const o = { mesh: m, kind: "arch-merged", type, data: null, lvlIdx: lv[key] ?? 0, base: m.position.clone(), key };
         m.userData.o = o;
         objects.push(o);
+        if (only) {
+          // as start() sets them: everything casts a shadow but the glass
+          m.castShadow = type !== "glass" && type !== "bglass";
+          m.receiveShadow = true;
+        }
       });
     });
     // soffit downlights: one cloud of points per floor
-    const tex = glowTexture();
+    const tex = glowTex || (glowTex = glowTexture());
     const byLevel = {};
-    (A.lights || []).forEach(([x, y, z, key]) => (byLevel[key] = byLevel[key] || []).push(x, z, y));
+    (A.lights || []).forEach(([x, y, z, key]) => want(key) && (byLevel[key] = byLevel[key] || []).push(x, z, y));
     Object.entries(byLevel).forEach(([key, arr]) => {
       const g = new THREE.BufferGeometry();
       g.setAttribute("position", new THREE.Float32BufferAttribute(arr, 3));
@@ -413,6 +459,23 @@ ul.plain { margin: 0; padding-left: 18px; display: flex; flex-direction: column;
       groups.architecture.add(pts);
       glows.push({ points: pts, lvlIdx: lv[key] ?? 0, base: pts.position.clone(), key });
     });
+  }
+  function clearArchitecture(only) {
+    for (let i = objects.length - 1; i >= 0; i--) {
+      const o = objects[i];
+      if (o.kind !== "arch-merged" || !only.has(o.key)) continue;
+      groups.architecture.remove(o.mesh);
+      o.mesh.geometry.dispose();
+      objects.splice(i, 1);
+    }
+    for (let i = glows.length - 1; i >= 0; i--) {
+      const gl = glows[i];
+      if (gl.palms || !only.has(gl.key)) continue;
+      groups.architecture.remove(gl.points);
+      gl.points.geometry.dispose();
+      gl.points.material.dispose();
+      glows.splice(i, 1);
+    }
   }
 
   function buildSite(lv) {
@@ -553,19 +616,20 @@ ul.plain { margin: 0; padding-left: 18px; display: flex; flex-direction: column;
     });
   }
 
+  function slabGeometry(s) {
+    const shape = new THREE.Shape(s.outline.map(([x, y]) => new THREE.Vector2(x, y)));
+    s.holes.forEach((h) => {
+      const [x0, y0, x1, y1] = h.box;
+      shape.holes.push(new THREE.Path([new THREE.Vector2(x0, y0), new THREE.Vector2(x1, y0), new THREE.Vector2(x1, y1), new THREE.Vector2(x0, y1)]));
+    });
+    return new THREE.ExtrudeGeometry(shape, { depth: s.t, bevelEnabled: false });
+  }
   function build() {
     const S = DATA.layers.structure;
-    const lv = {};
-    DATA.levels.forEach((l, i) => (lv[l.key] = i));
+    const lv = levelIndex();
     // slabs
     S.slabs.forEach((s) => {
-      const shape = new THREE.Shape(s.outline.map(([x, y]) => new THREE.Vector2(x, y)));
-      s.holes.forEach((h) => {
-        const [x0, y0, x1, y1] = h.box;
-        shape.holes.push(new THREE.Path([new THREE.Vector2(x0, y0), new THREE.Vector2(x1, y0), new THREE.Vector2(x1, y1), new THREE.Vector2(x0, y1)]));
-      });
-      const g = new THREE.ExtrudeGeometry(shape, { depth: s.t, bevelEnabled: false });
-      const m = new THREE.Mesh(g, mat(0xcccccc, { transparent: true, opacity: 0.92 }));
+      const m = new THREE.Mesh(slabGeometry(s), mat(0xcccccc, { transparent: true, opacity: 0.92 }));
       m.rotation.x = Math.PI / 2;
       m.position.y = s.z;
       groups.slabs.add(m);
@@ -811,6 +875,11 @@ ul.plain { margin: 0; padding-left: 18px; display: flex; flex-direction: column;
     });
     legend();
   }
+  function hudEdge() {
+    const s = state.edge, L = lineOf(s.key, s.ek), fl = EDIT.byKey[s.key];
+    const name = L.e.split === "step" ? "step at " + L.e.ref : L.span;
+    return `<div class="chip">${esc(fl.name)}, edge ${esc(name)}: ${esc(LexSkin.offsetText(L.e.axis, L.pos - L.line, L.e.ref))}<button class="linkbtn" data-act="edge-panel">Change it</button></div>`;
+  }
   function legend() {
     const L = $("legend");
     const sw = (c, t) => `<span><i class="sw" style="background:${c}"></i>${t}</span>`;
@@ -825,8 +894,10 @@ ul.plain { margin: 0; padding-left: 18px; display: flex; flex-direction: column;
     const hud = $("hud");
     const label = { type: state.look === "render" ? "Like the renders: windows from the architect's plans on the as-built slab edges" : "Element type", gravity: "Gravity + wind, EN 1992 checks with the R10 bars", seis: `Earthquake at ${DATA.summary.seismic.agR_g} g (Ghana code level), q = ${DATA.summary.seismic.q}`, seis2: `Earthquake at ${DATA.report.sens_ag} g (upper end of hazard studies)`, axial: "Axial load in service, G + Q", homes: "Homes by availability on the website (needs the floor layouts)" }[state.colour];
     const BG = DATA.layers.structure.below;
-    hud.innerHTML = `<div class="chip">${label}</div>` + (state.mode >= 0 ? `<div class="chip">Mode ${state.mode + 1}, T = ${DATA.modes[state.mode].T} s (exaggerated)</div>` : "") +
-      (state.below && BG ? `<div class="chip">Below ground: raft top ${fmt(BG.raft_top, 2)} m (about 2 m down, on rock); basement floor ${fmt(BG.basement_floor, 2)} m, ${fmt(BG.ground - BG.ground_slab_t - BG.basement_floor, 1)} m high inside</div>` : "");
+    hud.innerHTML = `<div class="chip look">${label}</div>` + (state.mode >= 0 ? `<div class="chip">Mode ${state.mode + 1}, T = ${DATA.modes[state.mode].T} s (exaggerated)</div>` : "") +
+      (state.below && BG ? `<div class="chip">Below ground: raft top ${fmt(BG.raft_top, 2)} m (about 2 m down, on rock); basement floor ${fmt(BG.basement_floor, 2)} m, ${fmt(BG.ground - BG.ground_slab_t - BG.basement_floor, 1)} m high inside</div>` : "") +
+      (EDIT && state.edge && lineOf(state.edge.key, state.edge.ek) ? hudEdge() : "") +
+      (EDIT && triesCount() ? `<div class="chip try">Trying ${triesCount()} slab edge${triesCount() > 1 ? "s" : ""} at other distances: not the as-built<button class="linkbtn" data-act="clear-tries">Back to as built</button></div>` : "");
   }
 
   // ---------------------------------------------------------------- views and looks
@@ -939,6 +1010,7 @@ ul.plain { margin: 0; padding-left: 18px; display: flex; flex-direction: column;
     glows.forEach((gl) => (gl.points.visible = gl.palms ? gl.lvlIdx <= state.topLevel : R && gl.lvlIdx < state.topLevel));
     labelSprites.forEach((ls) => (ls.sprite.visible = ls.lvlIdx === state.topLevel));
     if (state.sel && state.sel.merged) hilite.visible = state.sel.lvlIdx <= state.topLevel && !!state.layers.architecture;
+    markVisibility();
     const l = DATA.levels[state.topLevel];
     $("levels-out").textContent = state.below ? "Below ground" : l ? l.name : "";
     legend();
@@ -954,14 +1026,22 @@ ul.plain { margin: 0; padding-left: 18px; display: flex; flex-direction: column;
     const p = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
     ray.setFromCamera(p, camera);
     const hits = ray.intersectObjects(objects.filter((o) => o.mesh.visible && groups[groupOf(o.kind)].visible).map((o) => o.mesh));
-    if (hits.length && hits[0].object.userData.o.kind === "raft") return selectTile(hits[0].object.userData.o.data, hits[0].instanceId);
+    if (hits.length && hits[0].object.userData.o.kind === "raft") return selectTile(hits[0].object.userData.o.data, hits[0].instanceId), seeDetail();
     if (hits.length && hits[0].object.userData.o.kind === "arch-merged") {
       const ud = hits[0].object.userData, k = ud.tri[hits[0].faceIndex];
       const it = k >= 0 ? ud.items[k] : null;
-      return select(it ? { kind: it.kind, data: it.data, mesh: hits[0].object, lvlIdx: ud.o.lvlIdx, merged: true } : null);
+      const o = it ? { kind: it.kind, data: it.data, mesh: hits[0].object, lvlIdx: ud.o.lvlIdx, merged: true } : null;
+      if (o && pickEdge(o, hits[0].point)) return;
+      return select(o), seeDetail();
     }
+    if (hits.length && hits[0].object.userData.o.kind === "slab" && pickEdge(hits[0].object.userData.o, hits[0].point)) return;
     select(hits.length ? hits[0].object.userData.o : null);
+    if (hits.length) seeDetail();
   });
+  const wide = () => !matchMedia("(max-width: 860px)").matches;
+  function seeDetail() {
+    if (wide()) requestAnimationFrame(() => $("detail").scrollIntoView({ block: "nearest" }));
+  }
   function groupOf(k) { return { slab: "slabs", column: "columns", wall: "columns", core: "cores", beam: "beams", foundation: "foundations", raft: "foundations", retaining: "foundations", stub: "foundations", pit: "foundations", gslab: "slabs", facade: "architecture", balustrade: "architecture", parapet: "architecture", stair: "architecture", room: "architecture", "arch-merged": "architecture" }[k] || (String(k).startsWith("plan-") ? "architecture" : undefined); }
   // a see-through box round a wall or window picked out of a merged mesh
   const hilite = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial({ color: 0x23708a, transparent: true, opacity: 0.35, depthTest: false }));
@@ -980,7 +1060,714 @@ ul.plain { margin: 0; padding-left: 18px; display: flex; flex-direction: column;
     hilite.userData.lvlIdx = o.lvlIdx;
     hilite.visible = o.lvlIdx <= state.topLevel;
   }
+  // ---------------------------------------------------------------- slab edges: try a balcony or a jut-out elsewhere
+  // The skin (outside walls with their windows, walls set back behind balconies, glass balustrades, slab-edge bands,
+  // soffit downlights, the roof parapet) is worked out in the page by skin.js with facade.py's rules, from the
+  // as-built slab edges. Tapping a slab edge, a balcony or an outside wall picks the edge; a distance tried for it
+  // redraws its floor at once. Tries are kept in this browser only: nothing goes back to the as-built record.
+  const SKIN_KINDS = new Set(["facade", "balustrade", "fascia", "parapet"]);
+  const TRY_KEY = "lex-model-edge-tries-v1";
+  // tries: {floor: {edge: mm from its grid line}}; keepOn: {floor: {edge: true}} where the outside wall is to stay on
+  // the edge (a jut-out) instead of on the architect's window line
+  let EDIT = null, skinNow = null, skinSigs = {}, keepWalls = [], keepWindows = [], tries = {}, keepOn = {}, edgeCache = {}, builtCache = {}, clashCache = null, redrawQueued = false;
+  function levelIndex() {
+    const lv = {};
+    DATA.levels.forEach((l, i) => (lv[l.key] = i));
+    return lv;
+  }
+  const levelOf = (key) => DATA.levels.findIndex((l) => l.key === key);
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+  function loadTries() {
+    try {
+      const v = JSON.parse(localStorage.getItem(TRY_KEY) || "{}");
+      return v && typeof v === "object" && !Array.isArray(v) ? v : {};
+    } catch (e) {
+      return {};
+    }
+  }
+  function saveTries() {
+    try {
+      localStorage.setItem(TRY_KEY, JSON.stringify({ tries, keepOn }));
+    } catch (e) {}
+  }
+  // only what is for edges this data has: distances in whole mm, walls kept on edges as true
+  function cleanTries(t, ok) {
+    const out = {};
+    Object.entries(t || {}).forEach(([key, m]) => {
+      const fl = EDIT.byKey[key];
+      if (!fl || !m || typeof m !== "object") return;
+      Object.entries(m).forEach(([ek, v]) => {
+        if (ok(v) && fl.edges.some((e) => e.key === ek)) (out[key] = out[key] || {})[ek] = typeof v === "number" ? Math.round(v) : true;
+      });
+    });
+    return out;
+  }
+  const tried = (key, ek) => !!(tries[key] && tries[key][ek] !== undefined);
+  const kept = (key, ek) => !!(keepOn[key] && keepOn[key][ek]);
+  // every edge with a try of either kind, as "floor|edge"
+  const triedEdges = () => {
+    const out = new Set();
+    [tries, keepOn].forEach((T) => Object.entries(T).forEach(([key, m]) => Object.keys(m).forEach((ek) => out.add(key + "|" + ek))));
+    return [...out];
+  };
+  const triesCount = () => triedEdges().length;
+  function signatures(sk) {
+    const m = {};
+    const add = (k, v) => (m[k] = (m[k] || "") + JSON.stringify(v));
+    sk.walls.forEach((w) => add(w.level, w));
+    sk.windows.forEach((w) => add(w.level, w));
+    sk.lights.forEach((l) => add(l[3], l));
+    Object.entries(sk.outlines).forEach(([k, o]) => o && add("outline:" + k, o));
+    return m;
+  }
+  function useSkin(sk) {
+    const A = DATA.layers.architecture;
+    A.walls = keepWalls.concat(sk.walls);
+    A.windows = keepWindows.concat(sk.windows);
+    A.lights = sk.lights;
+    skinNow = sk;
+    edgeCache = {};
+    clashCache = null;
+  }
+  // before build(): the skin from the as-built edges (with any tries kept from last time) in place of the exported one
+  function initSkin() {
+    const A = DATA.layers.architecture;
+    if (!A || !A.edit || !window.LexSkin) return;
+    try {
+      EDIT = new LexSkin.Building(A.edit);
+      const saved = loadTries();
+      tries = cleanTries(saved.tries, (v) => typeof v === "number" && Number.isFinite(v));
+      keepOn = cleanTries(saved.keepOn, (v) => v === true);
+      const sk = EDIT.skin(tries, keepOn);
+      keepWalls = (A.walls || []).filter((w) => !(SKIN_KINDS.has(w.kind) && !w.note));
+      keepWindows = (A.windows || []).filter((w) => w.src !== "architect");
+      useSkin(sk);
+      skinSigs = signatures(sk);
+    } catch (e) {
+      console.warn("Trying slab edges is off:", e);
+      EDIT = null;
+    }
+  }
+  function updateSlab(key) {
+    const o = objects.find((x) => x.kind === "slab" && x.data.level === key);
+    const out = skinNow && skinNow.outlines[key];
+    if (!o || !out) return;
+    const s = o.data;
+    if (!s.outline0) s.outline0 = s.outline;
+    s.outline = tries[key] ? out.map(([x, y]) => [x / 1000, y / 1000]) : s.outline0;
+    o.mesh.geometry.dispose();
+    o.mesh.geometry = slabGeometry(s);
+  }
+  function queueRedraw() {
+    if (redrawQueued) return;
+    redrawQueued = true;
+    requestAnimationFrame(() => {
+      redrawQueued = false;
+      redraw();
+    });
+  }
+  // the skin again with the tries; only the floors whose walls, windows, downlights or slab changed are rebuilt
+  function redraw() {
+    if (!EDIT) return;
+    const sk = EDIT.skin(tries, keepOn);
+    const sigs = signatures(sk);
+    const changed = new Set(), slabs = new Set();
+    new Set([...Object.keys(sigs), ...Object.keys(skinSigs)]).forEach((k) => {
+      if (sigs[k] === skinSigs[k]) return;
+      if (k.startsWith("outline:")) slabs.add(k.slice(8));
+      else changed.add(k);
+    });
+    useSkin(sk);
+    skinSigs = sigs;
+    if (state.sel && state.sel.merged && state.sel.data && changed.has(state.sel.data.level)) {
+      state.sel = null;
+      hilite.visible = false;
+    }
+    if (changed.size) {
+      clearArchitecture(changed);
+      buildArchitecture(levelIndex(), changed);
+    }
+    slabs.forEach(updateSlab);
+    applyVisibility();
+    edgeUI();
+  }
+  function setTry(key, ek, v) {
+    const fl = EDIT && EDIT.byKey[key], e = fl && fl.edges.find((x) => x.key === ek);
+    if (!e) return;
+    const built = Math.round(EDIT.asBuilt(fl, e));
+    const m = tries[key] || {};
+    if (v === null || !Number.isFinite(v) || Math.round(v) === built) delete m[ek];
+    else m[ek] = Math.round(v);
+    if (Object.keys(m).length) tries[key] = m;
+    else delete tries[key];
+    saveTries();
+    queueRedraw();
+  }
+  function setKeep(key, ek, on) {
+    const m = keepOn[key] || {};
+    if (on) m[ek] = true;
+    else delete m[ek];
+    if (Object.keys(m).length) keepOn[key] = m;
+    else delete keepOn[key];
+    saveTries();
+    queueRedraw();
+  }
+  function untry(key, ek) {
+    if (tries[key]) delete tries[key][ek];
+    if (tries[key] && !Object.keys(tries[key]).length) delete tries[key];
+    if (keepOn[key]) delete keepOn[key][ek];
+    if (keepOn[key] && !Object.keys(keepOn[key]).length) delete keepOn[key];
+    saveTries();
+    queueRedraw();
+  }
+  function clearTries() {
+    tries = {};
+    keepOn = {};
+    saveTries();
+    queueRedraw();
+  }
+  // each edge as it stands now (with the tries), and as built
+  function edgeLinesOf(key) {
+    if (!EDIT || !EDIT.byKey[key]) return [];
+    return edgeCache[key] || (edgeCache[key] = EDIT.edgeLines(EDIT.byKey[key], tries));
+  }
+  function builtLinesOf(key) {
+    if (!EDIT || !EDIT.byKey[key]) return [];
+    return builtCache[key] || (builtCache[key] = EDIT.edgeLines(EDIT.byKey[key], {}));
+  }
+  const lineOf = (key, ek) => edgeLinesOf(key).find((L) => L.e.key === ek) || null;
+  const edgeName = (L) => (L.e.split === "step" ? `step in the edge at grid ${L.e.ref}` : `${L.span}`);
+  // the slab edge nearest a plan point (mm) on a floor
+  function nearestEdgeTo(key, x, y, maxD) {
+    let best = null, bd = maxD;
+    edgeLinesOf(key).forEach((L) => {
+      if (L.len < 1) return;
+      const [ax, ay] = L.a, [bx, by] = L.b;
+      const t = Math.max(0, Math.min(1, ((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / (L.len * L.len)));
+      const d = Math.hypot(x - (ax + t * (bx - ax)), y - (ay + t * (by - ay)));
+      if (d < bd) (bd = d), (best = L);
+    });
+    return best;
+  }
+  // the slab edge in front of an outside wall or window (m): running the same way, the outside on the wall's
+  // outside (a window knows which way it faces), up to a balcony's depth away
+  function edgeInFront(key, d) {
+    const ax = d.a[0] * 1000, ay = d.a[1] * 1000, bx = d.b[0] * 1000, by = d.b[1] * 1000;
+    const h = Math.abs(by - ay) < 10, v = Math.abs(bx - ax) < 10;
+    if (h === v) return null;
+    const c = h ? (ay + by) / 2 : (ax + bx) / 2, mid = h ? (ax + bx) / 2 : (ay + by) / 2;
+    const facing = d.n ? (h ? d.n[1] : d.n[0]) : 0;
+    let best = null;
+    edgeLinesOf(key).forEach((L) => {
+      if (L.len < 1 || (L.e.axis === "y") !== h || (facing && L.out !== facing)) return;
+      const k = h ? 0 : 1, lo = Math.min(L.a[k], L.b[k]), hi = Math.max(L.a[k], L.b[k]);
+      if (mid < lo - 300 || mid > hi + 300) return;
+      const dd = (L.pos - c) * L.out;
+      if (dd < -400 || dd > 3400) return;
+      if (!best || Math.abs(dd) < Math.abs(best.dd)) best = { L, dd };
+    });
+    return best ? best.L : null;
+  }
+  // a tap on the skin or near a slab's edge picks the slab edge
+  function pickEdge(o, point) {
+    if (!EDIT) return false;
+    const d = o.data || {};
+    const key = d.level;
+    if (!EDIT.byKey[key] || !EDIT.byKey[key].edges.length) return false;
+    const x = point.x * 1000, y = point.z * 1000;
+    let L = null, what = "";
+    if (o.kind === "slab") (L = nearestEdgeTo(key, x, y, 1200)), (what = "the slab");
+    else if (o.kind === "fascia") (L = nearestEdgeTo(key, x, y, 600)), (what = "the slab-edge band");
+    else if (o.kind === "balustrade") (L = nearestEdgeTo(key, x, y, 600)), (what = "a glass balustrade");
+    else if (o.kind === "parapet") (L = nearestEdgeTo(key, x, y, 600)), (what = "the roof parapet");
+    else if ((o.kind === "facade" && !d.note) || (o.kind === "window" && d.src === "architect")) {
+      L = edgeInFront(key, d) || nearestEdgeTo(key, x, y, 600);
+      what = o.kind === "window" ? `window ${d.tag || ""}`.trim() : "an outside wall";
+    } else return false;
+    if (!L) return false;
+    showEdge(key, L.e.key, { o, what });
+    return true;
+  }
+  function showEdge(key, ek, tapped) {
+    state.edge = { key, ek, tapped: tapped || null };
+    state.edgeFloor = key;
+    if ($("edge-floor")) $("edge-floor").value = key;
+    state.sel = null;
+    hilite.visible = false;
+    recolour();
+    $("detail").innerHTML = '<p class="note">A slab edge is picked: its figures are under Balconies and jut-outs.</p>';
+    edgePanel();
+    edgeUI();
+    legend();
+    if (!tapped || wide()) requestAnimationFrame(() => $("edge-panel").scrollIntoView({ block: "nearest" }));
+  }
+  function focusEdge() {
+    const s = state.edge, L = s && lineOf(s.key, s.ek), fl = s && EDIT.byKey[s.key];
+    if (!L || L.len < 1) return;
+    const mx = (L.a[0] + L.b[0]) / 2000, my = (L.a[1] + L.b[1]) / 2000, z = fl.z / 1000;
+    const nx = L.e.axis === "x" ? L.out : 0, ny = L.e.axis === "y" ? L.out : 0;
+    const dist = Math.max(11, (L.len / 1000) * 1.2 + 7);
+    controls.target.set(mx, z + 0.6, my);
+    camera.position.set(mx + nx * dist - ny * dist * 0.38, z + dist * 0.34, my + ny * dist + nx * dist * 0.38);
+    controls.update();
+    const li = levelOf(s.key);
+    if (li > state.topLevel || state.below) {
+      state.below = false;
+      state.topLevel = Math.max(state.topLevel, li);
+      $("levels").value = state.topLevel;
+      applyVisibility();
+    }
+  }
+  // what the edge carries now: the wall on it, balconies in front of set-back walls, glass balustrades
+  function edgeCarries(key, L) {
+    const f = skinNow && skinNow.floors[key];
+    if (!f) return key === EDIT.roofKey ? "The roof's edge, with its parapet. The 7th floor's outside walls follow it where the roof covers that floor, so trying it changes how much of the 7th floor is covered." : "";
+    const sk = f.skin, h = L.e.axis === "y", k = h ? 0 : 1;
+    const lo = Math.min(L.a[k], L.b[k]), hi = Math.max(L.a[k], L.b[k]);
+    const over = (a, b) => Math.max(0, Math.min(b, hi) - Math.max(a, lo));
+    let wall = 0, bal = 0;
+    sk.enclosureEdges.forEach((e) => {
+      if ((e.dir === "h") === h && e.f === L.out && Math.abs(e.c - L.pos) < 1) wall += over(e.s0, e.s1);
+    });
+    const n = EDIT.byKey[key].edges.length;
+    sk.balustrades.forEach((b) => {
+      if ((b.edge + 1) % n === L.i) bal += Math.hypot(b.b[0] - b.a[0], b.b[1] - b.a[1]);
+    });
+    const zones = sk.zones.filter((z) => (z.dir === "h") === h && Math.abs(z.edge - L.pos) < 1 && over(z.box[k], z.box[k + 2]) > 0);
+    const m = (v) => fmt(v / 1000, 1) + " m";
+    const parts = [];
+    if (wall > 50) parts.push(`the outside wall stands on it for ${m(wall)}${zones.length ? "" : " (a jut-out: the rooms come out to the edge)"}`);
+    zones.forEach((z) => parts.push(`a balcony about ${m(z.depth)} deep and ${m(over(z.box[k], z.box[k + 2]))} wide, the wall set back to ${z.tag ? "window " + z.tag : "the window"} line`));
+    if (bal > 50) parts.push(`${m(bal)} of glass balustrade`);
+    return parts.length ? "On this edge now: " + parts.join("; ") + "." : "Nothing stands on this edge now.";
+  }
+  // Where a room comes out past the slab above it, so that strip has no slab over it. Each bit of room outside the
+  // slab above goes with the edge of that slab it is nearest to, beyond it; for each such edge, the stretches where
+  // the room comes 160 mm or more past it, 0.5 m long or more (the 150 mm ends of balcony side walls are left out).
+  function clashRuns(R, owner, U, u) {
+    const h = U.e.axis === "y", k = h ? 0 : 1;
+    const A = h ? R.xs : R.ys, C = h ? R.ys : R.xs;
+    const lo = Math.min(U.a[k], U.b[k]), hi = Math.max(U.a[k], U.b[k]);
+    const c0 = C.findIndex((v) => Math.abs(v - U.pos) < 0.5);
+    if (c0 < 0) return [];
+    const mine = (i, j) => {
+      const a = h ? i : j, b = h ? j : i;
+      return R.on(a, b) && owner[a * R.ny + b] === u;
+    };
+    const runs = [];
+    let run = null;
+    for (let i = 0; i < A.length - 1; i++) {
+      const a = Math.max(A[i], lo), b = Math.min(A[i + 1], hi);
+      if (b - a < 0.5) continue;
+      let depth = 0;
+      if (U.out > 0) for (let j = c0; j < C.length - 1 && mine(i, j); j++) depth += C[j + 1] - C[j];
+      else for (let j = c0 - 1; j >= 0 && mine(i, j); j--) depth += C[j + 1] - C[j];
+      if (depth < 160) {
+        run = null;
+        continue;
+      }
+      if (!run || a - run.hi > 0.5) runs.push((run = { lo: a, hi: b, wide: 0, narrow: 0 }));
+      run.hi = b;
+      if (b - a >= 300) run.wide = Math.max(run.wide, depth);
+      else run.narrow = Math.max(run.narrow, depth);
+    }
+    return runs.filter((r) => r.hi - r.lo >= 500).map((r) => {
+      const depth = r.wide || r.narrow;
+      return { lo: r.lo, hi: r.hi, depth, far: U.pos + U.out * depth };
+    });
+  }
+  function clashes() {
+    if (clashCache) return clashCache;
+    const out = (clashCache = []);
+    if (!skinNow) return out;
+    const lv = EDIT.floors;
+    for (let i = 0; i < lv.length - 1; i++) {
+      const low = lv[i], up = lv[i + 1];
+      const f = skinNow.floors[low.key], O = skinNow.outlines[up.key];
+      if (!f || !O) continue;
+      const E = f.skin.enclosure;
+      const R = new LexSkin.Region(E.xs.concat(O.map((p) => p[0])), E.ys.concat(O.map((p) => p[1])), (x, y) => E.contains(x, y) && !LexSkin.inPoly(x, y, O));
+      if (R.empty()) continue;
+      const Us = edgeLinesOf(up.key).filter((U) => U.len >= 1 && U.out);
+      const owner = new Int16Array(R.nx * R.ny).fill(-1);
+      for (let a = 0; a < R.nx; a++) {
+        for (let b = 0; b < R.ny; b++) {
+          if (!R.on(a, b)) continue;
+          const cx = (R.xs[a] + R.xs[a + 1]) / 2, cy = (R.ys[b] + R.ys[b + 1]) / 2;
+          let bd = Infinity;
+          Us.forEach((U, u) => {
+            const h = U.e.axis === "y", k = h ? 0 : 1, along = h ? cx : cy;
+            const d = ((h ? cy : cx) - U.pos) * U.out;
+            if (d > 0 && d < bd && along > Math.min(U.a[k], U.b[k]) && along < Math.max(U.a[k], U.b[k])) (bd = d), (owner[a * R.ny + b] = u);
+          });
+        }
+      }
+      Us.forEach((U, u) => {
+        const runs = clashRuns(R, owner, U, u);
+        if (runs.length) out.push({ low: low.key, up: up.key, U, runs });
+      });
+    }
+    return out;
+  }
+  const mtxt = (v) => fmt(v / 1000, v < 1000 ? 2 : 1) + " m";
+  // the edge position that just covers the room below: whole 25s, out from the building
+  function clashNeed(U, r) {
+    const v = (r.far - U.line) / 25;
+    return 25 * (U.out > 0 ? Math.ceil(v - 1e-6) : Math.floor(v + 1e-6));
+  }
+  function clashSpan(key, U, r) {
+    const fl = EDIT.byKey[key], g = U.e.axis === "y" ? fl.gx : fl.gy;
+    const a = LexSkin.nearestLine(g, r.lo), b = LexSkin.nearestLine(g, r.hi);
+    return a === b ? `at ${a}` : `${a}\u2013${b}`;
+  }
+  // the panel's lines for an edge: the room on its floor past the slab above it, and the room below past this edge
+  function clashText(key, L) {
+    const k = L.e.axis === "y" ? 0 : 1, lo = Math.min(L.a[k], L.b[k]), hi = Math.max(L.a[k], L.b[k]);
+    const rows = [];
+    clashes().forEach((c) => c.runs.forEach((r) => {
+      const v = clashNeed(c.U, r), at = esc(LexSkin.offsetText(c.U.e.axis, v, c.U.e.ref));
+      if (c.low === key && L.len >= 1 && c.U.e.axis === L.e.axis && c.U.out === L.out && Math.min(hi, r.hi) - Math.max(lo, r.lo) >= 300) {
+        const up = esc(EDIT.byKey[c.up].name);
+        rows.push(`<p class="clashline">The room here comes out ${mtxt(r.depth)} past the ${up} slab above it (${clashSpan(c.up, c.U, r)}), so that strip has no slab over it. <button class="linkbtn" data-try="${esc(c.up)}|${esc(c.U.e.key)}|${v}">Try the ${up}'s edge at ${at}</button> \u00B7 <button class="linkbtn" data-edge="${esc(c.up)}|${esc(c.U.e.key)}">open that edge</button></p>`);
+      } else if (c.up === key && c.U.e.key === L.e.key) {
+        rows.push(`<p class="clashline">The ${esc(EDIT.byKey[c.low].name)}'s room below comes out ${mtxt(r.depth)} past this edge (${clashSpan(key, c.U, r)}), so that strip has no slab over it. <button class="linkbtn" data-try="${esc(key)}|${esc(L.e.key)}|${v}">Try this edge at ${at}</button></p>`);
+      }
+    }));
+    return rows.join("");
+  }
+  // the same for the whole building, in the edges box: the front first, then the back and the ends
+  function clashList() {
+    const box = $("edge-clash");
+    if (!box) return;
+    const items = [], sides = {};
+    clashes().forEach((c) => {
+      const sd = sides[c.up] || (sides[c.up] = edgeSides(c.up));
+      const g = (sd.find((x) => x.L.e.key === c.U.e.key) || {}).group || "ends";
+      c.runs.forEach((r) => items.push({ c, r, g }));
+    });
+    if (!items.length) {
+      box.innerHTML = "";
+      return;
+    }
+    const was = box.querySelector("details"), open = was ? was.open : false;
+    const order = { front: 0, back: 1, ends: 2 };
+    items.sort((p, q) => order[p.g] - order[q.g] || levelOf(p.c.low) - levelOf(q.c.low) || p.r.lo - q.r.lo);
+    const where = ({ c, r, g }) => (g === "ends" ? `${c.U.e.axis === "x" ? c.U.e.ref + " end" : "end"}, ${clashSpan(c.up, c.U, r)}` : `${g} ${clashSpan(c.up, c.U, r)}`);
+    box.innerHTML = `<details class="clashbox"${open ? " open" : ""}><summary><b>Rooms with no slab over them</b> <span class="note">(${items.length} place${items.length > 1 ? "s" : ""})</span></summary><p class="note" style="margin:0 0 8px">Where a room comes out past the slab above it, with the edges as they are now. Tap one for the edge above it.</p><ul class="plain">${items.map((it) => `<li><button class="linkbtn" data-edge="${esc(it.c.up)}|${esc(it.c.U.e.key)}">${esc(EDIT.byKey[it.c.low].name)}, ${where(it)}</button>: ${mtxt(it.r.depth)} past the ${esc(EDIT.byKey[it.c.up].name)} slab</li>`).join("")}</ul></details>`;
+  }
+  const dayText = (iso) => {
+    const t = new Date(iso);
+    return Number.isNaN(t.getTime()) ? "" : `${t.getUTCDate()} ${["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][t.getUTCMonth()]}`;
+  };
+  function builtFrom(e) {
+    if (e.actual !== null && e.actual !== undefined) return `set in the as-built app${e.at ? " on " + dayText(e.at) : ""}`;
+    if (e.figures && e.figures.length) return e.figures.map((f) => `${Math.round(f.d)} from ${esc(f.from)}'s face`).join("; ");
+    if (e.measured) return "follows the piece next to it that was set";
+    return "the drawing's figure: not set in the as-built app yet";
+  }
+  // the panel for one edge (built once per edge picked; edgeSync() keeps its figures up to date)
+  function edgePanel() {
+    const s = state.edge;
+    const D = $("edge-panel");
+    const fl = s && EDIT.byKey[s.key], L = s && lineOf(s.key, s.ek);
+    if (!fl || !L) return;
+    D.hidden = false;
+    const e = L.e, words = e.axis === "x" ? ["left of", "right of"] : ["above", "below"];
+    const isStep = e.split === "step";
+    const faceOf = edgeSides(s.key).find((x) => x.L.e.key === e.key) || {};
+    const face = { front: " \u00B7 front", back: " \u00B7 back", ends: L.len >= 1 ? ((e.axis === "x" ? L.out : (L.a[0] + L.b[0]) / 2 - (fl.gx.H || 0)) > 0 ? " \u00B7 grid N end" : " \u00B7 grid B end") : "" }[faceOf.group] || "";
+    const sameEnds = !isStep && / to /.test(L.span) && L.span.split(" to ")[0] === L.span.split(" to ")[1];
+    const others = EDIT.floors.filter((f) => f.key !== s.key && f.edges.some((x) => x.key === e.key && x.axis === e.axis && x.ref === e.ref));
+    D.innerHTML = `<h3>${isStep ? "Step in the slab edge at grid " + esc(e.ref) : sameEnds ? "Slab edge at " + esc(L.span.split(" to ")[0]) : "Slab edge " + esc(L.span)} <span class="note">\u00B7 ${esc(fl.name)}${face}</span></h3>` +
+      kv([["Drawing", LexSkin.offsetText(e.axis, e.design, e.ref)], ["As built", `${LexSkin.offsetText(e.axis, EDIT.asBuilt(fl, e), e.ref)}`]]) +
+      `<p class="note" style="margin-top:2px">As built: ${builtFrom(e)}.${e.note ? " " + esc(e.note) + "." : ""}</p>` +
+      `<div style="margin-top:12px"><label class="note" for="try-mm">Try it at (mm from grid ${esc(e.ref)})</label>
+        <div class="try-row" style="margin-top:4px">
+          <button class="btn" id="try-minus" aria-label="25 mm nearer grid ${esc(e.ref)}">\u2212 25</button>
+          <input id="try-mm" type="number" inputmode="numeric" min="0" step="25">
+          <button class="btn" id="try-plus" aria-label="25 mm further from grid ${esc(e.ref)}">+ 25</button>
+        </div>
+        <div class="seg" role="group" aria-label="Side of grid ${esc(e.ref)}" style="margin-top:6px">
+          <button class="btn" id="try-neg">${words[0]} grid ${esc(e.ref)}</button>
+          <button class="btn" id="try-pos">${words[1]} grid ${esc(e.ref)}</button>
+        </div>
+        ${L.out ? `<input type="range" id="try-slide" step="25" style="margin-top:10px" aria-label="Further in or out"><div class="ends"><span>\u2190 further in</span><span>further out \u2192</span></div>` : ""}
+      </div>
+      ${skinNow && skinNow.floors[s.key] && !isStep ? `<label style="display:flex;gap:8px;align-items:flex-start;margin-top:12px;cursor:pointer"><input type="checkbox" id="try-keep" style="margin-top:3px"> <span>Keep the outside wall on this edge <span class="note">(a jut-out: no balcony)</span></span></label>
+      <p class="note" style="margin-top:2px">Off: the wall stays on the architect's window line, and where the edge is 0.75 m or more in front of it the slab there becomes a balcony.</p>` : ""}
+      <p class="note" id="try-now" style="margin-top:8px"></p>
+      <p class="note" id="try-what" style="margin-top:6px"></p>
+      <div id="try-clash"></div>
+      <div class="row" style="flex-wrap:wrap;gap:6px;margin-top:10px">
+        <button class="btn" id="try-reset">Back to as built</button>
+        <button class="btn" id="try-show">Show it</button>
+        ${s.tapped ? `<button class="btn" id="try-tapped">About ${esc(s.tapped.what)}</button>` : ""}
+      </div>
+      ${others.length ? `<div class="row" style="flex-wrap:wrap;gap:5px;margin-top:10px"><span class="note">Same edge on:</span>${others.map((f) => `<button class="chip-btn" data-edge="${esc(f.key)}|${esc(e.key)}">${esc(f.short || f.name)}</button>`).join("")}</div>` : ""}
+      <p class="note" style="margin-top:10px">Only a try, kept in this browser: it isn't saved to the as-built.</p>`;
+    const inp = $("try-mm"), slide = $("try-slide");
+    const cur = () => {
+      const l = lineOf(s.key, s.ek);
+      return l ? l.pos - l.line : 0;
+    };
+    state.edge.neg = cur() < 0 || (Math.round(cur()) === 0 && e.design < 0);
+    const typed = () => {
+      const v = parseFloat(String(inp.value).replace(",", "."));
+      return Number.isFinite(v) ? Math.abs(v) * (state.edge.neg ? -1 : 1) : null;
+    };
+    inp.addEventListener("input", () => {
+      const v = typed();
+      if (v !== null) setTry(s.key, s.ek, v);
+    });
+    inp.addEventListener("keydown", (ev) => ev.key === "Enter" && inp.blur());
+    const step = (d) => {
+      const a = Math.max(0, Math.round(Math.abs(cur())) + d);
+      setTry(s.key, s.ek, a * (state.edge.neg ? -1 : 1));
+    };
+    $("try-minus").addEventListener("click", () => step(-25));
+    $("try-plus").addEventListener("click", () => step(25));
+    const side = (neg) => {
+      state.edge.neg = neg;
+      setTry(s.key, s.ek, Math.abs(cur()) * (neg ? -1 : 1));
+      edgeSync();
+    };
+    $("try-neg").addEventListener("click", () => side(true));
+    $("try-pos").addEventListener("click", () => side(false));
+    if (slide) slide.addEventListener("input", () => {
+      const l = lineOf(s.key, s.ek);
+      const v = +slide.value * (l ? l.out || 1 : 1);
+      state.edge.neg = v < 0;
+      setTry(s.key, s.ek, v);
+    });
+    $("try-reset").addEventListener("click", () => untry(s.key, s.ek));
+    if ($("try-keep")) $("try-keep").addEventListener("change", (ev) => setKeep(s.key, s.ek, ev.target.checked));
+    $("try-show").addEventListener("click", focusEdge);
+    $("try-clash").addEventListener("click", (ev) => {
+      const b = ev.target.closest("button[data-try]");
+      if (!b) return;
+      const [k, ek, v] = b.dataset.try.split("|");
+      setTry(k, ek, +v);
+    });
+    if (s.tapped) $("try-tapped").addEventListener("click", () => (select(s.tapped.o), seeDetail()));
+    // the slider's ends: 2 m either side of the as-built edge, out from the building to the right
+    if (slide) {
+      const B = builtLinesOf(s.key).find((l) => l.e.key === s.ek);
+      const out = L.out || 1, b = Math.round((B ? B.pos - B.line : cur()) * out / 25) * 25;
+      slide.min = b - 2000;
+      slide.max = b + 2000;
+    }
+    edgeSync();
+  }
+  // the panel's figures, the chips and the 3D marks after a change
+  function edgeSync() {
+    const s = state.edge;
+    const L = s && lineOf(s.key, s.ek), fl = s && EDIT.byKey[s.key];
+    if (!L || !$("try-mm")) return;
+    const e = L.e, cur = L.pos - L.line, built = EDIT.asBuilt(fl, e);
+    const inp = $("try-mm"), slide = $("try-slide");
+    if (document.activeElement !== inp) inp.value = Math.abs(Math.round(cur));
+    if (Math.round(cur) !== 0) s.neg = cur < 0;
+    $("try-neg").setAttribute("aria-pressed", s.neg ? "true" : "false");
+    $("try-pos").setAttribute("aria-pressed", s.neg ? "false" : "true");
+    if (slide && document.activeElement !== slide) {
+      const v = Math.round(cur * (L.out || 1));
+      if (v < +slide.min) slide.min = Math.floor(v / 25) * 25;
+      if (v > +slide.max) slide.max = Math.ceil(v / 25) * 25;
+      slide.value = v;
+    }
+    const moved = Math.round((cur - built) * (L.out || 1));
+    const t = tried(s.key, e.key), k = kept(s.key, e.key);
+    if ($("try-keep")) $("try-keep").checked = k;
+    $("try-now").innerHTML = t
+      ? `<b style="color:var(--warn)">Trying ${LexSkin.offsetText(e.axis, cur, e.ref)}</b>: ${Math.abs(moved)} ${L.out ? (moved > 0 ? "further out" : "further in") : "moved"} than built${k ? ", with the wall kept on the edge" : ""}.`
+      : k ? `<b style="color:var(--warn)">Trying the wall on the edge</b>, the edge where it was built.` : "Showing it as built.";
+    $("try-what").textContent = edgeCarries(s.key, L);
+    $("try-clash").innerHTML = clashText(s.key, L);
+    $("try-reset").disabled = !t && !k;
+  }
+  // 3D: the picked edge in the accent colour, where it was built in amber when it's being tried elsewhere, a label
+  const edgeMark = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial({ color: 0x23708a, transparent: true, opacity: 0.6, depthTest: false }));
+  const ghostMark = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial({ color: 0xc7860f, transparent: true, opacity: 0.9, depthTest: false }));
+  [edgeMark, ghostMark].forEach((m) => {
+    m.visible = false;
+    m.renderOrder = 11;
+    scene.add(m);
+  });
+  let edgeLabel = null, edgeLabelText = "";
+  function bar(mesh, A, B, z0, z1, t, nx, ny) {
+    const ax = A[0] / 1000 + nx, ay = A[1] / 1000 + ny, bx = B[0] / 1000 + nx, by = B[1] / 1000 + ny;
+    const L = Math.max(0.05, Math.hypot(bx - ax, by - ay));
+    mesh.scale.set(L, Math.max(0.05, z1 - z0), t);
+    mesh.position.set((ax + bx) / 2, (z0 + z1) / 2, (ay + by) / 2);
+    mesh.rotation.set(0, -Math.atan2(by - ay, bx - ax), 0);
+  }
+  function labelSprite(text, sub) {
+    const cv = document.createElement("canvas");
+    cv.width = 720;
+    cv.height = sub ? 156 : 100;
+    const ctx = cv.getContext("2d");
+    ctx.fillStyle = "rgba(255,255,255,0.95)";
+    ctx.fillRect(4, 4, cv.width - 8, cv.height - 8);
+    ctx.strokeStyle = sub ? "#c7860f" : "#23708a";
+    ctx.lineWidth = 5;
+    ctx.strokeRect(4, 4, cv.width - 8, cv.height - 8);
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillStyle = "#1b262d";
+    ctx.font = "600 48px IBM Plex Sans, system-ui, sans-serif";
+    ctx.fillText(text, cv.width / 2, sub ? 54 : cv.height / 2);
+    if (sub) {
+      ctx.fillStyle = "#5a6a73";
+      ctx.font = "500 36px IBM Plex Sans, system-ui, sans-serif";
+      ctx.fillText(sub, cv.width / 2, 114);
+    }
+    const tex = new THREE.CanvasTexture(cv);
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false }));
+    sp.renderOrder = 12;
+    const w = 4.6;
+    sp.scale.set(w, (w * cv.height) / cv.width, 1);
+    return sp;
+  }
+  function edgeMarks() {
+    const s = state.edge;
+    const L = s && EDIT && lineOf(s.key, s.ek), fl = s && EDIT && EDIT.byKey[s.key];
+    edgeMark.visible = ghostMark.visible = false;
+    if (edgeLabel) edgeLabel.visible = false;
+    if (!L || L.len < 1) return;
+    const nx = L.e.axis === "x" ? L.out : 0, ny = L.e.axis === "y" ? L.out : 0;
+    const z = fl.z / 1000, t = (fl.tslab || 200) / 1000;
+    bar(edgeMark, L.a, L.b, z - t - 0.3, z + 0.1, 0.22, nx * 0.07, ny * 0.07);
+    edgeMark.material.color.set(css("--accent"));
+    const B = builtLinesOf(s.key).find((l) => l.e.key === s.ek);
+    const moved = !!B && Math.abs(B.pos - L.pos) >= 1;
+    if (moved) bar(ghostMark, B.a, B.b, z - t - 0.3, z + 0.1, 0.06, nx * 0.03, ny * 0.03);
+    const cur = L.pos - L.line;
+    const text = LexSkin.offsetText(L.e.axis, cur, L.e.ref), sub = moved ? "as built " + LexSkin.offsetText(L.e.axis, B.pos - B.line, L.e.ref) : "";
+    if (!edgeLabel || edgeLabelText !== text + "|" + sub) {
+      if (edgeLabel) {
+        scene.remove(edgeLabel);
+        edgeLabel.material.map.dispose();
+        edgeLabel.material.dispose();
+      }
+      edgeLabel = labelSprite(text, sub);
+      edgeLabelText = text + "|" + sub;
+      scene.add(edgeLabel);
+    }
+    edgeLabel.position.set((L.a[0] + L.b[0]) / 2000 + nx * 1.2, z + 1.5, (L.a[1] + L.b[1]) / 2000 + ny * 1.2);
+    markVisibility();
+  }
+  function markVisibility() {
+    const s = state.edge;
+    const show = !!s && !!EDIT && levelOf(s.key) <= state.topLevel && !state.below;
+    const L = show && lineOf(s.key, s.ek);
+    edgeMark.visible = !!L && L.len >= 1;
+    const B = L && builtLinesOf(s.key).find((l) => l.e.key === s.ek);
+    ghostMark.visible = !!L && !!B && Math.abs(B.pos - L.pos) >= 1;
+    if (edgeLabel) edgeLabel.visible = !!L && L.len >= 1;
+  }
+  // which face of the building an edge is on, and a short name for it: the front first, left to right as seen from
+  // the front. A short return between two front pieces (the side of a jut-out) is part of the front; the little
+  // steps at the ends are part of the ends.
+  function edgeSides(key) {
+    const fl = EDIT.byKey[key], all = edgeLinesOf(key), n = all.length;
+    const xl = (x) => LexSkin.nearestLine(fl.gx, x), yl = (y) => LexSkin.nearestLine(fl.gy, y);
+    const face = (L) => {
+      if (L.len < 1) return null;
+      if (L.e.axis === "y") return L.len < 1500 && xl(L.a[0]) === xl(L.b[0]) ? "ends" : L.out > 0 ? "front" : "back";
+      const p = all[(L.i - 1 + n) % n], q = all[(L.i + 1) % n];
+      const fp = p.e.axis === "y" && p.len >= 1500 ? Math.sign(p.out) : 0, fq = q.e.axis === "y" && q.len >= 1500 ? Math.sign(q.out) : 0;
+      if ((L.len < 2500 || L.e.split === "step") && fp && fp === fq) return fp > 0 ? "front" : "back";
+      return "ends";
+    };
+    return all.map((L) => {
+      const g = face(L);
+      const lo = (k) => Math.min(L.a[k], L.b[k]), hi = (k) => Math.max(L.a[k], L.b[k]);
+      let name;
+      if (L.e.split === "step") name = `step at ${L.e.ref}`;
+      else if (L.e.axis === "y") name = g === "ends" ? `${xl(L.a[0])}: row ${L.e.ref}` : `${xl(lo(0))}\u2013${xl(hi(0))}`;
+      else name = g === "ends" ? `${L.e.ref}: ${yl(lo(1))}\u2013${yl(hi(1))}` : `at ${L.e.ref}`;
+      return { L, group: g, name };
+    });
+  }
+  function edgeList() {
+    const box = $("edge-list");
+    const key = state.edgeFloor, fl = EDIT.byKey[key];
+    if (!box || !fl) return;
+    const groups = { front: [], back: [], ends: [] };
+    edgeSides(key).forEach((x) => x.group && groups[x.group].push(x));
+    const mid = (L, k) => (L.a[k] + L.b[k]) / 2;
+    groups.front.sort((u, v) => mid(u.L, 0) - mid(v.L, 0));
+    groups.back.sort((u, v) => mid(u.L, 0) - mid(v.L, 0));
+    groups.ends.sort((u, v) => mid(u.L, 0) - mid(v.L, 0) || mid(u.L, 1) - mid(v.L, 1));
+    const chip = ({ L, name }) => {
+      const cur = L.pos - L.line;
+      const isTried = tried(key, L.e.key) || kept(key, L.e.key);
+      const sel = !!state.edge && state.edge.key === key && state.edge.ek === L.e.key;
+      return `<button class="chip-btn${isTried ? " tried" : ""}" data-edge="${esc(key)}|${esc(L.e.key)}" aria-pressed="${sel}" title="${esc(LexSkin.offsetText(L.e.axis, cur, L.e.ref))}${isTried ? " (trying)" : ""}">${esc(name)} <span class="num">${Math.abs(Math.round(cur))}</span></button>`;
+    };
+    box.innerHTML = [["front", "Front"], ["back", "Back"], ["ends", "Ends"]].filter(([g]) => groups[g].length)
+      .map(([g, label]) => `<div class="edge-group"><span>${label}</span><div class="chips">${groups[g].map(chip).join("")}</div></div>`).join("");
+  }
+  function triesList() {
+    const box = $("edge-tries");
+    if (!box) return;
+    const rows = [];
+    triedEdges().forEach((id) => {
+      const [key, ek] = id.split("|");
+      const fl = EDIT.byKey[key], L = lineOf(key, ek);
+      if (!fl || !L) return;
+      const what = [tried(key, ek) ? `${esc(LexSkin.offsetText(L.e.axis, tries[key][ek], L.e.ref))} <span class="note">(as built ${esc(LexSkin.offsetText(L.e.axis, EDIT.asBuilt(fl, L.e), L.e.ref))})</span>` : "", kept(key, ek) ? "wall kept on the edge" : ""].filter(Boolean).join(", ");
+      rows.push(`<li><button class="linkbtn" data-edge="${esc(key)}|${esc(ek)}">${esc(fl.name)}, ${esc(edgeName(L))}</button>: ${what} <button class="linkbtn" data-clear="${esc(key)}|${esc(ek)}">undo</button></li>`);
+    });
+    box.innerHTML = rows.length
+      ? `<div class="trybox" style="margin-top:12px"><h3>Trying ${rows.length} edge${rows.length > 1 ? "s" : ""} <span class="note">\u00B7 in this browser only, not the as-built</span></h3><ul class="plain">${rows.join("")}</ul><button class="btn" data-clear="all" style="margin-top:8px">Back to the as-built everywhere</button></div>`
+      : "";
+  }
+  function edgeUI() {
+    if (!EDIT) return;
+    edgeList();
+    clashList();
+    triesList();
+    edgeSync();
+    edgeMarks();
+  }
+  function edgesSetup() {
+    if (!EDIT) return;
+    const box = $("edges-box");
+    box.hidden = false;
+    $("detail").innerHTML = '<p class="note">Tap a column, wall, lift core, beam or foundation to see its loads and checks, or a slab edge, balcony or outside wall to try it further out or in.</p>';
+    const sel = $("edge-floor");
+    const floors = EDIT.floors.filter((f) => f.has_outline && f.edges.length >= 4);
+    sel.innerHTML = floors.map((f) => `<option value="${esc(f.key)}">${esc(f.name)}</option>`).join("");
+    state.edgeFloor = floors.some((f) => f.key === "2") ? "2" : (floors[0] || {}).key;
+    sel.value = state.edgeFloor;
+    sel.addEventListener("change", () => {
+      state.edgeFloor = sel.value;
+      edgeList();
+    });
+    box.addEventListener("click", (ev) => {
+      const b = ev.target.closest("button");
+      if (!b) return;
+      if (b.dataset.edge) {
+        const [k, ek] = b.dataset.edge.split("|");
+        showEdge(k, ek, null);
+        focusEdge();
+      } else if (b.dataset.clear === "all") clearTries();
+      else if (b.dataset.clear) {
+        const [k, ek] = b.dataset.clear.split("|");
+        untry(k, ek);
+      }
+    });
+    $("hud").addEventListener("click", (ev) => {
+      if (ev.target.closest("[data-act='clear-tries']")) clearTries();
+      if (ev.target.closest("[data-act='edge-panel']")) $("edge-panel").scrollIntoView({ block: "start", behavior: "smooth" });
+    });
+    Object.keys(tries).forEach(updateSlab);
+    edgeUI();
+  }
+
   function selectTile(R, i) {
+    dropEdge();
     state.sel = null;
     recolour();
     const [x0, y0, x1, y1, p, pmin, pmax, st, As, tt, use, useg] = R.tiles[i];
@@ -1011,12 +1798,24 @@ ul.plain { margin: 0; padding-left: 18px; display: flex; flex-direction: column;
     if (!R || d.level !== DATA.levels[0].key) return null;
     return R.punching.find((p) => p.tag === d.id) || null;
   }
+  function dropEdge() {
+    if (!state.edge) return;
+    state.edge = null;
+    $("edge-panel").hidden = true;
+    $("edge-panel").innerHTML = "";
+    if (EDIT) {
+      edgeMarks();
+      edgeList();
+    }
+    legend();
+  }
   function select(o) {
+    dropEdge();
     state.sel = o;
     recolour();
     showHilite(o);
     const D = $("detail");
-    if (!o) { D.innerHTML = '<p class="note">Tap a column, wall, lift core, beam, slab or foundation to see its loads and checks, or a window or wall to see where it comes from.</p>'; return; }
+    if (!o) { D.innerHTML = `<p class="note">Tap a column, wall, lift core, beam or foundation to see its loads and checks${EDIT ? ", or a slab edge, balcony or outside wall to try it further out or in" : ", or a window or wall to see where it comes from"}.</p>`; return; }
     const d = o.data;
     if (o.kind === "window") {
       const len = Math.hypot(d.b[0] - d.a[0], d.b[1] - d.a[1]);
@@ -1410,6 +2209,7 @@ ul.plain { margin: 0; padding-left: 18px; display: flex; flex-direction: column;
     $("stamp").textContent = `Shiashie, East Legon, Accra \u00B7 analysed ${data.generated} \u00B7 ${fmt(data.summary.model.nodes)} nodes, ${fmt(data.summary.model.shells)} shells`;
     skyTex = skyTexture();
     resize();
+    initSkin();
     build();
     scene.traverse((o) => {
       if (!o.isMesh) return;
@@ -1422,9 +2222,10 @@ ul.plain { margin: 0; padding-left: 18px; display: flex; flex-direction: column;
     checksTab();
     modesTab();
     homesTab();
+    edgesSetup();
     applyLook();
     $("loading").hidden = true;
-    window.lexModel = { scene, camera, controls, glows, setView, setLook }; // for tests
+    window.lexModel = { scene, camera, controls, glows, setView, setLook, objects, edges: { showEdge, setTry, setKeep, clearTries, focusEdge, tries: () => ({ tries, keepOn }), on: () => !!EDIT, skin: () => skinNow } }; // for tests
     requestAnimationFrame(loop);
   }
 

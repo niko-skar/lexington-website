@@ -46,14 +46,28 @@ def _polys(geom):
     return [g for g in getattr(geom, "geoms", []) if g.geom_type == "Polygon" and g.area > 1e4]
 
 
+def _straight_on(a, b):
+    """Does edge b carry straight on from edge a (same line, same outside)? An as-built outline has a zero-length
+    step where a split edge's two pieces sit at the same distance; the wall there is still one straight run."""
+    return (a["dir"] in ("h", "v") and a["dir"] == b["dir"] and a["f"] == b["f"] and abs(a["c"] - b["c"]) < 1
+            and math.hypot(a["q"][0] - b["p"][0], a["q"][1] - b["p"][1]) < 1)
+
+
+def _join(a, b):
+    e = dict(a, q=b["q"], len=a["len"] + b["len"], s0=min(a["s0"], b["s0"]), s1=max(a["s1"], b["s1"]))
+    return e
+
+
 def edges(geom):
-    """Every edge of a (multi)polygon with its outward normal. dir 'h': along x at y = c; 'v': along y at x = c;
-    'd': any other direction. f: +1 when the outside is towards +y ('h') or +x ('v')."""
+    """Every edge of a (multi)polygon with its outward normal, straight runs in one piece. dir 'h': along x at
+    y = c; 'v': along y at x = c; 'd': any other direction. f: +1 when the outside is towards +y ('h') or +x ('v').
+    The 3D page's skin.js finds the same runs."""
     out = []
     for p in _polys(geom):
         p = orient(p, 1.0)
         for ring in [p.exterior, *p.interiors]:
             cs = list(ring.coords)
+            run = []
             for (x0, y0), (x1, y1) in zip(cs[:-1], cs[1:]):
                 dx, dy = x1 - x0, y1 - y0
                 L = math.hypot(dx, dy)
@@ -67,7 +81,14 @@ def edges(geom):
                     e.update(dir="v", c=(x0 + x1) / 2, s0=min(y0, y1), s1=max(y0, y1), f=1 if nx > 0 else -1)
                 else:
                     e.update(dir="d")
-                out.append(e)
+                if run and _straight_on(run[-1], e):
+                    run[-1] = _join(run[-1], e)
+                else:
+                    run.append(e)
+            if len(run) > 1 and _straight_on(run[-1], run[0]):
+                run[0] = _join(run[-1], run[0])
+                run.pop()
+            out += run
     return out
 
 

@@ -212,6 +212,7 @@ def architecture_layer(b):
     walls, windows, lights, stairs, rooms, homes_geo = [], [], [], [], [], []
     report = {}
     enclosures = {}
+    lay_in = {}  # the layout's cover rectangles and rooms, for the 3D page's edge editor
     for i, lv in enumerate(b.levels[:-1]):
         nxt = b.levels[i + 1]
         if lv.outline is not None:
@@ -220,9 +221,15 @@ def architecture_layer(b):
             ext = [w for w in (opt or {}).get("walls", []) if w["kind"] in ("external", "glazing", "balustrade")]
             if ext:
                 segs = [LineString([(w["s0"], w["c"]), (w["s1"], w["c"])] if w["dir"] == "h" else [(w["c"], w["s0"]), (w["c"], w["s1"])]) for w in ext]
-                indoor = [Polygon(rm["loops"][0]) for rm in opt.get("rooms", []) if rm.get("loops") and rm.get("type") not in ("balcony", "terrace", None)]
+                rings = [rm["loops"][0] for rm in opt.get("rooms", []) if rm.get("loops") and rm.get("type") not in ("balcony", "terrace", None)]
+                indoor = [Polygon(ring) for ring in rings]
                 lay = dict(cover=unary_union([s.buffer(F.COVER, cap_style=2) for s in segs]),
                            indoor=unary_union([p.buffer(0) for p in indoor]) if indoor else None)
+                # a segment buffered with flat ends is a rectangle
+                lay_in[lv.key] = dict(
+                    cover=[[min(w["s0"], w["s1"]), w["c"] - F.COVER, max(w["s0"], w["s1"]), w["c"] + F.COVER] if w["dir"] == "h"
+                           else [w["c"] - F.COVER, min(w["s0"], w["s1"]), w["c"] + F.COVER, max(w["s0"], w["s1"])] for w in ext],
+                    indoor=[[[r(x, 1), r(y, 1)] for x, y in ring] for ring in rings])
             mine = [w for w in aw if lv.key in w["floors"]]
             sk = F.floor_skin(b, lv, nxt, roof, mine, lay, ac)
             enclosures[lv.key] = sk["enclosure"]
@@ -369,6 +376,36 @@ def architecture_layer(b):
         ground=r(b.levels[0].z / 1000 - 0.02),
         note="Cars and palms are set dressing, placed like the renders; the ground is the car park level.")
 
+    # what the 3D page needs to redo the skin when a slab edge is tried at another distance (viewer/skin.js runs the
+    # same rules as facade.py): the as-built slab edges, the grid, the architect's windows, the open areas, the layout
+    edit_floors = []
+    for i, lv in enumerate(b.levels):
+        nxt = b.levels[i + 1] if i + 1 < len(b.levels) else None
+        gx, gy = b.grid_lookup(lv, "x"), b.grid_lookup(lv, "y")
+        gxr, gyr = F.grid_ref(gx, gy)
+        opens = []
+        for oa in ac.get("open_areas", []):
+            if oa.get("floor") != lv.key:
+                continue
+            def at(ids, g, k, inf):
+                v = ids[k]
+                return inf if v is None else g.get(v, inf)
+            opens.append([at(oa["x"], gxr, 0, -1e7), at(oa["y"], gyr, 0, -1e7), at(oa["x"], gxr, 1, 1e7), at(oa["y"], gyr, 1, 1e7)])
+        t_next = tslab(nxt) if nxt is not None else 200
+        edges_in = [dict(key=e["key"], axis=e["axis"], ref=e["ref"], design=e["design"], actual=e.get("actual"), split=e.get("split"),
+                         group=e.get("group") or e["key"], pos=e["pos"], posDesign=e.get("posDesign"), measured=bool(e.get("measured")),
+                         at=e.get("at"), note=e.get("note"), figures=e.get("figures") or [])
+                    for e in (lv.floor.get("edges") or [])]
+        edit_floors.append(dict(key=lv.key, idx=lv.idx, name=lv.name, z=lv.z, tslab=tslab(lv), z1=(nxt.z - t_next) if nxt is not None else lv.z + 3000,
+                                has_outline=lv.outline is not None, gx=gx, gy=gy, opens=opens, edges=edges_in,
+                                cover=(lay_in.get(lv.key) or {}).get("cover"), indoor=(lay_in.get(lv.key) or {}).get("indoor")))
+    edit = dict(
+        params=dict(SNAP=F.SNAP, SETBACK_MAX=F.SETBACK_MAX, WALL_T=F.WALL_T, JAMB=F.JAMB, GAP=F.GAP, COVER=F.COVER, BAL_H=F.BAL_H, LIGHT_STEP=F.LIGHT_STEP),
+        windows=[{k: w[k] for k in ("floors", "dir", "line", "along", "facing", "w", "sill", "h", "kind", "panes", "tag", "sheet")} for w in aw],
+        floors=edit_floors, roof=roof.key,
+        note="Inputs for trying slab edges at other distances in the 3D page; the page redraws the walls, windows, balustrades, "
+             "slab-edge bands and downlights with the same rules (viewer/skin.js). Nothing tried there goes back to the as-built.")
+
     homes, fetched = [], None
     wp = _Path(__file__).resolve().parents[1] / "model" / "website.json"
     if wp.exists():
@@ -382,7 +419,7 @@ def architecture_layer(b):
                               price=u.get("priceUSD"), status=u.get("status")))
     return dict(walls=walls, windows=windows, lights=lights, stairs=stairs, homes=homes, homes_fetched=fetched, rooms=rooms, home_outlines=homes_geo,
                 layouts={k: dict(option=v["option"], updatedAt=v.get("updatedAt"), walls=len(v["walls"]), problems=v.get("problems", [])) for k, v in plan_floors.items()},
-                facade=report, site=site,
+                facade=report, site=site, edit=edit,
                 open_areas=[dict(floor=o["floor"], name=o["name"]) for o in ac.get("open_areas", [])],
                 note="Walls on the as-built slab edges with the architect's windows (floor plans A105-A110, schedule A119) placed on the "
                      "as-built grid; balconies where the plans set the wall back; the plans editor's layout where it has external walls.")

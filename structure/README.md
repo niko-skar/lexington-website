@@ -67,6 +67,11 @@ To use the site's tapes, download the full backup from the admin As-built page
   with their entrance doors, and set dressing (cars, palms on the roof terraces, parasols on the pool deck).
 - Two looks: *Like the renders* (white, frames matt black, glass lit warm, sky and shadows) and *Engineering* (see-through
   skin over the structure coloured by the checks).
+- **Balconies and jut-outs to try**: the viewer works the skin out itself (`viewer/skin.js`, facade.py's rules ported
+  line for line and checked against it) from the as-built slab edges in the layer's `edit` block. Tap a slab edge,
+  balcony or outside wall, or pick an edge from the list, and try it further out or in, or keep the wall on it; the
+  floor redraws at once. Tries stay in that browser only and never go back to the as-built. It also lists the rooms that
+  come out past the slab above them (no slab over that strip), with the edge position that would cover each.
 - Below ground (the *Below ground* view cuts the building away above the ground floor slab): the raft drawn at its
   as-built depth (top -1.35, on rock about 2 m down), the basement (storage on B-C with its stair, and the water tank
   C-D / 3-5) inside 300 mm retaining walls on its 450 mm raft, the stub columns and lift pits down to the raft, and the
