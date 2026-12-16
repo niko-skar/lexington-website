@@ -6,9 +6,11 @@ import crm from "@/components/crm/Crm.module.css";
 import progress from "@/components/progress/Progress.module.css";
 import { ProgressReporter } from "@/components/progress/ProgressReporter";
 import type { ReporterData } from "@/lib/agents/progress";
+import type { QueuePost } from "@/lib/social/types";
 import { SITE_URL } from "@/lib/seo";
 import type { TodoMe } from "@/lib/todo/shared";
 import { AccessSheet } from "./AccessSheet";
+import { PostsQueue } from "./PostsQueue";
 import { SiteHeader, SiteMenu } from "./SiteChrome";
 import s from "./Site.module.css";
 import styles from "./Todo.module.css";
@@ -59,12 +61,29 @@ export function UpdatesPart({ me, active, initial, startedOffline }: { me: TodoM
   }, []);
 
   const last = data?.recent[0];
+  // The posts waiting for his OK (16 Dec 2026) come first when there are any; the form for a new update is the other tab.
+  const today = new Date().toISOString().slice(0, 10);
+  const lined = (data?.posts ?? []).filter((x) => x.date >= today && x.status !== "posted" && x.status !== "partial");
+  const waiting = lined.filter((x) => x.status === "waiting").length;
+  const [tab, setTab] = useState<"posts" | "new" | null>(null);
+  const shown = tab ?? (lined.length ? "posts" : "new");
+  const changed = useCallback((posts: QueuePost[]) => {
+    setData((d) => (d ? { ...d, posts: (d.posts ?? []).map((x) => posts.find((y) => y.id === x.id) ?? x) } : d));
+  }, []);
 
   return (
     <>
       <SiteHeader
         title="Site updates"
-        sub={data ? (last ? `Last update ${shortDate(last.date)}` : "None posted from here yet") : "Loading…"}
+        sub={
+          data
+            ? waiting
+              ? `${waiting} post${waiting === 1 ? "" : "s"} need${waiting === 1 ? "s" : ""} your OK`
+              : last
+                ? `Last update ${shortDate(last.date)}`
+                : "None posted from here yet"
+            : "Loading…"
+        }
         onMenu={() => setMenuOpen(true)}
       />
       {signedOut && (
@@ -85,6 +104,18 @@ export function UpdatesPart({ me, active, initial, startedOffline }: { me: TodoM
           !offline && !signedOut && <p className={styles.loading}>Loading Site updates…</p>
         ) : (
           <div className={s.updatesSheet}>
+            <div className={crm.tabs} role="tablist">
+              <button type="button" role="tab" aria-selected={shown === "posts"} className={shown === "posts" ? `${crm.tab} ${crm.tabActive}` : crm.tab} onClick={() => setTab("posts")}>
+                Posts{waiting ? ` (${waiting})` : ""}
+              </button>
+              <button type="button" role="tab" aria-selected={shown === "new"} className={shown === "new" ? `${crm.tab} ${crm.tabActive}` : crm.tab} onClick={() => setTab("new")}>
+                New site update
+              </button>
+            </div>
+            {shown === "posts" ? (
+              <PostsQueue posts={data.posts ?? []} today={today} onChange={changed} />
+            ) : (
+              <>
             <p className={crm.sectionHint} style={{ marginBottom: 16 }}>
               Photos from the site go to the top of the{" "}
               <a href={`${SITE_URL}/progress`} target="_blank" rel="noreferrer">
@@ -131,6 +162,8 @@ export function UpdatesPart({ me, active, initial, startedOffline }: { me: TodoM
                 Facebook and Instagram are removed there.
               </p>
             </section>
+              </>
+            )}
           </div>
         )}
       </main>

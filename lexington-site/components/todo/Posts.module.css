@@ -1,0 +1,310 @@
+/* The posts waiting for Niko's OK (components/todo/PostsQueue.tsx), inside Site updates. */
+
+.top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.count {
+  font-size: 14px;
+  color: var(--ink);
+}
+
+.list {
+  display: grid;
+  gap: 18px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.card {
+  min-width: 0;
+  border: 1px solid var(--stone-lt);
+  border-radius: 12px;
+  background: #fff;
+  overflow: hidden;
+}
+
+.cardOk {
+  composes: card;
+  border-color: #b9c9ad;
+}
+
+.cardOff {
+  composes: card;
+  opacity: 0.72;
+}
+
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--stone-lt);
+}
+
+.day {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.tag {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--stone-lt);
+  color: var(--ink);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.state {
+  margin-left: auto;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.stateWaiting {
+  composes: state;
+  background: #f3e1d8;
+  color: var(--clay);
+}
+.stateOk {
+  composes: state;
+  background: #cdd7c3;
+  color: #2e3a28;
+}
+.stateOff {
+  composes: state;
+  background: #e8e2e0;
+  color: #6b6b6b;
+}
+
+/* pictures: swipe through, each the card's full width */
+.strip {
+  display: flex;
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+  background: #111;
+  scrollbar-width: none;
+}
+.strip::-webkit-scrollbar {
+  display: none;
+}
+.slide {
+  position: relative;
+  flex: 0 0 100%;
+  scroll-snap-align: center;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  max-height: 72vh;
+}
+.slide img,
+.slide video {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 72vh;
+  object-fit: contain;
+  background: #111;
+}
+.slideNo {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+  font-size: 12px;
+}
+
+.body {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+}
+
+.title {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.words {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--ink);
+}
+.wordsShort {
+  composes: words;
+  display: -webkit-box;
+  -webkit-line-clamp: 6;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.more {
+  justify-self: start;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink-soft);
+  font-size: 13px;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.web {
+  padding: 10px;
+  border-radius: 8px;
+  background: var(--paper);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.checked {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 3px;
+  font-size: 12.5px;
+  color: #4d5a45;
+}
+.checked li::before {
+  content: "✓ ";
+  font-weight: 700;
+}
+
+.held {
+  padding: 10px;
+  border-radius: 8px;
+  background: #f3e1d8;
+  color: #7a3420;
+  font-size: 13px;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.ok {
+  min-height: 44px;
+  padding: 0 20px;
+  border: 1px solid #55714a;
+  border-radius: 10px;
+  background: #55714a;
+  color: #fff;
+  font-size: 15px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.no {
+  min-height: 44px;
+  padding: 0 16px;
+  border: 1px solid var(--stone);
+  border-radius: 10px;
+  background: #fff;
+  color: var(--ink);
+  font-size: 14px;
+  cursor: pointer;
+}
+.ok:disabled,
+.no:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.link {
+  padding: 4px 2px;
+  border: 0;
+  background: none;
+  color: var(--ink-soft);
+  font-size: 13px;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.decided {
+  font-size: 13px;
+  color: #555;
+}
+
+.edit {
+  display: grid;
+  gap: 8px;
+}
+.edit label {
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #555;
+}
+.edit textarea,
+.edit input {
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 10px;
+  border: 1px solid var(--stone);
+  border-radius: 8px;
+  font: inherit;
+  font-size: 15px;
+  font-weight: 400;
+  color: var(--ink);
+  background: #fff;
+}
+.edit textarea {
+  min-height: 160px;
+  resize: vertical;
+}
+
+.error {
+  font-size: 13px;
+  color: var(--clay);
+}
+
+.confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px;
+  border-radius: 10px;
+  background: var(--paper);
+  font-size: 14px;
+}
+
+.doneList {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 8px;
+  font-size: 13px;
+}
+.doneList li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  align-items: baseline;
+}
