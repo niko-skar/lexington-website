@@ -1,7 +1,7 @@
 import { client } from "@/lib/sanity/client";
 import { siteSettingsQuery } from "@/lib/sanity/queries";
 import type { SiteSettings } from "@/lib/sanity/types";
-import { whatsappUrl } from "@/lib/format";
+import { whatsappNumberOf, whatsappUrl } from "@/lib/format";
 import styles from "./WhatsAppButton.module.css";
 
 // Mobile-only (hidden via CSS above the breakpoint) — on desktop the phone
@@ -14,7 +14,7 @@ export async function WhatsAppButton() {
   return (
     <a
       className={styles.button}
-      href={whatsappUrl(siteSettings.contactPhone, "Hi, I'm interested in The Lexington.")}
+      href={whatsappUrl(whatsappNumberOf(siteSettings), "Hi, I'm interested in The Lexington.")}
       target="_blank"
       rel="noopener noreferrer"
       aria-label="Message us on WhatsApp"

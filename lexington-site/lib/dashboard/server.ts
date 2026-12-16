@@ -4,6 +4,7 @@ import { unreadCount } from "@/lib/alerts/notify";
 import { floorId, SEED_FLOORS } from "@/lib/asbuilt/store";
 import { listBuyers } from "@/lib/buyers/payments";
 import { cashflowNow } from "@/lib/cashflow/server";
+import { filingsTile } from "@/lib/filings/server";
 import { nextBooked } from "@/lib/concrete/pours";
 import { listConcrete } from "@/lib/concrete/server";
 import { daySummary, truckFlags, trucksOn } from "@/lib/concrete/shared";
@@ -18,7 +19,7 @@ import { ghanaDay, stillOut } from "@/lib/store/shared";
 import { lineName, toBuyLines } from "@/lib/store/shopping";
 import { suppliersOwed } from "@/lib/suppliers/server";
 import { listTasks } from "@/lib/todo/server";
-import type { TodoMe } from "@/lib/todo/shared";
+import { countTags, type TodoMe } from "@/lib/todo/shared";
 
 // The site app's home page (30 Oct 2026): how each part this login opens stands today, in a line or two.
 // Each part answers on its own, so one that can't be read leaves the others showing.
@@ -31,8 +32,11 @@ export interface SlotCount {
 export interface DashboardData {
   /** Today in Ghana, YYYY-MM-DD. */
   today: string;
-  /** The site list's jobs (the to-do opens on it); the office's house list counted apart. */
-  todo?: { open: number; urgent: number; doneToday: number; house: number };
+  /**
+   * The site list's jobs (the to-do opens on it); the office's house list counted apart; and (the office) Niko's own
+   * list, its own tile: what's left on it, how many urgent, and how many under each tag.
+   */
+  todo?: { open: number; urgent: number; doneToday: number; house: number; mine?: { open: number; urgent: number; tags: [string, number][] } };
   /** The store room; and its shopping list (its own tile): how many lines to buy, how many needed today, the first few. */
   store?: { toolsOut: number; opened: string | null; closed: string | null; toCheck?: number; toFix: number; atRepairer: number; toBuy: number; buyToday: number; buyNames: string[]; deliveries?: number };
   /** Spent on site this month, and the bank's debits waiting to be completed. */
@@ -71,6 +75,8 @@ export interface DashboardData {
   cashflow?: { now: number | null; lowest: { amount: number; date: string } | null; short: { date: string; amount: number } | null; weekly: number | null };
   /** Purchase orders still to buy (lib/orders): to order, ordered, their money left, how many late, the next one needed. */
   orders?: { toOrder: number; ordered: number; left: number; late: number; next: { number: string; neededBy: string } | null };
+  /** Tax & filings (lib/filings, 21 Nov 2026): the next return, how many are late, the company's set-up still to do. */
+  filings?: { next: { title: string; by: string; days: number } | null; late: number; setupLeft: number; setupSoon: number };
 }
 
 type Obj = Record<string, unknown>;
@@ -96,7 +102,13 @@ async function todoPart(me: TodoMe, today: string) {
     urgent: open.filter((t) => t.urgent).length,
     doneToday: site.filter((t) => t.doneAt && ghanaDay(t.doneAt) === today).length,
     house: tasks.filter((t) => t.list === "house" && t.status !== "done").length,
+    ...(me.kind === "admin" ? { mine: minePart(tasks) } : {}),
   };
+}
+
+function minePart(tasks: Awaited<ReturnType<typeof listTasks>>) {
+  const open = tasks.filter((t) => t.list === "mine" && t.status !== "done");
+  return { open: open.length, urgent: open.filter((t) => t.urgent).length, tags: countTags(open) };
 }
 
 async function storePart(me: TodoMe, today: string) {
@@ -123,11 +135,12 @@ async function storePart(me: TodoMe, today: string) {
 
 async function expensesPart(today: string) {
   const from = `${today.slice(0, 7)}-01`;
+  // A payment of the company's own taxes isn't spending: that tax is in the prices and wages already.
   return getBuyersClient().fetch<{ monthOut: number | null; monthCount: number; fromBank: number }>(
     `{
       "fromBank": count(*[_type == "bankText" && string::startsWith(_id, $bank) && direction == "debit" && result == "pending"]),
-      "monthOut": math::sum(*[_type == "siteExpense" && string::startsWith(_id, $prefix) && coalesce(kind, "expense") == "expense" && coalesce(forWho, "Site") == "Site" && date >= $from].amount),
-      "monthCount": count(*[_type == "siteExpense" && string::startsWith(_id, $prefix) && coalesce(kind, "expense") == "expense" && coalesce(forWho, "Site") == "Site" && date >= $from])
+      "monthOut": math::sum(*[_type == "siteExpense" && string::startsWith(_id, $prefix) && coalesce(kind, "expense") == "expense" && coalesce(forWho, "Site") == "Site" && !defined(taxPaid) && date >= $from].amount),
+      "monthCount": count(*[_type == "siteExpense" && string::startsWith(_id, $prefix) && coalesce(kind, "expense") == "expense" && coalesce(forWho, "Site") == "Site" && !defined(taxPaid) && date >= $from])
     }`,
     { prefix: EXPENSE_PREFIX, bank: BANK_TEXT_PREFIX, from }
   ).then((r) => ({ monthOut: r.monthOut ?? 0, monthCount: r.monthCount, fromBank: r.fromBank }));
@@ -268,7 +281,7 @@ async function ordersPart(): Promise<NonNullable<DashboardData["orders"]>> {
 export async function getDashboard(me: TodoMe): Promise<DashboardData> {
   const today = ghanaDay();
   const has = (s: string) => me.sections.includes(s as never);
-  const [todo, store, expenses, unread, rollcall, concrete, buyers, suppliers, steel, spending, cashflow, orders, asbuilt, updates] = await Promise.all([
+  const [todo, store, expenses, unread, rollcall, concrete, buyers, suppliers, steel, spending, cashflow, orders, asbuilt, updates, filings] = await Promise.all([
     has("todo") ? settle(todoPart(me, today)) : undefined,
     has("store") ? settle(storePart(me, today)) : undefined,
     has("expenses") ? settle(expensesPart(today)) : undefined,
@@ -283,6 +296,7 @@ export async function getDashboard(me: TodoMe): Promise<DashboardData> {
     has("orders") ? settle(ordersPart()) : undefined,
     has("asbuilt") ? settle(asbuiltPart()) : undefined,
     has("updates") ? settle(updatesPart()) : undefined,
+    has("filings") ? settle(filingsTile()) : undefined,
   ]);
   return {
     today,
@@ -300,6 +314,7 @@ export async function getDashboard(me: TodoMe): Promise<DashboardData> {
     ...(spending ? { spending } : {}),
     ...(cashflow ? { cashflow } : {}),
     ...(orders ? { orders } : {}),
+    ...(filings ? { filings } : {}),
   };
 }
 
@@ -315,8 +330,8 @@ async function spendingPart(today: string): Promise<NonNullable<DashboardData["s
     `{
       "qMonth": math::sum(*[_type == "qboTxnMonth" && string::startsWith(_id, $txnPrefix) && month == $month].costs),
       "qYear": math::sum(*[_type == "qboTxnMonth" && string::startsWith(_id, $txnPrefix) && month >= $year && month <= $month].costs),
-      "aMonth": math::sum(*[_type == "siteExpense" && string::startsWith(_id, $expPrefix) && coalesce(kind, "expense") == "expense" && coalesce(forWho, "Site") in ["Site", "Event"] && !defined(billId) && !defined(qbo.txnId) && date >= $monthStart].amount),
-      "aYear": math::sum(*[_type == "siteExpense" && string::startsWith(_id, $expPrefix) && coalesce(kind, "expense") == "expense" && coalesce(forWho, "Site") in ["Site", "Event"] && !defined(billId) && !defined(qbo.txnId) && date >= $yearStart].amount),
+      "aMonth": math::sum(*[_type == "siteExpense" && string::startsWith(_id, $expPrefix) && coalesce(kind, "expense") == "expense" && coalesce(forWho, "Site") in ["Site", "Event"] && !defined(billId) && !defined(qbo.txnId) && !defined(taxPaid) && date >= $monthStart].amount),
+      "aYear": math::sum(*[_type == "siteExpense" && string::startsWith(_id, $expPrefix) && coalesce(kind, "expense") == "expense" && coalesce(forWho, "Site") in ["Site", "Event"] && !defined(billId) && !defined(qbo.txnId) && !defined(taxPaid) && date >= $yearStart].amount),
       "bMonth": math::sum(*[_type == "supplierBill" && string::startsWith(_id, $billPrefix) && !coalesce(deleted, false) && !defined(qbo.txnId) && date >= $monthStart].amount),
       "bYear": math::sum(*[_type == "supplierBill" && string::startsWith(_id, $billPrefix) && !coalesce(deleted, false) && !defined(qbo.txnId) && date >= $yearStart].amount),
       "read": *[_id == $historyId][0].fetchedAt

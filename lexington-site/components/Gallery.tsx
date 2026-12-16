@@ -1,90 +1,138 @@
 "use client";
 
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import Image from "next/image";
 
-import type { GalleryCategory, GalleryImage } from "@/lib/sanity/types";
+import type { ConstructionUpdate, GalleryCategory, GalleryImage, ProgressReport } from "@/lib/sanity/types";
 import { urlFor } from "@/lib/sanity/image";
 import styles from "./Gallery.module.css";
+import { LatestUpdate } from "./LatestUpdate";
 import { Lightbox } from "./Lightbox";
+import { ProgressGallery } from "./ProgressGallery";
 
-const CATEGORY_LABEL: Record<GalleryCategory, string> = {
+/**
+ * The renders, in the buttons' order (Niko, 25 Nov 2026: "reorder the gallery photos so it follows the order of the
+ * buttons. Exterior first, interior, then amenities and so on"). Floor plans are not shown (Niko, 25 Nov 2026: "in gallery
+ * remove all the floor plan photos, it's unnecessary and too many": each home's plans stay in its pop-up on Residences),
+ * nor family photos.
+ */
+const RENDER_KINDS = ["exterior", "interior", "amenity"] as const;
+type RenderKind = (typeof RENDER_KINDS)[number];
+const isRender = (c: GalleryCategory): c is RenderKind => (RENDER_KINDS as readonly string[]).includes(c);
+
+/** The Gallery's buttons: All, the renders' kinds, then the photos from the site (the Progress page's, 25 Nov 2026). */
+export type GalleryTab = "all" | RenderKind | "progress";
+const LABEL: Record<Exclude<GalleryTab, "all">, string> = {
   exterior: "Exterior",
   interior: "Interior",
   amenity: "Amenity",
-  floorplan: "Floorplan",
-  family: "Family",
   progress: "Progress",
 };
+
+/** Under "All", the newest photos from the site; the Progress button shows every one, by stage. */
+const PROGRESS_PREVIEW = 9;
 
 // The first photos on the page are what the page "loads" on, so they are asked
 // for straight away; the rest wait until they are scrolled near.
 const EAGER_PHOTOS = 3;
 
-export function Gallery({ images }: { images: GalleryImage[] }) {
-  const categories = useMemo(
-    () =>
-      Array.from(new Set(images.map((i) => i.category))).filter(
-        (c) => c !== "family"
-      ),
-    [images]
-  );
+interface Photo {
+  _id: string;
+  image: GalleryImage["image"];
+  alt: string;
+  kind: RenderKind | "progress";
+  order: number;
+}
 
-  const [filter, setFilter] = useState<GalleryCategory | "all">("all");
-  const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
+const rank = (k: Photo["kind"]) => (k === "progress" ? RENDER_KINDS.length : RENDER_KINDS.indexOf(k));
 
-  const filtered = useMemo(
+/**
+ * The Gallery and, since 25 Nov 2026, the construction progress too (Niko: progress into the gallery, to shorten the
+ * menu). /gallery opens on All; /progress (its links are on Facebook, Instagram and in the replies) opens on Progress.
+ */
+export function Gallery({
+  images,
+  updates,
+  latest,
+  progressNote = null,
+  rendersNote = null,
+  initial = "all",
+}: {
+  images: GalleryImage[];
+  /** Every photo from the site (constructionUpdate), any order. */
+  updates: ConstructionUpdate[];
+  /** The newest site update, at the top of Progress. */
+  latest: ProgressReport | null;
+  /** A line at the top of Progress when the page's own intro doesn't say it ("Real photos from the site ..."). */
+  progressNote?: string | null;
+  /** A line over the renders when the page's own intro doesn't say it ("Renders are illustrative ..."). */
+  rendersNote?: string | null;
+  initial?: GalleryTab;
+}) {
+  const renders = useMemo<Photo[]>(
     () =>
       images
-        .filter((i) => i.category !== "family")
-        .filter((i) => filter === "all" || i.category === filter)
-        // Progress (construction) photos always sort after every other
-        // category in the "All" view — there are far more of them than
-        // building/interior shots, so left to `order` alone they'd bury
-        // the finished-building photos the gallery exists to showcase.
-        .sort((a, b) => {
-          const aLast = a.category === "progress" ? 1 : 0;
-          const bLast = b.category === "progress" ? 1 : 0;
-          return aLast !== bLast ? aLast - bLast : a.order - b.order;
-        }),
-    [images, filter]
+        .filter((i) => isRender(i.category))
+        .map((i) => ({ _id: i._id, image: i.image, alt: i.alt, kind: i.category as RenderKind, order: i.order }))
+        .sort((a, b) => rank(a.kind) - rank(b.kind) || a.order - b.order),
+    [images]
+  );
+  // Newest first (25 Nov 2026), like every stage under Progress.
+  const newest = useMemo<Photo[]>(
+    () => [...updates].sort((a, b) => b.order - a.order).map((u) => ({ _id: u._id, image: u.image, alt: u.alt, kind: "progress" as const, order: u.order })),
+    [updates]
+  );
+  const tabs = useMemo<Exclude<GalleryTab, "all">[]>(
+    () => [...RENDER_KINDS.filter((k) => renders.some((p) => p.kind === k)), ...(newest.length > 0 ? (["progress"] as const) : [])],
+    [renders, newest]
+  );
+
+  const [tab, setTab] = useState<GalleryTab>(initial);
+  const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
+  const top = useRef<HTMLDivElement>(null);
+
+  // The photos in the grid, in the buttons' order; the pop-up's Next and Previous follow the same order.
+  const shown = useMemo<Photo[]>(
+    () => (tab === "all" ? [...renders, ...newest.slice(0, PROGRESS_PREVIEW)] : tab === "progress" ? [] : renders.filter((p) => p.kind === tab)),
+    [tab, renders, newest]
   );
 
   const closeLightbox = useCallback(() => setLightboxIndex(null), []);
   const showPrev = useCallback(
-    () => setLightboxIndex((i) => (i === null ? null : (i - 1 + filtered.length) % filtered.length)),
-    [filtered.length]
+    () => setLightboxIndex((i) => (i === null ? null : (i - 1 + shown.length) % shown.length)),
+    [shown.length]
   );
   const showNext = useCallback(
-    () => setLightboxIndex((i) => (i === null ? null : (i + 1) % filtered.length)),
-    [filtered.length]
+    () => setLightboxIndex((i) => (i === null ? null : (i + 1) % shown.length)),
+    [shown.length]
   );
+  const active = lightboxIndex !== null ? shown[lightboxIndex] : null;
 
-  const active = lightboxIndex !== null ? filtered[lightboxIndex] : null;
+  // The grid is a CSS multi-column layout (it fills each column top to bottom), so one grid holding every kind would
+  // mix them across the rows. Under "All" each kind gets its own block, in the buttons' order.
+  const groups = useMemo(() => {
+    const out: Array<{ kind: Photo["kind"]; start: number; photos: Photo[] }> = [];
+    shown.forEach((p, i) => {
+      const last = out[out.length - 1];
+      if (last && last.kind === p.kind) last.photos.push(p);
+      else out.push({ kind: p.kind, start: i, photos: [p] });
+    });
+    return out;
+  }, [shown]);
 
-  // `filtered` already sorts progress after everything else, but the grid
-  // below is a CSS multi-column layout that balances by height across all
-  // 3 columns — with far more progress photos than curated ones, that
-  // balancing puts progress photos at the *top* of columns 2 and 3, right
-  // next to row 1. Rendering progress as a second, separate grid forces a
-  // hard break so it only appears once every curated photo has scrolled by.
-  const progressSplit = filtered.findIndex((img) => img.category === "progress");
-  const curatedShots = progressSplit === -1 ? filtered : filtered.slice(0, progressSplit);
-  const progressShots = progressSplit === -1 ? [] : filtered.slice(progressSplit);
+  function choose(next: GalleryTab) {
+    setTab(next);
+    setLightboxIndex(null);
+  }
 
   // A photo is a button, so it can be reached and opened from the keyboard.
-  function thumb(img: GalleryImage, index: number) {
+  function thumb(p: Photo, index: number) {
     return (
-      <figure className={styles.figure} key={img._id}>
-        <button
-          type="button"
-          className={styles.figureButton}
-          onClick={() => setLightboxIndex(index)}
-          aria-label={`View larger: ${img.alt}`}
-        >
+      <figure className={styles.figure} key={p._id}>
+        <button type="button" className={styles.figureButton} onClick={() => setLightboxIndex(index)} aria-label={`View larger: ${p.alt}`}>
           <Image
-            src={urlFor(img.image).width(640).url()}
-            alt={img.alt}
+            src={urlFor(p.image).width(640).url()}
+            alt={p.alt}
             width={640}
             height={480}
             sizes="(max-width: 640px) 50vw, 33vw"
@@ -96,32 +144,51 @@ export function Gallery({ images }: { images: GalleryImage[] }) {
     );
   }
 
+  // One region for the tap check: a button changes the photos under it, Next changes the photo in the pop-up.
   return (
-    <>
-      <div className={styles.filters}>
-        <button
-          className={filter === "all" ? styles.chipActive : styles.chip}
-          onClick={() => setFilter("all")}
-        >
+    <div data-visit-region style={{ display: "contents" }}>
+      <div ref={top} className={styles.filters} role="group" aria-label="Show">
+        <button className={tab === "all" ? styles.chipActive : styles.chip} aria-pressed={tab === "all"} onClick={() => choose("all")}>
           All
         </button>
-        {categories.map((c) => (
-          <button
-            key={c}
-            className={filter === c ? styles.chipActive : styles.chip}
-            onClick={() => setFilter(c)}
-          >
-            {CATEGORY_LABEL[c]}
+        {tabs.map((t) => (
+          <button key={t} className={tab === t ? styles.chipActive : styles.chip} aria-pressed={tab === t} onClick={() => choose(t)}>
+            {LABEL[t]}
           </button>
         ))}
       </div>
 
-      <div className={styles.grid}>{curatedShots.map((img, i) => thumb(img, i))}</div>
-
-      {progressShots.length > 0 && (
-        <div className={styles.grid} style={{ marginTop: curatedShots.length > 0 ? "var(--space-6)" : 0 }}>
-          {progressShots.map((img, i) => thumb(img, curatedShots.length + i))}
+      {tab === "progress" ? (
+        <div className={styles.progress}>
+          {progressNote && <p className={styles.note}>{progressNote}</p>}
+          {latest && <LatestUpdate report={latest} />}
+          <div>
+            <h2 className={styles.groupTitle}>Every photo from the site, newest first</h2>
+            <ProgressGallery updates={updates} />
+          </div>
         </div>
+      ) : (
+        <>
+          {rendersNote && <p className={styles.note}>{rendersNote}</p>}
+          {groups.map((g, gi) => (
+            <section key={g.kind} className={styles.group} aria-label={LABEL[g.kind]} style={gi > 0 ? { marginTop: "var(--space-7)" } : undefined}>
+              {tab === "all" && <h2 className={styles.groupTitle}>{g.kind === "progress" ? "Progress: the newest photos from the site" : LABEL[g.kind]}</h2>}
+              <div className={styles.grid}>{g.photos.map((p, i) => thumb(p, g.start + i))}</div>
+              {tab === "all" && g.kind === "progress" && newest.length > PROGRESS_PREVIEW && (
+                <button
+                  type="button"
+                  className={styles.more}
+                  onClick={() => {
+                    choose("progress");
+                    top.current?.scrollIntoView({ block: "start" });
+                  }}
+                >
+                  See all {newest.length} photos from the site
+                </button>
+              )}
+            </section>
+          ))}
+        </>
       )}
 
       {active && (
@@ -134,6 +201,6 @@ export function Gallery({ images }: { images: GalleryImage[] }) {
           onNext={showNext}
         />
       )}
-    </>
+    </div>
   );
 }

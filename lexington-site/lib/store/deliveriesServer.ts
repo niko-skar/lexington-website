@@ -109,11 +109,14 @@ async function tiedIds(): Promise<Set<string>> {
   return new Set(rows.flatMap((r) => [r.main, ...(r.more ?? [])]).filter((id): id is string => !!id));
 }
 
-/** Checked in and not paid for yet (the last weeks'): deliveries, and what counts found more than the record. */
+/**
+ * Checked in and not paid for yet (the last weeks'): deliveries, and what counts found more than the record. An order's
+ * delivery that has a supplier's bill is paid on the bill (its payments are only payments, 14 Dec 2026): not here.
+ */
 export async function openArrivals(): Promise<OpenArrival[]> {
   const [moves, tied] = await Promise.all([
     getBuyersClient().fetch<OpenArrival[]>(
-      `*[_type == "storeMove" && string::startsWith(_id, $prefix) && at >= $since && diff > 0 && ((kind == "arrived" && !defined(expenseId)) || kind == "count")] | order(at desc)[0...200]{ "moveId": _id, itemId, "qty": diff, at, "by": coalesce(by, ""), "kind": select(kind == "count" && coalesce(opening, false) => "added", kind) }`,
+      `*[_type == "storeMove" && string::startsWith(_id, $prefix) && at >= $since && diff > 0 && ((kind == "arrived" && !defined(expenseId) && !(defined(poId) && poId in *[_type == "supplierBill" && !coalesce(deleted, false)].poId)) || kind == "count")] | order(at desc)[0...200]{ "moveId": _id, itemId, "qty": diff, at, "by": coalesce(by, ""), "kind": select(kind == "count" && coalesce(opening, false) => "added", kind) }`,
       { prefix: MOVE_PREFIX, since: new Date(Date.now() - MATCH_DAYS * DAY).toISOString() }
     ),
     tiedIds(),

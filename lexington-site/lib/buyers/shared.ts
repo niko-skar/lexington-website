@@ -48,7 +48,92 @@ export interface BuyerPaymentRow {
   emailError: string | null;
   /** A receipt that isn't emailed: from before the emails went out by themselves, or a buyer with no email. */
   noEmail: boolean;
+  /** The money in (IN-0001) in the expenses that is this payment, once tied. */
+  entry: { id: string; ref: string | null } | null;
+  /** It carries the company's VAT (lib/filings/shared.ts paymentHasVat): its receipt shows the tax, and GRA's E-VAT invoice is needed. */
+  vat: boolean;
+  /** That E-VAT invoice's number, once typed (it's on the receipt). */
+  evat: string | null;
 }
+
+/**
+ * From the switch-over (Niko, 3 Dec 2026: "let's build them"), each buyer's ID and where their money comes from are
+ * written down once (the anti-money-laundering rules for property sellers), and the money comes through the bank, never
+ * in cash. Kept apart from the buyer's account (the portal never shows it): the office only.
+ */
+export const KYC_ID_TYPES = [
+  { value: "ghana-card", label: "Ghana Card" },
+  { value: "passport", label: "Passport" },
+  { value: "other", label: "Other ID" },
+] as const;
+export type KycIdType = (typeof KYC_ID_TYPES)[number]["value"];
+export const KYC_SOURCES = [
+  { value: "salary", label: "Salary" },
+  { value: "business", label: "Own business" },
+  { value: "savings", label: "Savings" },
+  { value: "property", label: "Sale of property or land" },
+  { value: "loan", label: "Loan or mortgage" },
+  { value: "family", label: "Family" },
+  { value: "other", label: "Other" },
+] as const;
+export type KycSource = (typeof KYC_SOURCES)[number]["value"];
+export const MAX_KYC_NOTE = 200;
+export const MAX_ID_NUMBER = 30;
+
+export interface BuyerKyc {
+  idType: KycIdType;
+  idNumber: string;
+  source: KycSource;
+  note: string | null;
+  /** Who wrote it down, and when. */
+  by: string;
+  at: string;
+}
+export const kycIdLabel = (t: string) => KYC_ID_TYPES.find((x) => x.value === t)?.label ?? "ID";
+export const kycSourceLabel = (t: string) => KYC_SOURCES.find((x) => x.value === t)?.label ?? "Other";
+
+/** An E-VAT invoice number as typed: null for none, undefined when it isn't one (letters, figures, - / . only). */
+export function cleanEvat(value: unknown): string | null | undefined {
+  if (value === null || value === undefined) return null;
+  if (typeof value !== "string") return undefined;
+  const v = value.trim().replace(/\s+/g, " ");
+  if (!v) return null;
+  return /^[A-Za-z0-9][A-Za-z0-9 ./_-]{0,39}$/.test(v) ? v : undefined;
+}
+
+/**
+ * Money in tied to a buyer's payment (Niko, 3 Dec 2026: "this money in was for a buyer but i can't attribute it to the
+ * buyer and have it log the payment against the buyer and then email them the receipt"). From the money in, a new
+ * payment is logged (receipt emailed) or one already on their page is picked; a payment logged in Buyers takes the
+ * money in that already names the buyer by itself. Payments a money in can be: in cedis for the same amount, or in
+ * dollars (any amount), within this many days of it, and not tied to another money in.
+ */
+export const TIE_DAYS = 10;
+
+const dayNumber = (iso: string) => Math.round(Date.parse(`${iso.slice(0, 10)}T00:00:00Z`) / 86_400_000);
+export const daysApart = (a: string, b: string) => Math.abs(dayNumber(a) - dayNumber(b));
+
+export function paymentsFor(buyer: Pick<BuyerRow, "payments">, entry: { id: string; amount: number; date: string }): BuyerPaymentRow[] {
+  return buyer.payments.filter(
+    (p) =>
+      (!p.entry || p.entry.id === entry.id) &&
+      !!p.date &&
+      daysApart(p.date, entry.date) <= TIE_DAYS &&
+      (p.currency === "USD" || Math.abs(p.amount - entry.amount) < 0.005)
+  );
+}
+
+/** The one buyer a money in's words name ("Dr. Jane Q. Doe (buyer)", the bank's "... BY JANE DOE-SMITH"), or null. */
+export function buyerNamedBy<T extends Pick<BuyerRow, "name">>(words: string, buyers: readonly T[]): T | null {
+  const hits = buyers.filter((b) => namesBuyer(words, b.name));
+  return hits.length === 1 ? hits[0] : null;
+}
+
+/** How a money in came, as a buyer's payment method. */
+export const methodOfEntry = (method: string | null | undefined): BuyerMethod => (method === "MoMo" ? "momo" : method === "Cash" ? "cash" : "bank-transfer");
+
+/** "Dr. Jane Q. Doe (buyer)": who a buyer's money in is from, as the books want it (lib/quickbooks/feed.ts). */
+export const buyerFrom = (name: string) => `${name.trim().slice(0, 70)} ${BUYER_MARK}`;
 
 /**
  * A buyer's login is their email address, or a username when they have none (Niko, 11 Nov 2026: "open up his
@@ -74,12 +159,24 @@ export interface BuyerRow {
   balanceUSD: number;
   /** Newest first. */
   payments: BuyerPaymentRow[];
+  /** Their ID and where their money comes from, once written down. */
+  kyc: BuyerKyc | null;
 }
 
 export interface BuyersData {
   buyers: BuyerRow[];
   /** The cedi rate used last (to start the next cedi payment with). */
   lastRate: number | null;
+  /** Tax & filings' dates, as Buyers uses them (missing on a page saved before they were). */
+  tax?: BuyersTax;
+}
+
+export interface BuyersTax {
+  /** The switch-over day (YYYY-MM-DD): from it no cash, and every buyer's ID and source of money written down. */
+  from: string | null;
+  /** The company's VAT from this day, and buyers set by hand (lib/filings/shared.ts paymentHasVat). */
+  vatFrom: string | null;
+  vatBuyers: Record<string, boolean>;
 }
 
 /** "US$ 130,900", or "US$ 1,438.60" when there are cents. */

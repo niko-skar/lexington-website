@@ -3,10 +3,10 @@ import "server-only";
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 
 import { claudeConfigured, writeWithClaude } from "@/lib/ai/claude";
-import { notifyOwner } from "@/lib/alerts/notify";
+import { clip, notifyOwner } from "@/lib/alerts/notify";
 import { firstName, todayISO } from "@/lib/crm";
 import { samePerson } from "@/lib/crmMatch";
-import { answeredInChat } from "@/lib/crmReplies";
+import { answeredInChat, handedBackInChat } from "@/lib/crmReplies";
 import { getBuyersClient } from "@/lib/sanity/buyersClient";
 import { SITE_URL } from "@/lib/seo";
 import { googleMapsUrl } from "@/lib/maps";
@@ -14,33 +14,43 @@ import { VISIT_PLACE, dayLabel, rangeLabel, slotDay, slotFromText, slotLabel, ti
 import { VISIT_PREFIX, bookVisit, freeVisitSlots } from "@/lib/siteVisits/store";
 import { cardVersion } from "@/lib/unitCard";
 import { NO_VAT, type Vat } from "@/lib/vat";
+import { mediaOf } from "@/lib/whatsappChatsCore";
 
 import {
   AGENT_METADATA,
   CHANNEL_NAMES,
   CHAT_SCHEMA,
+  CHAT_SCHEMA_OWN_NUMBER,
   CHAT_SYSTEM,
   FOLLOW_UP_BEFORE_HOURS,
   HANDOVER_WORDS,
   OWNER_QUIET_HOURS,
   PLACEHOLDER_NAME,
+  REPLY_ALERT_GAP_MS,
   SELLER_LOST_REASON,
   SELLER_REPLY,
+  alertDue,
   chatLeadId,
   chatProblems,
   chatPrompt,
+  commentForAgent,
+  commentWantsAnswer,
   followUpDue,
   followUpFirstName,
   followUpText,
   formStarterContacts,
   handoverTopic,
   holdingMessage,
-  introLine,
+  withIntro,
   joinRecords,
+  listLinkMessage,
   livesAbroad,
+  nothingToAnswer,
   pickCards,
   quietReason,
   tooChatty,
+  visitInviteStage,
+  waitingForAnswer,
   wantsNoReplies,
   type ChatChannel,
   type ChatEvent,
@@ -50,9 +60,13 @@ import {
   type HandoverTopic,
 } from "./chatCore";
 import { factCheck } from "./factcheck";
+import { graphBase } from "./graph";
 import { loadFactPack } from "./facts";
-import { factPackText, type UnitFact } from "./factsCore";
+import { availableListLink, factPackText, type UnitFact } from "./factsCore";
 import { pageAccess } from "./metaLeads";
+import { replyWindowOpen } from "./whatsappCore";
+import { addKnown, isKnown, knownOnRecords, lineFor } from "./whatsappLines";
+import type { WhatsAppLine } from "./whatsappLinesCore";
 
 /**
  * THE CHAT AGENT (Niko, 23 Oct 2026: "get the ai agents to respond to my facebook and whatsapp
@@ -62,14 +76,17 @@ import { pageAccess } from "./metaLeads";
  * private document per person (`chat.<channel>.<id>`), puts the person in Prospects with the chat
  * in their timeline, and alerts Niko (the site app, a buzz on his phone) when it hands a chat
  * over. When he answers himself (in
- * Business Suite, Messenger, Instagram or the WhatsApp Business app) it goes quiet in that chat.
+ * Business Suite, Messenger, Instagram, or the WhatsApp box on the prospect's page) it goes quiet in that chat.
  *
  * Off with CHAT_AGENT=off, or Pause on the Connect page. WhatsApp needs WHATSAPP_PHONE_NUMBER_ID
- * and WHATSAPP_TOKEN (the number connected through a WhatsApp partner, keeping the phone app).
+ * and WHATSAPP_TOKEN: The Lexington's own number on Meta's WhatsApp Cloud API, with no phone app
+ * (26 Nov 2026, "we can do the api ourselves"), so Niko and the team answer it from the CRM.
  */
 
 const PROD = process.env.VERCEL_ENV === "production";
 const SWITCH_ID = PROD ? "agentConfig.chat" : "agentConfig.chat-dev";
+/** The Connect page's Pause for the assistant (the WhatsApp page reads it with the chats, lib/whatsappChats.ts). */
+export const CHAT_SWITCH_ID = SWITCH_ID;
 const newKey = () => randomUUID().replace(/-/g, "").slice(0, 12);
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -104,28 +121,24 @@ export function signatureValid(raw: string, header: string | null, secret: strin
 
 // ---- sending ------------------------------------------------------------------------------------
 
-function graphBase(): string {
-  const version = /^v\d+\.\d+$/.test(process.env.META_GRAPH_VERSION ?? "") ? process.env.META_GRAPH_VERSION : "v23.0";
-  const base =
-    process.env.VERCEL_ENV !== "production" && process.env.META_GRAPH_BASE
-      ? process.env.META_GRAPH_BASE.replace(/\/+$/, "")
-      : "https://graph.facebook.com";
-  return `${base}/${version}`;
-}
+// The Graph API's address lives in ./graph (whatsappLines.ts uses it too); whatsapp.ts still takes it from here.
+export { graphBase };
 
 /** Words, or a residence card's picture (by its address on the website). */
 type Outgoing = { text: string } | { image: string };
 
 /**
  * Sends one message on the chat's channel and returns its id. Throws in Meta's words. `tag`: a Messenger message that
- * isn't an answer (the site-visit reminder, an update to an event they booked).
+ * isn't an answer (the site-visit reminder, an update to an event they booked). A WhatsApp chat goes from the number
+ * they last wrote to (14 Dec 2026: The Lexington's own number, or Niko's own number once it is connected too), else
+ * from The Lexington's (WHATSAPP_PHONE_NUMBER_ID).
  */
 async function send(thread: ChatThread, outgoing: Outgoing, tag?: "CONFIRMED_EVENT_UPDATE"): Promise<string> {
   let url: string;
   let token: string;
   let body: Record<string, unknown>;
   if (thread.channel === "whatsapp") {
-    const phoneId = process.env.WHATSAPP_PHONE_NUMBER_ID?.trim();
+    const phoneId = thread.line?.trim() || process.env.WHATSAPP_PHONE_NUMBER_ID?.trim();
     const waToken = process.env.WHATSAPP_TOKEN?.trim();
     if (!phoneId || !waToken) throw new Error("WhatsApp isn't connected yet (WHATSAPP_PHONE_NUMBER_ID and WHATSAPP_TOKEN).");
     url = `${graphBase()}/${phoneId}/messages`;
@@ -182,6 +195,122 @@ export async function remindInChat(threadId: string, text: string): Promise<"sen
   } catch (error) {
     console.error("[chat] the visit reminder couldn't be sent:", error instanceof Error ? error.message : error);
     return "failed";
+  }
+}
+
+// ---- The Lexington's WhatsApp number (Cloud API, 26 Nov 2026) ---------------------------------------------------
+
+/**
+ * The first WhatsApp after a lead form went (lib/agents/whatsapp.ts): the chat starts with it, tied to their record, so
+ * when they answer, the assistant knows what they were sent and whose chat it is. Answers the chat's id.
+ */
+export async function startWhatsAppThread(opts: { to: string; leadId: string; name?: string | null; text: string; mid: string; at: string }): Promise<string> {
+  const id = threadIdFor("whatsapp", opts.to);
+  const fresh = (): ChatThread => ({ _id: id, _type: "chatThread", channel: "whatsapp", senderId: opts.to, messages: [] });
+  await updateThread(
+    id,
+    (t) => {
+      if (t.messages.some((m) => m.mid === opts.mid)) return null;
+      t.messages = keepLast([...t.messages, { _key: newKey(), from: "agent", text: opts.text, at: opts.at, mid: opts.mid, template: true }]);
+      if (!t.leadId) t.leadId = opts.leadId;
+      if (opts.name?.trim() && !t.name) t.name = opts.name.trim().slice(0, 120);
+      return t;
+    },
+    fresh
+  );
+  return id;
+}
+
+/** A WhatsApp chat's state for the box on the prospect's page: when they last wrote, so whether typing is allowed. */
+export async function whatsAppChatState(threadId: string): Promise<{ lastTheirsAt: string | null; open: boolean } | null> {
+  const thread = await readThread(threadId);
+  if (!thread || thread.channel !== "whatsapp") return null;
+  const lastTheirsAt = [...thread.messages].reverse().find((m) => m.from === "them")?.at ?? null;
+  return { lastTheirsAt, open: replyWindowOpen(lastTheirsAt, Date.now()) };
+}
+
+/**
+ * A message typed in the WhatsApp box on a prospect's page or on the WhatsApp page (Niko, or the team in the app): it goes
+ * from The Lexington's number, the chat keeps it as the sales team's, and the chat is the team's from then on: the
+ * assistant stays out of it until someone hands it back (handBackToAssistant), and each answer they get buzzes Niko
+ * (16 Dec 2026; until then it was back after 12 hours). WhatsApp allows typed messages only within 24 hours of the
+ * person's last.
+ */
+export async function sendWhatsAppByHand(threadId: string, text: string, by: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  const thread = await readThread(threadId);
+  if (!thread || thread.channel !== "whatsapp") return { ok: false, error: "This prospect has no chat with The Lexington's WhatsApp number." };
+  const lastTheirs = [...thread.messages].reverse().find((m) => m.from === "them");
+  if (!replyWindowOpen(lastTheirs?.at, Date.now())) {
+    return {
+      ok: false,
+      error: lastTheirs
+        ? "It's more than 24 hours since they last wrote, and WhatsApp then allows only the approved first message. Call them, or email them."
+        : "They haven't written back yet, and WhatsApp allows typed messages only after they do. Call them, or email them.",
+    };
+  }
+  let mid: string;
+  try {
+    mid = await send(thread, { text });
+  } catch (error) {
+    return { ok: false, error: `WhatsApp didn't take it: ${error instanceof Error ? error.message : "unknown error"}` };
+  }
+  const at = new Date().toISOString();
+  const saved = await updateThread(
+    threadId,
+    (t) => {
+      // A login of the app with Customers is named on its message (the WhatsApp page shows who wrote it, 15 Dec 2026).
+      t.messages = keepLast([...t.messages, { _key: newKey(), from: "owner", text: text.slice(0, 2000), at, mid, ...(by !== "you" && { by: by.slice(0, 60) }) }]);
+      t.ownerActiveUntil = new Date(Date.parse(at) + OWNER_QUIET_HOURS * 3_600_000).toISOString();
+      t.handedOver = null;
+      // The team's chat now, however long (16 Dec 2026), named after whoever wrote in it last.
+      t.takenOver = { at: t.takenOver?.at ?? at, by: by === "you" ? null : by.slice(0, 60) };
+      return t;
+    },
+    () => thread
+  );
+  if (saved?.leadId) {
+    await leadNote(saved.leadId, `WhatsApp, ${by}: ${text}`);
+    await answeredInChat(saved.leadId, "whatsapp", "you", text);
+  }
+  return { ok: true };
+}
+
+/**
+ * Hands a WhatsApp chat back to the assistant (the WhatsApp page's button; Niko, 16 Dec 2026: "put a button so the agent
+ * takes up the conversation again"): it answers there again, as if nobody had stepped in. What it had handed over there
+ * is ticked in Prospects. `answering`: their last words still wait for an answer, which answerWaiting gives at once.
+ * `by`: "you" for the office, else the login's name.
+ */
+export async function handBackToAssistant(threadId: string, by: string): Promise<{ ok: true; answering: boolean } | { ok: false; error: string }> {
+  const thread = await readThread(threadId);
+  if (!thread || thread.channel !== "whatsapp") return { ok: false, error: "That chat isn't here." };
+  if (thread.seller) return { ok: false, error: "They sell something, so Kweku stays out of this chat for good." };
+  if (thread.optedOut) return { ok: false, error: "They asked for no more messages, so Kweku stays out of this chat for good." };
+  const saved = await updateThread(threadId, (t) => ({ ...t, takenOver: null, ownerActiveUntil: null, handedOver: null }), () => thread);
+  await handedBackInChat(saved?.leadId, "whatsapp", by);
+  return { ok: true, answering: saved ? await canAnswerNow(saved) : false };
+}
+
+/** Whether the assistant may answer this chat now: switched on, nothing keeping it out, their words waiting, and WhatsApp's 24 hours open. */
+async function canAnswerNow(thread: ChatThread): Promise<boolean> {
+  if (!chatAgentOn() || quietReason(thread, Date.now()) || !waitingForAnswer(thread)) return false;
+  const lastTheirs = [...thread.messages].reverse().find((m) => m.from === "them");
+  if (thread.channel === "whatsapp" && !replyWindowOpen(lastTheirs?.at, Date.now())) return false;
+  return !(await readChatSwitch()).paused;
+}
+
+/**
+ * The assistant answers what waits in a chat just handed back to it (the WhatsApp page runs this right after the button,
+ * so the page answers at once). The chats on that page are all on The Lexington's number. Never throws.
+ */
+export async function answerWaiting(threadId: string): Promise<void> {
+  try {
+    const thread = await readThread(threadId);
+    if (!thread || !(await canAnswerNow(thread))) return;
+    const fresh = (): ChatThread => ({ _id: threadId, _type: "chatThread", channel: thread.channel, senderId: thread.senderId, messages: [] });
+    await replyInChat(threadId, fresh, thread, Date.now(), { own: null, waitForLead: false });
+  } catch (error) {
+    console.error("[chat] the chat handed back couldn't be answered:", error instanceof Error ? error.message : error);
   }
 }
 
@@ -271,9 +400,15 @@ async function ensureLead(thread: ChatThread): Promise<string | null> {
     const said = thread.messages.filter((m) => m.from === "them").map((m) => formStarterContacts(m.text)).find((c) => c.email || c.phone) ?? { name: "", phone: "", email: "" };
     const phone = thread.channel === "whatsapp" ? `+${thread.senderId}` : said.phone;
     const id = chatLeadId(thread._id);
+    // The ad they came from, as on a lead form entry (metaAdId).
+    const adId = thread.adReferral?.sourceType === "ad" ? thread.adReferral.sourceId : undefined;
     const same = await samePerson(said.email, phone, id);
     if (same) {
-      await buyers.patch(same).setIfMissing({ chatThread: thread._id }).commit().catch(() => undefined);
+      await buyers
+        .patch(same)
+        .setIfMissing({ chatThread: thread._id, ...(adId && { metaAdId: adId }) })
+        .commit()
+        .catch(() => undefined);
       return same;
     }
     const now = new Date().toISOString();
@@ -290,6 +425,7 @@ async function ensureLead(thread: ChatThread): Promise<string | null> {
       tasks: [],
       notes: [{ _key: newKey(), at: now, kind: "system", text: `Started a chat on ${CHANNEL_NAMES[thread.channel]}; The Lexington's assistant answers it.` }],
       chatThread: thread._id,
+      ...(adId && { metaAdId: adId }),
     });
     return doc._id;
   } catch (error) {
@@ -433,15 +569,22 @@ interface Drafted {
   book?: SlotKey | null;
   /** They sell or offer us something (SELLER_REPLY): the chat then goes quiet and their record leaves the pipeline. */
   seller?: boolean;
+  /**
+   * Niko's own number, someone's first message: nothing is sent and he answers it on his phone. "personal": for him,
+   * not about the homes (the chat is then his for good); "unsure": no answer could be written.
+   */
+  leaveToNiko?: "personal" | "unsure";
 }
 
 // Problems another go can fix: too long, or prices in its words that belong on the cards.
 const STYLE_ONLY = /characters \(at most|quotes prices/;
 
-async function draft(thread: ChatThread, nowMs: number): Promise<Drafted> {
+async function draft(thread: ChatThread, nowMs: number, opts: { ownNumber?: boolean } = {}): Promise<Drafted> {
   // The free site-visit hours of the next days: the assistant may offer and book only these.
   const free = await freeVisitSlots(nowMs, 8).catch(() => [] as SlotKey[]);
   const pack = { ...(await loadFactPack()), visits: { free, nowMs } };
+  // A chat that began with the first WhatsApp after a lead form: what they told the form, so it isn't asked again.
+  const formAnswers = thread.leadId && thread.messages.some((m) => m.template) ? await leadFormAnswers(thread.leadId) : null;
   // What they said since the last reply (theirs may be several messages in a row).
   const lastOurs = thread.messages.map((m) => m.from !== "them").lastIndexOf(true);
   const latest = thread.messages.slice(lastOurs + 1).map((m) => m.text).join("\n");
@@ -452,12 +595,13 @@ async function draft(thread: ChatThread, nowMs: number): Promise<Drafted> {
   let text = "";
   let problems = ["No reply could be written."];
   if (claudeConfigured()) {
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-      const again = attempt ? `\n\nYOUR LAST DRAFT: ${text}\nTO FIX: ${problems.join(" ")} Write it again: shorter, the figures left to the cards.` : "";
+    // A third go for a reply that is only too long (or quotes prices): short replies are the rule since 30 Nov 2026.
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const again = attempt ? `\n\nYOUR LAST DRAFT: ${text}\nTO FIX: ${problems.join(" ")} Write it again: one short sentence or two, the figures left to the cards.` : "";
       const written = await writeWithClaude<ChatOut>({
-        system: CHAT_SYSTEM(thread.channel),
-        content: [{ type: "text", text: chatPrompt(factPackText(pack), thread) + again }],
-        schema: CHAT_SCHEMA,
+        system: CHAT_SYSTEM(thread.channel, { ownNumber: opts.ownNumber }),
+        content: [{ type: "text", text: chatPrompt(factPackText(pack), thread, { formAnswers }) + again }],
+        schema: opts.ownNumber ? CHAT_SCHEMA_OWN_NUMBER : CHAT_SCHEMA,
         effort: "low",
         maxTokens: 3000,
         purpose: "chat reply",
@@ -468,6 +612,11 @@ async function draft(thread: ChatThread, nowMs: number): Promise<Drafted> {
       problems = [...chatProblems(text), ...factCheck(text, pack, theirWords)];
       if (!problems.length || !problems.every((p) => STYLE_ONLY.test(p))) break;
     }
+  }
+  // On Niko's own number, before the assistant has said anything: a message for him, or no answer at all, is his.
+  if (opts.ownNumber && !thread.messages.some((m) => m.from === "agent")) {
+    const leave = !out ? "unsure" : out.personal && !out.seller ? "personal" : null;
+    if (leave) return { text: "", cards: [], handover: false, topic: "none", reason: "", out, vat: pack.vat, book: null, leaveToNiko: leave };
   }
   // Someone selling us something: the one fixed answer, nothing else (no homes, no visit, no handover).
   if (out?.seller) return { text: SELLER_REPLY, cards: [], handover: false, topic: "none", reason: "", out, vat: pack.vat, book: null, seller: true };
@@ -482,7 +631,8 @@ async function draft(thread: ChatThread, nowMs: number): Promise<Drafted> {
     if (slot && free.includes(slot)) book = slot;
     else text = notFreeText(slot, free);
   }
-  if (!thread.messages.some((m) => m.from === "agent")) text = `${introLine()}\n\n${text}`;
+  // The assistant's first message says who it is; the first WhatsApp after a lead form (a fixed template) doesn't count.
+  if (!thread.messages.some((m) => m.from === "agent" && !m.template)) text = withIntro(text);
   const reason = loop
     ? "a long run of messages in an hour"
     : problems.length
@@ -498,6 +648,13 @@ async function draft(thread: ChatThread, nowMs: number): Promise<Drafted> {
           .filter((u): u is UnitFact => Boolean(u))
       : [];
   return { text, cards, handover, topic, reason, out, vat: pack.vat, book };
+}
+
+/** A prospect's lead form answers, for a chat that began with the first WhatsApp after the form. Never throws. */
+async function leadFormAnswers(leadId: string): Promise<Array<{ question?: string; answer?: string }> | null> {
+  return getBuyersClient()
+    .fetch<Array<{ question?: string; answer?: string }> | null>(`*[_id == $id][0].formAnswers`, { id: leadId })
+    .catch(() => null);
 }
 
 /** "That time isn't free": the free hours that day (or the next days), else the booking page. */
@@ -550,11 +707,29 @@ async function bookFromChat(thread: ChatThread, d: Drafted): Promise<{ text: str
   };
 }
 
-/** Alerts Niko about a chat (an alert in the site app that buzzes his phone), at most once an hour per chat. */
-async function tellNiko(thread: ChatThread, subject: string, lines: string[], nowMs: number): Promise<boolean> {
-  if (thread.notifiedAt && nowMs - Date.parse(thread.notifiedAt) < 3_600_000) return false;
+/**
+ * Alerts Niko about a chat (an alert in the site app that buzzes his phone), at most once an hour per chat (`gapMs`),
+ * but always for an answer to the team (alertDue). A chat on The Lexington's WhatsApp number opens on the WhatsApp page:
+ * a tap on the phone alert opens it in the app. `where`: how to answer, when it isn't the usual words.
+ */
+async function tellNiko(
+  thread: ChatThread,
+  subject: string,
+  lines: string[],
+  nowMs: number,
+  opts: { own?: WhatsAppLine | null; gapMs?: number; where?: string } = {}
+): Promise<boolean> {
+  if (!alertDue(thread, nowMs, opts.gapMs)) return false;
+  const own = opts.own ?? null;
+  // The WhatsApp page shows the chats on The Lexington's number (16 Dec 2026: the alert opens the chat there).
+  const onPage = thread.channel === "whatsapp" && !own;
   const where =
-    thread.channel === "whatsapp" ? "Answer them in the WhatsApp Business app on your phone." : "Answer them in Business Suite or the Facebook / Instagram app.";
+    opts.where ??
+    (own
+      ? `Answer them in WhatsApp on your phone: they wrote to your own number (${own.display}).`
+      : onPage
+        ? "Answer them on the WhatsApp page (The Lexington's WhatsApp number is on the API, not in a phone app)."
+        : "Answer them in Business Suite or the Facebook / Instagram app.");
   return notifyOwner({
     kind: "chat",
     urgent: true,
@@ -563,25 +738,151 @@ async function tellNiko(thread: ChatThread, subject: string, lines: string[], no
     title: subject,
     lines: [...lines, where],
     links: [
+      ...(onPage ? [{ label: "Open the chat", url: `/admin/whatsapp?chat=${encodeURIComponent(thread._id)}` }] : []),
       ...(thread.channel === "whatsapp"
         ? []
         : [{ label: "Open Business Suite", url: `https://business.facebook.com/latest/inbox/${thread.channel === "instagram" ? "instagram_direct" : "messenger"}` }]),
       ...(thread.leadId ? [{ label: "Their record", url: `/admin/crm/${thread.leadId}` }] : []),
     ],
+    ...(onPage && { open: `/todo/whatsapp?chat=${encodeURIComponent(thread._id)}` }),
   });
+}
+
+// ---- comments under the Page's posts and adverts --------------------------------------------------------------
+
+type CommentEvent = Extract<ChatEvent, { kind: "comment" }>;
+
+/** Messenger's private answer to a comment (one per comment, within 7 days of it). Answers their Messenger id. Throws in Meta's words. */
+async function sendPrivateReply(commentId: string, text: string): Promise<{ recipientId: string; mid: string }> {
+  const access = await pageAccess();
+  if (!access) throw new Error("The Facebook Page isn't connected (META_PAGE_ID and the Page key).");
+  const response = await fetch(`${access.base}/${access.pageId}/messages`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${access.token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ recipient: { comment_id: commentId }, messaging_type: "RESPONSE", message: { text, metadata: AGENT_METADATA } }),
+    signal: AbortSignal.timeout(15_000),
+    cache: "no-store",
+  });
+  const out = (await response.json().catch(() => null)) as { recipient_id?: string; message_id?: string; error?: { message?: string } } | null;
+  if (!response.ok || out?.error || !out?.recipient_id) throw new Error(out?.error?.message ?? `Meta answered ${response.status}`);
+  return { recipientId: out.recipient_id, mid: out.message_id ?? `sent-${newKey()}` };
+}
+
+/**
+ * A comment under one of the Page's posts or adverts (30 Nov 2026: a "Where is the Lemington apartments" under the
+ * site-visit advert waited three days unseen, because only messages ever reached the assistant). A comment that asks
+ * something gets the assistant's answer as a private message (Messenger allows one, within 7 days); their answer then
+ * comes in as an ordinary chat, which the assistant carries on. Niko always gets an alert, a buzz when it asked
+ * something or needs him. Each comment is handled once. Never throws.
+ */
+async function handleComment(ev: CommentEvent, nowMs: number): Promise<void> {
+  const buyers = getBuyersClient();
+  const claimId = `${PROD ? "comment" : "comment-dev"}.${ev.commentId.replace(/[^A-Za-z0-9_-]/g, "")}`;
+  try {
+    // Meta may deliver a comment more than once: the first delivery claims it.
+    try {
+      await buyers.create({ _id: claimId, _type: "pageComment", commentId: ev.commentId, postId: ev.postId, name: ev.name ?? "", text: ev.text.slice(0, 2000), at: ev.at });
+    } catch {
+      return;
+    }
+    const name = ev.name?.trim() || "Someone";
+    const asks = commentWantsAnswer(ev.text);
+    const paused = !chatAgentOn() || (await readChatSwitch()).paused;
+    let answer = "";
+    let needsYou = "";
+    let notSent = "";
+    let leadId: string | null = null;
+    if (asks && !paused) {
+      const theirs: ChatMessage = { _key: newKey(), from: "them", text: commentForAgent(ev.text).slice(0, 2000), at: ev.at, mid: `comment.${ev.commentId}` };
+      const d = await draft({ _id: claimId, _type: "chatThread", channel: "messenger", senderId: ev.senderId, name, messages: [theirs] }, nowMs);
+      if (d.seller) notSent = "it reads like someone selling to us";
+      else {
+        try {
+          const sent = await sendPrivateReply(ev.commentId, d.text);
+          answer = d.text;
+          const id = threadIdFor("messenger", sent.recipientId);
+          const at = new Date().toISOString();
+          const fresh = (): ChatThread => ({ _id: id, _type: "chatThread", channel: "messenger", senderId: sent.recipientId, messages: [] });
+          const saved = await updateThread(
+            id,
+            (t) => {
+              if (t.messages.some((m) => m.mid === sent.mid)) return null;
+              t.messages = keepLast([...t.messages, theirs, { _key: newKey(), from: "agent", text: d.text, at, mid: sent.mid }]);
+              if (!t.name) t.name = name.slice(0, 120);
+              if (d.handover) t.handedOver = { at, reason: d.reason };
+              return t;
+            },
+            fresh
+          );
+          if (saved) {
+            leadId = saved.leadId ?? (await ensureLead(saved));
+            const found = leadId;
+            if (found && !saved.leadId) await updateThread(id, (t) => ({ ...t, leadId: found }), fresh);
+            await leadNote(leadId, `Facebook comment under an advert or post: ${ev.text}`);
+            await leadNote(leadId, `Messenger, assistant (private answer to the comment): ${d.text}`);
+            await answeredInChat(leadId, "messenger", "assistant", d.text);
+          }
+          if (d.handover) needsYou = d.reason;
+        } catch (error) {
+          notSent = `the answer couldn't be sent: ${error instanceof Error ? error.message : "Meta refused it"}`;
+        }
+      }
+    }
+
+    const quote = ev.text ? `“${clip(ev.text, 90)}”` : "a picture or a sticker";
+    const answerItYourself = "Answer it in Business Suite (Facebook comments) within 7 days.";
+    const lines = answer
+      ? [`The assistant answered privately in Messenger: “${clip(answer, 400)}”`, ...(needsYou ? [`It needs you: ${needsYou}.`] : [])]
+      : asks && paused
+        ? ["Not answered: the chat assistant is paused.", answerItYourself]
+        : notSent
+          ? [`Not answered: ${notSent}.`, answerItYourself]
+          : ["No question in it, so no answer was sent. Business Suite has it if you want to reply."];
+    await notifyOwner({
+      kind: "chat",
+      urgent: asks || Boolean(notSent),
+      tag: claimId,
+      title: `💬 Comment · ${name}: ${quote}`,
+      lines,
+      links: [
+        { label: "Open Business Suite", url: "https://business.facebook.com/latest/inbox/facebook" },
+        ...(leadId ? [{ label: "Their record", url: `/admin/crm/${leadId}` }] : []),
+      ],
+    });
+  } catch (error) {
+    console.error("[chat] the comment couldn't be handled:", error instanceof Error ? error.message : error);
+  }
 }
 
 // ---- one event ----------------------------------------------------------------------------------------
 
 /** One message from Meta: a person's (answered when the agent may) or Niko's own. Never throws. */
 export async function handleChatEvent(ev: ChatEvent, nowMs = Date.now()): Promise<void> {
+  if (ev.kind === "comment") return handleComment(ev, nowMs);
   try {
     const id = threadIdFor(ev.channel, ev.senderId);
     const fresh = (): ChatThread => ({ _id: id, _type: "chatThread", channel: ev.channel, senderId: ev.senderId, messages: [] });
 
+    // Niko's own number (also in the WhatsApp Business app on his phone, 14 Dec 2026): the assistant leaves alone
+    // everyone he knows and every chat of his own (lib/agents/whatsappLines.ts). If that can't be checked, the catch
+    // below stops here: never an answer to someone it couldn't check.
+    const line = ev.channel === "whatsapp" && ev.line ? await lineFor(ev.line) : null;
+    const own = line?.app ? line : null;
+    // A chat the assistant is in: it has spoken there, or the person is in Prospects through it.
+    const assistantsChat = async () => {
+      const t = await readThread(id);
+      return Boolean(t && (t.leadId || t.messages.some((m) => m.from === "agent")));
+    };
+
     if (ev.kind === "owner") {
       // The assistant's own messages, and Meta's automatic ones (the lead form's chat starter), aren't Niko taking over.
       if (ev.fromAgent || ev.automated) return;
+      // Niko writing from his phone to someone the assistant isn't talking to: that chat is his for good, and nothing
+      // of it is kept here.
+      if (own && !(await assistantsChat())) {
+        await addKnown([ev.senderId, ev.userId]);
+        return;
+      }
       // The agent's own message can come back before it is saved: give that a moment, then look again.
       await sleep(3000);
       // Whether this really was a message of Niko's (updateThread hands the chat back even when it's left alone, so a
@@ -610,6 +911,21 @@ export async function handleChatEvent(ev: ChatEvent, nowMs = Date.now()): Promis
       return;
     }
 
+    // On Niko's own number, nothing at all while the assistant is off there (or paused), and nothing for anyone he
+    // knows: his contacts, his earlier chats, workers, suppliers, buyers. He answers them on his phone.
+    if (own) {
+      if (!own.assistant || own.disconnectedAt || !chatAgentOn() || (await readChatSwitch()).paused) return;
+      if (await isKnown([ev.senderId, ev.userId])) return;
+      if (!(await assistantsChat())) {
+        const who = await knownOnRecords(ev.senderId);
+        if (who) {
+          await addKnown([ev.senderId, ev.userId]);
+          console.log(`[chat] ${who} wrote to ${own.display}: left to Niko`);
+          return;
+        }
+      }
+    }
+
     // A person's message: keep it (once), with their name when WhatsApp gives it.
     const kept = await updateThread(
       id,
@@ -617,6 +933,10 @@ export async function handleChatEvent(ev: ChatEvent, nowMs = Date.now()): Promis
         if (t.messages.some((m) => m.mid === ev.mid)) return null;
         t.messages = keepLast([...t.messages, { _key: newKey(), from: "them", text: ev.text.slice(0, 2000), at: ev.at, mid: ev.mid }]);
         if (ev.name && !t.name) t.name = ev.name.slice(0, 120);
+        // The answers go from the number they wrote to.
+        if (ev.line) t.line = ev.line;
+        // The ad they came from, the first time Meta says (which ads bring which chats, 14 Dec 2026).
+        if (ev.referral && !t.adReferral) t.adReferral = ev.referral;
         if (wantsNoReplies(ev.text)) t.optedOut = true;
         return t;
       },
@@ -624,129 +944,226 @@ export async function handleChatEvent(ev: ChatEvent, nowMs = Date.now()): Promis
     );
     if (!kept || !kept.messages.some((m) => m.mid === ev.mid)) return;
     let thread: ChatThread = kept;
-    if (!thread.leadId) {
+    // Someone new on Niko's own number joins Prospects only once the assistant has seen it's about the homes (below).
+    const waitForLead = Boolean(own) && !thread.leadId && !thread.messages.some((m) => m.from === "agent");
+    if (!thread.leadId && !waitForLead) {
       const leadId = await ensureLead(thread);
       if (leadId) thread = (await updateThread(id, (t) => ({ ...t, leadId }), fresh)) ?? thread;
     }
-    await leadNote(thread.leadId, `${CHANNEL_NAMES[ev.channel]}, ${thread.name ? firstName(thread.name) : "they"}: ${ev.text}`);
+    if (!waitForLead) await leadNote(thread.leadId, `${CHANNEL_NAMES[ev.channel]}, ${thread.name ? firstName(thread.name) : "they"}: ${ev.text}`);
 
     const paused = !chatAgentOn() || (await readChatSwitch()).paused;
     const quiet = paused ? "The chat agent is paused." : quietReason(thread, nowMs);
     if (quiet) {
-      // Waiting for Niko: make sure he knows there's more.
-      if (!thread.optedOut && (thread.handedOver || paused)) {
+      // His own number: he sees every message on his phone, so no alert; and someone new isn't kept.
+      if (own) {
+        if (waitForLead) await forgetThread(id);
+        return;
+      }
+      // Waiting for Niko: make sure he knows there's more. That includes a chat he wrote in himself: the assistant then
+      // stays out of it for hours, and an answer to him must not wait unseen in Business Suite (30 Nov 2026).
+      const his = Boolean(thread.ownerActiveUntil && Date.parse(thread.ownerActiveUntil) > nowMs);
+      if (!thread.optedOut && !thread.seller && (thread.takenOver || thread.handedOver || paused || his)) {
         const name = thread.name || "someone";
-        const sent = await tellNiko(thread, `${CHANNEL_NAMES[ev.channel]}: a new message from ${name}`, [`They wrote: "${ev.text}"`, quiet], nowMs);
+        // A chat the team took over (16 Dec 2026, "alert me when it gets a response to a chat that i intervened with"):
+        // each answer buzzes him, a quick run of messages once; the alert opens the chat, with the button to hand it back.
+        const sent = thread.takenOver
+          ? await tellNiko(
+              thread,
+              `${CHANNEL_NAMES[ev.channel]}: ${name} wrote back`,
+              [
+                mediaOf(ev.text) ? `${mediaOf(ev.text)}.` : `They wrote: "${ev.text}"`,
+                `${thread.takenOver.by ? `${thread.takenOver.by} took` : "You took"} over this chat, so Kweku isn't answering.`,
+              ],
+              nowMs,
+              { gapMs: REPLY_ALERT_GAP_MS, where: `Answer them on the WhatsApp page, or press "Hand back to Kweku" there and Kweku answers them.` }
+            )
+          : await tellNiko(thread, `${CHANNEL_NAMES[ev.channel]}: a new message from ${name}`, [`They wrote: "${ev.text}"`, quiet], nowMs);
         if (sent) await updateThread(id, (t) => ({ ...t, notifiedAt: new Date(nowMs).toISOString() }), fresh);
       }
       return;
     }
 
-    // One reply at a time in each chat: a second delivery leaves it to the first, which looks again before it stops.
-    const lockUntil = new Date(nowMs + 90_000).toISOString();
-    let locked = false;
-    await updateThread(
-      id,
-      (t) => {
-        if (t.lockedUntil && Date.parse(t.lockedUntil) > Date.now()) return null;
-        locked = true;
-        return { ...t, lockedUntil: lockUntil };
-      },
-      fresh
-    );
-    if (!locked) return;
-
-    try {
-      for (let round = 0; round < 3; round += 1) {
-        const current: ChatThread = (await readThread(id)) ?? thread;
-        const seen = current.messages.length;
-        const drafted = await draft(current, Date.now());
-        const booking = drafted.book ? await bookFromChat(current, drafted) : null;
-        const d: Drafted = booking
-          ? {
-              ...drafted,
-              text: booking.text,
-              handover: drafted.handover || booking.failed,
-              reason: booking.failed ? "the visit they agreed couldn't be booked: book it by hand" : drafted.reason,
-            }
-          : drafted;
-        let mid: string | null = null;
-        let sendError: string | null = null;
-        try {
-          mid = await send(current, { text: d.text });
-        } catch (error) {
-          sendError = error instanceof Error ? error.message : "it couldn't be sent";
-        }
-        const now = new Date().toISOString();
-        const key = newKey();
-        thread =
-          (await updateThread(
-            id,
-            (t) => {
-              if (mid) t.messages = keepLast([...t.messages, { _key: key, from: "agent", text: d.text, at: now, mid }]);
-              if (mid && d.seller) t.seller = now;
-              if (d.handover || sendError) t.handedOver = { at: now, reason: sendError ? `the reply couldn't be sent (${sendError})` : d.reason };
-              return t;
-            },
-            fresh
-          )) ?? current;
-        // Then the homes, as the website's cards; kept on the reply so their echoes are known as ours.
-        const cards = mid ? await sendCards(current, d.cards, d.vat ?? NO_VAT) : [];
-        if (cards.length) {
-          thread =
-            (await updateThread(
-              id,
-              (t) => {
-                t.messages = t.messages.map((m) => (m._key === key ? { ...m, cards: cards.map((c) => c.unit), cardMids: cards.map((c) => c.mid) } : m));
-                return t;
-              },
-              fresh
-            )) ?? thread;
-        }
-        if (mid) await leadNote(thread.leadId, `${CHANNEL_NAMES[current.channel]}, assistant: ${d.text}${cards.length ? ` [cards: ${cards.map((c) => c.unit).join(", ")}]` : ""}`);
-        // The assistant has answered them: their enquiry no longer waits for a first reply (19 Nov 2026).
-        if (mid) await answeredInChat(thread.leadId, current.channel, "assistant", d.text);
-        if (d.out) {
-          const joinedId = await learnAbout(thread.leadId, d.out, thread);
-          if (joinedId && joinedId !== thread.leadId) thread = { ...thread, leadId: joinedId };
-        }
-        if (mid && d.seller) {
-          await sellerOutOfPipeline(thread.leadId);
-          break;
-        }
-
-        if (d.handover || sendError) {
-          const name = thread.name || d.out?.name || "Someone";
-          const why = sendError ? "the reply couldn't be sent" : d.reason;
-          await handoverTask(thread.leadId, name, current.channel, why);
-          const lastTheirs = [...current.messages].reverse().find((m) => m.from === "them")?.text ?? "";
-          const sent = await tellNiko(
-            thread,
-            `${CHANNEL_NAMES[current.channel]}: ${name} ${sendError ? "needs an answer (the assistant's couldn't be sent)" : why}`,
-            [`They wrote: "${lastTheirs}"`, ...(mid ? [`The assistant answered: "${d.text}"`] : [`Not answered: ${sendError}`])],
-            Date.now()
-          );
-          if (sent) await updateThread(id, (t) => ({ ...t, notifiedAt: new Date().toISOString() }), fresh);
-          break;
-        }
-        // Anything new from them while this was written? Answer that too.
-        const after = await readThread(id);
-        const newer = (after?.messages ?? []).slice(seen).some((m) => m.from === "them");
-        if (!newer) break;
-      }
-    } finally {
-      await updateThread(id, (t) => ({ ...t, lockedUntil: null }), fresh).catch(() => undefined);
-    }
+    await replyInChat(id, fresh, thread, nowMs, { own, waitForLead, userId: ev.userId });
   } catch (error) {
     console.error("[chat] the message couldn't be handled:", error instanceof Error ? error.message : error);
   }
 }
 
+/**
+ * The assistant's answer in a chat, one reply at a time: a second delivery leaves it to the first, which looks again
+ * before it stops, so anything they wrote meanwhile is answered too (up to three rounds). For each message that comes in
+ * (handleChatEvent), and for the words waiting in a chat handed back to it (answerWaiting, 16 Dec 2026). `own`: the chat
+ * is on Niko's own number; `waitForLead`: someone new there, who joins Prospects only once it's about the homes.
+ */
+async function replyInChat(
+  id: string,
+  fresh: () => ChatThread,
+  start: ChatThread,
+  nowMs: number,
+  opts: { own: WhatsAppLine | null; waitForLead: boolean; userId?: string }
+): Promise<void> {
+  const { own, waitForLead } = opts;
+  let thread = start;
+  // One reply at a time in each chat: a second delivery leaves it to the first, which looks again before it stops.
+  const lockUntil = new Date(nowMs + 90_000).toISOString();
+  let locked = false;
+  await updateThread(
+    id,
+    (t) => {
+      if (t.lockedUntil && Date.parse(t.lockedUntil) > Date.now()) return null;
+      locked = true;
+      return { ...t, lockedUntil: lockUntil };
+    },
+    fresh
+  );
+  if (!locked) return;
+
+  let forgotten = false;
+  try {
+    for (let round = 0; round < 3; round += 1) {
+      const current: ChatThread = (await readThread(id)) ?? thread;
+      // Only "ok", "thanks", "bye" or a sticker after words of ours that asked nothing: no answer (2 Dec 2026).
+      if (nothingToAnswer(current)) break;
+      const seen = current.messages.length;
+      const drafted = await draft(current, Date.now(), { ownNumber: Boolean(own) });
+      // Niko's own number: a first message that is for him (or that couldn't be answered) is his. Nothing is sent
+      // and nothing of it is kept; one for him personally makes the chat his for good.
+      if (drafted.leaveToNiko) {
+        if (drafted.leaveToNiko === "personal") await addKnown([current.senderId, opts.userId]);
+        else console.error(`[chat] no answer could be written to someone new on ${own?.display ?? "his number"}: left to Niko`);
+        if (!current.leadId) {
+          await forgetThread(id);
+          forgotten = true;
+        }
+        break;
+      }
+      // Someone new on his own number asking about the homes: now they join Prospects, with what they wrote.
+      if (waitForLead && !current.leadId) {
+        const leadId = await ensureLead(current);
+        if (leadId) {
+          thread = (await updateThread(id, (t) => ({ ...t, leadId }), fresh)) ?? { ...current, leadId };
+          for (const m of current.messages.filter((x) => x.from === "them"))
+            await leadNote(leadId, `${CHANNEL_NAMES[current.channel]}, ${current.name ? firstName(current.name) : "they"}: ${m.text}`);
+        }
+      }
+      const booking = drafted.book ? await bookFromChat(current, drafted) : null;
+      const d: Drafted = booking
+        ? {
+            ...drafted,
+            text: booking.text,
+            handover: drafted.handover || booking.failed,
+            reason: booking.failed ? "the visit they agreed couldn't be booked: book it by hand" : drafted.reason,
+          }
+        : drafted;
+      let mid: string | null = null;
+      let sendError: string | null = null;
+      try {
+        mid = await send(current, { text: d.text });
+      } catch (error) {
+        sendError = error instanceof Error ? error.message : "it couldn't be sent";
+      }
+      const now = new Date().toISOString();
+      const key = newKey();
+      thread =
+        (await updateThread(
+          id,
+          (t) => {
+            if (mid) t.messages = keepLast([...t.messages, { _key: key, from: "agent", text: d.text, at: now, mid }]);
+            if (mid && d.seller) t.seller = now;
+            if (d.handover || sendError) t.handedOver = { at: now, reason: sendError ? `the reply couldn't be sent (${sendError})` : d.reason };
+            return t;
+          },
+          fresh
+        )) ?? current;
+      // Then the homes, as the website's cards; kept on the reply so their echoes are known as ours.
+      const cards = mid ? await sendCards(current, d.cards, d.vat ?? NO_VAT) : [];
+      // Then the website's list of every available home of that kind, once per kind in a chat (Niko, 14 Dec 2026: "make
+      // sure to add a link too to view all the available ones that someone asks for").
+      const list = cards.length ? availableListLink(cards.map((c) => d.cards.find((u) => u.unitNumber === c.unit)?.type ?? "")) : null;
+      const listText = list ? listLinkMessage(list, current, d.text) : null;
+      let listMid: string | null = null;
+      if (listText) {
+        try {
+          listMid = await send(current, { text: listText });
+        } catch (error) {
+          console.error("[chat] the list link couldn't be sent:", error instanceof Error ? error.message : error);
+        }
+      }
+      if (cards.length) {
+        thread =
+          (await updateThread(
+            id,
+            (t) => {
+              t.messages = t.messages.map((m) =>
+                m._key === key
+                  ? {
+                      ...m,
+                      cards: cards.map((c) => c.unit),
+                      cardMids: [...cards.map((c) => c.mid), ...(listMid ? [listMid] : [])],
+                      ...(listMid && list ? { link: list.url } : {}),
+                    }
+                  : m
+              );
+              return t;
+            },
+            fresh
+          )) ?? thread;
+      }
+      if (mid)
+        await leadNote(
+          thread.leadId,
+          `${CHANNEL_NAMES[current.channel]}, assistant: ${d.text}${cards.length ? ` [cards: ${cards.map((c) => c.unit).join(", ")}]` : ""}${listMid ? ` ${listText}` : ""}`
+        );
+      // The assistant has answered them: their enquiry no longer waits for a first reply (19 Nov 2026).
+      if (mid) await answeredInChat(thread.leadId, current.channel, "assistant", d.text);
+      if (d.out) {
+        const joinedId = await learnAbout(thread.leadId, d.out, thread);
+        if (joinedId && joinedId !== thread.leadId) thread = { ...thread, leadId: joinedId };
+      }
+      if (mid && d.seller) {
+        await sellerOutOfPipeline(thread.leadId);
+        break;
+      }
+
+      if (d.handover || sendError) {
+        const name = thread.name || d.out?.name || "Someone";
+        const why = sendError ? "the reply couldn't be sent" : d.reason;
+        await handoverTask(thread.leadId, name, current.channel, why);
+        const lastTheirs = [...current.messages].reverse().find((m) => m.from === "them")?.text ?? "";
+        const sent = await tellNiko(
+          thread,
+          `${CHANNEL_NAMES[current.channel]}: ${name} ${sendError ? "needs an answer (the assistant's couldn't be sent)" : why}`,
+          [`They wrote: "${lastTheirs}"`, ...(mid ? [`The assistant answered: "${d.text}"`] : [`Not answered: ${sendError}`])],
+          Date.now(),
+          { own }
+        );
+        if (sent) await updateThread(id, (t) => ({ ...t, notifiedAt: new Date().toISOString() }), fresh);
+        break;
+      }
+      // Anything new from them while this was written? Answer that too.
+      const after = await readThread(id);
+      const newer = (after?.messages ?? []).slice(seen).some((m) => m.from === "them");
+      if (!newer) break;
+    }
+  } finally {
+    if (!forgotten) await updateThread(id, (t) => ({ ...t, lockedUntil: null }), fresh).catch(() => undefined);
+  }
+}
+
+/** A chat on Niko's own number that turned out to be his (not about the homes): nothing of it stays here. */
+async function forgetThread(id: string): Promise<void> {
+  await getBuyersClient()
+    .delete(id)
+    .catch((error: unknown) => console.error("[chat] a chat for Niko couldn't be removed:", error instanceof Error ? error.message : error));
+}
+
 // ---- one follow-up when a chat goes quiet (the rules are in chatCore.ts) ------------------------------------
 
 /**
- * Sends the site-visit follow-up to each chat that is due one, at most `max` a run (the agents' run calls this once an
- * hour). A chat gets one at most, ever: it is marked before the message goes. Never throws.
+ * Sends the follow-up to each chat that is due one, at most `max` a run (the agents' run calls this once an hour): a
+ * site-visit invitation, or in a chat that hasn't got going yet a question about the homes (Niko, 14 Dec 2026). A chat
+ * gets one at most, ever: it is marked before the message goes. Never throws.
  */
 export async function followUpQuietChats(nowMs = Date.now(), max = 5): Promise<{ sent: string[]; failed: string[] }> {
   const done = { sent: [] as string[], failed: [] as string[] };
@@ -769,7 +1186,9 @@ export async function followUpQuietChats(nowMs = Date.now(), max = 5): Promise<{
     const free = await freeVisitSlots(nowMs, 8).catch(() => [] as SlotKey[]);
     const times = twoFreeTimes(free, nowMs).map((k) => slotLabel(k));
     for (const thread of due) {
-      const text = followUpText({ first: followUpFirstName(thread), abroad: livesAbroad(thread), times, link: `${SITE_URL}/visit` });
+      const young = visitInviteStage(thread) === "not-yet";
+      const getToKnow = young ? (thread.messages.some((m) => m.cards?.length) ? "cards" : "plain") : null;
+      const text = followUpText({ first: followUpFirstName(thread), abroad: livesAbroad(thread), times, link: `${SITE_URL}/visit`, getToKnow });
       // Marked first, so no later run can send it again.
       let claimed = false;
       await updateThread(
@@ -808,7 +1227,8 @@ export async function connectPage(): Promise<{ ok: true } | { ok: false; error: 
   const response = await fetch(`${access.base}/${access.pageId}/subscribed_apps`, {
     method: "POST",
     headers: { Authorization: `Bearer ${access.token}`, "Content-Type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({ subscribed_fields: "messages,message_echoes,messaging_postbacks" }).toString(),
+    // "feed": comments under the Page's posts and adverts (30 Nov 2026), answered by a private message.
+    body: new URLSearchParams({ subscribed_fields: "messages,message_echoes,messaging_postbacks,feed" }).toString(),
     signal: AbortSignal.timeout(15_000),
     cache: "no-store",
   });

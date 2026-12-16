@@ -14,7 +14,7 @@ export const metadata = pageMetadata({
     "How The Lexington collects, uses and protects the personal information you share through our website, enquiry forms, Facebook and Instagram lead forms and WhatsApp.",
 });
 
-const UPDATED = "14 October 2026";
+const UPDATED = "25 November 2026";
 
 export default async function PrivacyPage() {
   const siteSettings = await client.fetch<SiteSettings>(siteSettingsQuery);
@@ -62,6 +62,11 @@ export default async function PrivacyPage() {
               and to offer you another time if you can&rsquo;t make it.
             </li>
             <li>
+              <strong>If you ask for the price list:</strong> your name and the
+              email address or WhatsApp number you give. We send you the price
+              list there and keep your details so we can follow up with you.
+            </li>
+            <li>
               <strong>Usage information:</strong> pages visited, device and
               browser type, and approximate location, collected through
               cookies and similar tools such as Google Analytics and the Meta
@@ -104,7 +109,10 @@ export default async function PrivacyPage() {
           <h2 style={{ marginTop: 40 }}>Cookies and advertising</h2>
           <p>
             We use cookies and the Meta Pixel to measure visits and show
-            relevant adverts. You can block or delete cookies in your browser
+            relevant adverts. When you send an enquiry, ask for the price list,
+            book a visit or request a reservation, our website also tells Meta,
+            with your email address and phone number in coded (hashed) form, so
+            we can see which adverts work. You can block or delete cookies in your browser
             settings, and manage ad preferences in your Facebook, Instagram
             and Google accounts.
           </p>

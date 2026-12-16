@@ -2,7 +2,7 @@ import "server-only";
 import { after } from "next/server";
 
 import { listExpenses } from "@/lib/expenses/server";
-import { FLOORS } from "@/lib/expenses/shared";
+import { FLOORS, money } from "@/lib/expenses/shared";
 import { cleanOrderLink, orderUsed } from "@/lib/orders/link";
 import { areasWith } from "@/lib/quickbooks/books";
 import { cachedBookLists } from "@/lib/quickbooks/booksCache";
@@ -40,6 +40,7 @@ const BILL_FIELDS = `{
   createdAt,
   "createdBy": coalesce(createdBy, ""),
   "poId": poId,
+  "orderCategory": *[_type == "purchaseOrder" && _id == ^.poId][0].category,
   "qboTxnId": qbo.txnId,
   "qboError": qbo.error
 }`;
@@ -135,8 +136,14 @@ export async function saveBill(me: TodoMe, body: Data): Promise<string> {
   if (body.id !== undefined) {
     if (!isId(BILL_PREFIX, body.id)) throw new TodoError(404, "That bill isn't there any more.");
     id = body.id;
-    const before = await client.fetch<{ photo?: string } | null>(`*[_id == $id && _type == "supplierBill" && !coalesce(deleted, false)][0]{ "photo": photo.asset._ref }`, { id });
+    const before = await client.fetch<{ photo?: string; paid: number | null } | null>(
+      `*[_id == $id && _type == "supplierBill" && !coalesce(deleted, false)][0]{ "photo": photo.asset._ref, "paid": math::sum(*[_type == "siteExpense" && billId == $id && coalesce(kind, "expense") == "expense"].amount) }`,
+      { id }
+    );
     if (!before) throw new TodoError(404, "That bill isn't there any more.");
+    // Part paid (or paid): it can't be made less than what has paid it (QuickBooks would refuse the bill too).
+    const paid = Math.round((before.paid ?? 0) * 100) / 100;
+    if (amount < paid - 0.005) throw new TodoError(400, `${money(paid)} has paid this bill already, so it can't be less than that.`);
     let patch = client.patch(id).set(fields);
     if (photoId) patch = patch.set({ photo: photoRef(photoId) });
     if (photoId === null) patch = patch.unset(["photo"]);

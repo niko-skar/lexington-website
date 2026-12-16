@@ -16,6 +16,7 @@
 import { SQFT_PER_SQM } from "@/lib/area";
 import { extrasFor } from "@/lib/extras";
 import { formatUSD } from "@/lib/format";
+import { googleMapsUrl } from "@/lib/maps";
 import { has3DModel } from "@/lib/models3d";
 import { RESERVATION_FEE_USD, unitTypeFor } from "@/lib/reservation/config";
 import { ESTIMATED_COMPLETION, POSTAL_ADDRESS, SITE_URL } from "@/lib/seo";
@@ -121,7 +122,8 @@ export interface FactPack {
   latestUpdate: { date: string; title: string; text: string } | null;
   contact: { phone: string; email: string; office: string };
   address: string;
-  links: { residences: string; reserve: string; gallery: string; amenities: string; progress: string; contact: string; visit: string };
+  /** map: the building's Google Maps pin (lib/maps), or "" where it must not be used (ads). */
+  links: { residences: string; reserve: string; gallery: string; amenities: string; progress: string; contact: string; visit: string; map: string };
   /** The Residences page showing one kind of home only, cheapest first (/residences?type=2-bed): the kinds still available. */
   typeLinks?: Array<{ label: string; url: string }>;
   /** The site-visit hours free to book now (only the chat assistant is given them: it can book one). */
@@ -326,6 +328,7 @@ export function buildFactPack(raw: RawFacts, today: string): FactPack {
       progress: `${SITE_URL}/progress`,
       contact: `${SITE_URL}/contact`,
       visit: `${SITE_URL}/visit`,
+      map: googleMapsUrl(),
     },
     typeLinks: typeLinksFor(units),
   };
@@ -348,6 +351,27 @@ export function typeLinksFor(units: ReadonlyArray<{ type: string; status: string
   }));
 }
 
+/** The kinds as a chat names them (Niko texts "1-bed", "2-bed"); the penthouse first, as a duplex penthouse is "3BR …". */
+const CHAT_KINDS: Array<[RegExp, string, string]> = [
+  [/penthouse/i, "penthouse", "penthouses"],
+  [/^studio/i, "studio", "studios"],
+  [/^one\b/i, "1-bed", "1-beds"],
+  [/^two\b/i, "2-bed", "2-beds"],
+  [/^three\b/i, "3-bed", "3-beds"],
+];
+
+/**
+ * The Residences page with only the available homes of the cards' kind, cheapest first (?type=2-bed&status=available),
+ * or every available home, cheapest first, when the cards are of several kinds. Sent after a chat's cards (Niko, 14 Dec
+ * 2026: "make sure to add a link too to view all the available ones that someone asks for"). Pure.
+ */
+export function availableListLink(types: ReadonlyArray<string>): { url: string; label: string } {
+  const kinds = new Set(types.map((t) => CHAT_KINDS.find(([kind]) => kind.test(t)) ?? null));
+  const only = kinds.size === 1 ? [...kinds][0] : null;
+  if (only) return { url: `${SITE_URL}/residences?type=${only[1]}&status=available`, label: only[2] };
+  return { url: `${SITE_URL}/residences?status=available`, label: "homes" };
+}
+
 /** The pack as the plain text Claude is given. Everything a reply may say is in here. */
 export function factPackText(pack: FactPack): string {
   const lines: string[] = [];
@@ -357,6 +381,9 @@ export function factPackText(pack: FactPack): string {
   add(
     "THE BUILDING",
     `- The Lexington, ${pack.address}. Eight storeys of homes for sale: studios, one-, two- and three-bedroom apartments and duplex penthouses.`,
+    // Niko, 14 Dec 2026, after a buyer asked for the GPS location and the assistant left it to him: "Why can't the
+    // assistant look it up and serve it instead of asking me? ... it's on the website".
+    ...(pack.links.map ? [`- Its pin on Google Maps, for anyone who asks where it is, for the location, GPS or directions: ${pack.links.map}`] : []),
     `- Under construction. Estimated completion: ${pack.completion}.`,
     `- Photos of the building work so far: ${pack.links.progress}`
   );
@@ -390,7 +417,7 @@ export function factPackText(pack: FactPack): string {
 
   add(
     "RESERVING",
-    `- A reservation fee of ${formatUSD(pack.reservationFeeUSD)}${feeVatSuffix(pack.vat)} holds a residence. Each available unit has its own reserve link below; the general one is ${pack.links.reserve}`,
+    `- A reservation fee of ${formatUSD(pack.reservationFeeUSD)}${feeVatSuffix(pack.vat)} holds a residence: it is the standard deposit. Each available unit has its own reserve link below; the general one is ${pack.links.reserve}`,
     "- After a reservation request, the sales team agrees with the buyer how they will pay and then sends the matching bank details themselves.",
     ""
   );
@@ -398,7 +425,8 @@ export function factPackText(pack: FactPack): string {
   add(
     "SITE VISITS",
     "- Our team shows the site Monday to Saturday, 8am to 6pm (Accra time, GMT). A visit takes about an hour; it is a building site, so closed shoes are best.",
-    `- Anyone can book a visit themselves, at a time that suits them: ${pack.links.visit}`
+    `- Anyone can book a visit themselves, at a time that suits them: ${pack.links.visit}`,
+    `- Someone abroad, or who can't come, can have a video tour instead: the team video calls them on WhatsApp and shows them round, on the same days and hours. They book it themselves here: ${pack.links.visit}?kind=video`
   );
   if (pack.visits) {
     const times = freeTimesText(pack.visits.free, pack.visits.nowMs, 7);

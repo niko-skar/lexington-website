@@ -210,6 +210,7 @@
   user-select: none;
 }
 .photoAdd {
+  border: 0;
   background: var(--x-accent);
   color: var(--x-accent-ink);
 }
@@ -338,6 +339,196 @@
 .viewerButtons .viewerArmed {
   background: #b3261e;
 }
+
+/* The app's own camera (24 Nov 2026): photo after photo without closing. Black like a phone's camera, whatever the
+   app's colours; no scrolling or zooming under it, so quick taps on the button are all photos. */
+.camera {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  background: #000;
+  color: #fff;
+  font-size: 15px;
+  touch-action: none;
+  overscroll-behavior: contain;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.cameraTop {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: calc(10px + env(safe-area-inset-top, 0px)) max(12px, env(safe-area-inset-right, 0px)) 10px max(12px, env(safe-area-inset-left, 0px));
+}
+.cameraKinds {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 700;
+}
+.camera .cameraKinds button {
+  min-height: 40px;
+  padding: 0 12px;
+  border: 1px solid rgba(255, 255, 255, 0.4);
+  border-radius: 999px;
+  background: transparent;
+  color: #fff;
+}
+.camera .cameraKinds button[aria-pressed="true"] {
+  border-color: #fff;
+  background: #fff;
+  color: #000;
+}
+.cameraState {
+  margin: 0 0 0 auto;
+  font-size: 14px;
+  font-weight: 700;
+  color: #ffd54a;
+}
+.cameraStateBad {
+  color: #ff8a80;
+}
+.cameraView {
+  position: relative;
+  min-height: 0;
+  overflow: hidden;
+}
+.cameraView video {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.cameraFlash {
+  position: absolute;
+  inset: 0;
+  background: #fff;
+  opacity: 0;
+  pointer-events: none;
+  animation: cameraFlash 0.28s ease-out;
+}
+@keyframes cameraFlash {
+  from {
+    opacity: 0.85;
+  }
+  to {
+    opacity: 0;
+  }
+}
+.cameraNote {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 16px;
+  padding: 24px;
+  text-align: center;
+  font-size: 16px;
+  line-height: 1.45;
+}
+.cameraNote p {
+  margin: 0;
+  max-width: 32ch;
+}
+.cameraPhone {
+  min-height: 48px;
+  padding: 0 20px;
+  display: inline-flex;
+  align-items: center;
+  border-radius: 8px;
+  background: #fff;
+  color: #000;
+  font-weight: 700;
+  cursor: pointer;
+}
+.cameraHint {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 12px;
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.6);
+  text-align: center;
+  font-size: 15px;
+  font-weight: 600;
+}
+.cameraBar {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  padding: 16px max(16px, env(safe-area-inset-right, 0px)) calc(16px + env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px));
+}
+.cameraLast {
+  position: relative;
+  justify-self: start;
+  width: 56px;
+  height: 56px;
+}
+.cameraLast img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 8px;
+  object-fit: cover;
+}
+.cameraCount {
+  position: absolute;
+  top: -8px;
+  right: -8px;
+  min-width: 26px;
+  height: 26px;
+  padding: 0 7px;
+  display: grid;
+  place-items: center;
+  border-radius: 13px;
+  background: var(--x-accent);
+  color: var(--x-accent-ink);
+  font-size: 14px;
+  font-weight: 700;
+}
+.cameraBar .shutter {
+  position: relative;
+  width: 80px;
+  height: 80px;
+  padding: 0;
+  border: 4px solid #fff;
+  border-radius: 50%;
+  background: transparent;
+}
+.cameraBar .shutter::after {
+  content: "";
+  position: absolute;
+  inset: 5px;
+  border-radius: 50%;
+  background: #fff;
+  transition: transform 0.08s;
+}
+.cameraBar .shutter:active::after {
+  transform: scale(0.88);
+}
+.cameraBar .shutter:disabled {
+  opacity: 0.35;
+}
+.cameraBar .cameraDone {
+  justify-self: end;
+  min-height: 48px;
+  padding: 0 20px;
+  border: 0;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.18);
+  color: #fff;
+  font-size: 16px;
+  font-weight: 700;
+}
 .tests {
   display: grid;
   gap: 6px;
@@ -425,4 +616,166 @@
 .cubeAverage {
   margin: 0;
   font-size: 15px;
+}
+
+/* ---------- one card per pour, folding (25 Nov 2026) ---------- */
+.fold {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--x-ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.foldText {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.fold .what {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.sum {
+  font-size: 14px;
+  color: var(--x-muted);
+}
+.sumLate {
+  font-weight: 700;
+  color: var(--x-warn);
+}
+.chev {
+  flex: none;
+  min-height: 36px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 4px;
+  color: var(--x-accent);
+  font-weight: 600;
+}
+.chev::after {
+  content: "";
+  width: 7px;
+  height: 7px;
+  margin-left: 2px;
+  border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  transform: translateY(-2px) rotate(45deg);
+}
+.fold[aria-expanded="true"] .chev::after {
+  transform: translateY(2px) rotate(-135deg);
+}
+/* A part of an open card: the checklist, the trucks, the order. */
+.part {
+  display: grid;
+  gap: 6px;
+  margin-top: 6px;
+  padding-top: 10px;
+  border-top: 1px solid var(--x-line);
+}
+.part > .top .progress {
+  margin-top: 0;
+}
+.checkWhen {
+  display: block;
+  font-size: 12px;
+  color: var(--x-muted);
+}
+/* A day's trucks with no pour to go with. */
+.cardDay {
+  box-shadow: inset 4px 0 0 var(--x-line);
+}
+.dayMuted {
+  font-family: var(--x-display);
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--x-muted);
+}
+
+/* ---------- the pour checklists, moved here from the roll call (25 Nov 2026) ---------- */
+.lists {
+  display: grid;
+  border: 1px solid var(--x-line);
+  border-radius: 10px;
+  background: var(--x-surface);
+  overflow: hidden;
+}
+.listRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+}
+.listRow + .listRow {
+  border-top: 1px solid var(--x-line);
+}
+.listRow div {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.listRow b {
+  font-size: 16px;
+  overflow-wrap: anywhere;
+}
+.listRow span {
+  font-size: 14px;
+  color: var(--x-muted);
+}
+.listRow button {
+  flex: none;
+  min-height: 44px;
+  padding: 0 16px;
+  border: 1px solid var(--x-line);
+  border-radius: 8px;
+  background: var(--x-bg);
+  color: var(--x-ink);
+  font-weight: 600;
+}
+.lists + .link {
+  justify-self: start;
+  margin-top: 6px;
+}
+.clRows {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.clRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 44px 44px;
+  align-items: start;
+  gap: 6px;
+}
+.clRow button,
+.clAdd button {
+  min-height: 44px;
+  border: 1px solid var(--x-line);
+  border-radius: 8px;
+  background: var(--x-bg);
+  color: var(--x-ink);
+  font-weight: 700;
+}
+.clRow button:disabled {
+  opacity: 0.4;
+}
+.clAdd {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px;
+}
+.clAdd button {
+  padding: 0 16px;
 }

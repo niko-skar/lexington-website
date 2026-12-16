@@ -2,18 +2,27 @@ import Link from "next/link";
 import { randomBytes } from "node:crypto";
 import type { ReactNode } from "react";
 
+import { ConnectOwnWhatsApp, FinishOwnWhatsApp } from "@/components/dashboard/ConnectOwnWhatsApp";
 import { ConnectPageButton } from "@/components/dashboard/ConnectPageButton";
 import { CopyButton } from "@/components/dashboard/CopyButton";
 import styles from "@/components/dashboard/Dashboard.module.css";
 import { PendingButton } from "@/components/dashboard/PendingButton";
+import { RegisterWhatsAppForm } from "@/components/dashboard/RegisterWhatsAppForm";
 import { TestClaudeButton } from "@/components/dashboard/TestClaudeButton";
+import { TestWhatsAppButton } from "@/components/dashboard/TestWhatsAppButton";
 import { setChatPausedAction } from "@/lib/actions/chat";
+import { setOwnNumberAssistantAction } from "@/lib/actions/whatsappLines";
 import { claudeConfigured } from "@/lib/ai/claude";
 import { pilotSettings, readPilotRun } from "@/lib/agents/adsPilot";
 import { chatAgentOn, chatSummary, readChatSwitch } from "@/lib/agents/chat";
-import { usd } from "@/lib/agents/adsPilotCore";
-import { autoReplyOn } from "@/lib/agents/leadReply";
+import { pilotConnected, usd } from "@/lib/agents/adsPilotCore";
+import { autoReplyMode } from "@/lib/agents/leadReply";
 import { metaLeadsConfigured, readMetaLeadsState } from "@/lib/agents/metaLeads";
+import { firstWhatsAppOn, whatsAppConfigured, whatsAppKeyScopes, whatsAppNumberInfo } from "@/lib/agents/whatsapp";
+import { DEFAULT_TEMPLATE } from "@/lib/agents/whatsappCore";
+import { readLines } from "@/lib/agents/whatsappLines";
+import { CONNECT_APP_ID, CONNECT_CONFIG_ID, historyDone, lineWords } from "@/lib/agents/whatsappLinesCore";
+import { META_PIXEL_ID, capiKey, readMetaCapiState } from "@/lib/meta/conversions";
 import { GOOGLE_SCRIPT_VERSION, googleAdsScript } from "@/lib/ads/google";
 import { readGoogleReport } from "@/lib/ads/googleStore";
 import { LEXINGTON_AD_ACCOUNT, metaConfig } from "@/lib/ads/meta";
@@ -86,9 +95,22 @@ export default async function ConnectPage() {
   const leadsDone = Boolean(process.env.META_LEADS_TOKEN && leadsState?.lastOkAt && !leadsState.lastError);
   const pilot = pilotSettings();
   const pilotRun = await readPilotRun();
-  const pilotDone = pilot.mode === "on" && Boolean(pilotRun?.plan) && !pilotRun?.errors.length;
-  const [chats, chatSwitch] = await Promise.all([chatSummary().catch(() => null), readChatSwitch()]);
+  // Connected = its last run read the accounts and made a plan; a change Meta refused is shown below, not as a lost link.
+  const pilotDone = pilotConnected(pilot.mode, pilotRun);
+  const [chats, chatSwitch, capiState] = await Promise.all([chatSummary().catch(() => null), readChatSwitch(), readMetaCapiState()]);
+  const capi = capiKey();
   const chatReady = Boolean(process.env.META_APP_SECRET && process.env.META_WEBHOOK_VERIFY_TOKEN);
+  const waConnected = whatsAppConfigured();
+  const [waNumber, waKey] = waConnected ? await Promise.all([whatsAppNumberInfo(), whatsAppKeyScopes()]) : [null, null];
+  const waKeyWords = waKey
+    ? waKey.scopes
+        .filter((s) => s.startsWith("whatsapp"))
+        .map((s) => (waKey.wabas[s] ? `${s} (WhatsApp accounts: ${waKey.wabas[s].join(", ") || "none"})` : s))
+        .join("; ") || "nothing on WhatsApp"
+    : null;
+  // Numbers connected through Meta's sign-up window (his own, in the WhatsApp Business app): unreadable = none shown.
+  const own = await readLines(true).catch(() => ({ lines: [], pending: null }));
+  const graphVersion = /^v\d+\.\d+$/.test(process.env.META_GRAPH_VERSION ?? "") ? (process.env.META_GRAPH_VERSION as string) : "v23.0";
   // Shown even once it is set: the same value goes into Facebook's webhook settings afterwards.
   const verifyToken = process.env.META_WEBHOOK_VERIFY_TOKEN?.trim() || null;
   const sampleVerify = verifyToken ? null : randomBytes(18).toString("base64url");
@@ -191,14 +213,17 @@ export default async function ConnectPage() {
 
       <Section title="Automatic replies">
         <p>
-          {autoReplyOn()
-            ? "ON: a suggested reply that passes the fact check is emailed to the person straight away, without waiting for you."
-            : "OFF: every suggested reply waits for you to read it and press Send."}
+          {autoReplyMode() === "facebook"
+            ? "ON for the Facebook / Instagram lead forms: when someone fills in the form and doesn't open a Messenger chat, their reply is emailed straight away if it passes the fact check. Website enquiries still wait for you."
+            : autoReplyMode() === "all"
+              ? "ON: a suggested reply that passes the fact check is emailed to the person straight away, without waiting for you."
+              : "OFF: every suggested reply waits for you to read it and press Send."}
         </p>
         <p style={{ marginTop: 8 }}>
-          To switch it on, add <Code>LEAD_AUTO_REPLY</Code> with the value <Code>1</Code> in Vercel; delete it to switch it off.
-          It never sends a reply the fact check flagged, a standard (non-Claude) reply, or one to someone who looks like spam.
-          Worth trying for a few weeks with it off first.
+          Set <Code>LEAD_AUTO_REPLY</Code> in Vercel: <Code>facebook</Code> for the lead forms only, <Code>1</Code> for every
+          enquiry (the website form too); delete it to switch it off. It never sends a reply the fact check flagged, a standard
+          (non-Claude) reply, a reply to someone already chatting with the assistant or past &ldquo;New enquiry&rdquo;, or a website
+          reply to someone who looks like spam.
         </p>
       </Section>
 
@@ -208,8 +233,10 @@ export default async function ConnectPage() {
           once it&rsquo;s connected), from the website&rsquo;s facts only, with the same fact check as the email replies. It
           hands a chat to you, with an alert in the site app and a step in Prospects, when someone wants a viewing or a call, asks how to pay,
           wants a better price, has a legal question, is unhappy, asks for a person, or asks something the website doesn&rsquo;t
-          answer. When you answer a chat yourself it stays quiet there for {12} hours. Its first message says it is the
-          assistant (Meta&rsquo;s rule for automatic replies). Every chat is in Prospects.
+          answer. When you answer a chat yourself it stays quiet there for {12} hours, and their next message comes to you as
+          an alert. Its first message says it is the assistant (Meta&rsquo;s rule for automatic replies). Every chat is in
+          Prospects. Comments under the Page&rsquo;s posts and adverts: someone who asks something gets the assistant&rsquo;s
+          answer as a private Messenger message, and you get an alert for every comment.
         </p>
         <p style={{ marginTop: 8 }}>
           {!chatAgentOn()
@@ -246,24 +273,140 @@ export default async function ConnectPage() {
           <li>
             After the redeploy, in Lexington Publisher open Use cases, add <strong>Engage with customers on Messenger from Meta</strong>
             , and under its webhooks enter the callback address <Code>{`${SITE_URL}/api/meta/webhook`}</Code> and the same verify
-            token, then Verify and save. Tick the fields <Code>messages</Code>, <Code>message_echoes</Code> and{" "}
-            <Code>messaging_postbacks</Code>. For Instagram, add the Instagram messaging use case and tick <Code>messages</Code>{" "}
-            there too.
+            token, then Verify and save. Tick the fields <Code>messages</Code>, <Code>message_echoes</Code>,{" "}
+            <Code>messaging_postbacks</Code> and <Code>feed</Code> (comments). For Instagram, add the Instagram messaging use case
+            and tick <Code>messages</Code> there too.
           </li>
           <li>
             On your phone, in Instagram: Settings, Messages, Connected tools, switch on <strong>Allow access to messages</strong>.
           </li>
           <li>
-            Press <strong>Connect the Page</strong> below, then send the Page a message from another account to try it.
+            Press <strong>Connect the Page</strong> below (again after adding <Code>feed</Code>), then send the Page a message from
+            another account to try it.
             <ConnectPageButton />
           </li>
         </ol>
         <p className={styles.sub}>
-          WhatsApp: your number stays on the WhatsApp Business app on your phone and the assistant answers alongside you.
-          Meta only lets its WhatsApp partners connect a number that way, so it needs one partner account (a one-time step,
-          about 10 minutes, a code confirmed in the app). Then <Code>WHATSAPP_PHONE_NUMBER_ID</Code> and{" "}
-          <Code>WHATSAPP_TOKEN</Code> go in Vercel.
+          WhatsApp: The Lexington&rsquo;s own number, on Meta&rsquo;s WhatsApp API (see the next part). Your number stays on your phone
+          as it is.
         </p>
+      </Section>
+
+      <Section title="WhatsApp: The Lexington's own number" done={waConnected}>
+        <p>
+          A number of its own on Meta&rsquo;s WhatsApp API, with no phone app: the assistant answers it, and you or the team
+          write to people from the <strong>WhatsApp</strong> box on their record in Prospects. A few minutes after someone fills in a
+          Facebook / Instagram lead form (once its email reply is decided), it sends them one WhatsApp, in their daytime: the
+          message Meta approved, &ldquo;Hi Ama, we received your enquiry about The Lexington Apartments, which unit are you
+          looking at?&rdquo; WhatsApp lets the number write
+          freely only within 24 hours of a person&rsquo;s last message.
+        </p>
+        <p style={{ marginTop: 8 }}>
+          {waConnected
+            ? `Connected (number id ${process.env.WHATSAPP_PHONE_NUMBER_ID?.trim()}). The first message after a lead form is ${firstWhatsAppOn() ? "ON" : "OFF (set WHATSAPP_FIRST_MESSAGE to on in Vercel)"}. Template: ${process.env.WHATSAPP_TEMPLATE?.trim() || DEFAULT_TEMPLATE}.`
+            : `Not connected yet: ${process.env.WHATSAPP_PHONE_NUMBER_ID?.trim() ? "" : "WHATSAPP_PHONE_NUMBER_ID"}${!process.env.WHATSAPP_PHONE_NUMBER_ID?.trim() && !process.env.WHATSAPP_TOKEN?.trim() ? " and " : ""}${process.env.WHATSAPP_TOKEN?.trim() ? "" : "WHATSAPP_TOKEN"} missing in Vercel.`}
+        </p>
+        <ol className={styles.steplist}>
+          <li>
+            The number: in <Ext href="https://developers.facebook.com/apps">developers.facebook.com</Ext>, Lexington Publisher, Use
+            cases, Connect on WhatsApp, Step 2, add the new SIM&rsquo;s number (a code comes by text or call). Never put WhatsApp on
+            that SIM. Its <strong>Phone number ID</strong> goes in Vercel as <Code>WHATSAPP_PHONE_NUMBER_ID</Code>. After the
+            redeploy, switch it on here with <strong>Switch on the number</strong> (Meta does that only through its API).
+          </li>
+          <li>
+            The key: in Business Settings, System users, Lexington CRM, <strong>Generate token</strong> for Lexington Publisher with{" "}
+            <Code>whatsapp_business_messaging</Code> and <Code>whatsapp_business_management</Code>, expiry Never. It goes in
+            Vercel as <Code>WHATSAPP_TOKEN</Code>, then a redeploy.
+          </li>
+          <li>
+            The webhook (in the same Step 2): callback address <Code>{`${SITE_URL}/api/meta/webhook`}</Code> and the verify token from
+            the Messages part above, then Verify and save, and tick <Code>messages</Code>.
+          </li>
+          <li>
+            The message: the template <Code>{DEFAULT_TEMPLATE}</Code>, approved in WhatsApp Manager, and a payment card there for
+            the first messages (a few US cents each).
+          </li>
+          <li>
+            Last: <Code>WHATSAPP_FIRST_MESSAGE</Code> = <Code>on</Code> in Vercel, and a redeploy.
+          </li>
+        </ol>
+        {waConnected && (
+          <>
+            <p style={{ marginTop: 8 }}>
+              {waNumber
+                ? `The number ${waNumber.display}${waNumber.name ? ` (${waNumber.name})` : ""} is ${waNumber.on ? "switched on." : "NOT switched on yet."}`
+                : "Meta didn't say whether the number is switched on."}
+              {waKeyWords ? ` The website's key may: ${waKeyWords}.` : ""}
+            </p>
+            {!waNumber?.on && (
+              <>
+                <p style={{ marginTop: 8 }}>
+                  Switch it on once: choose any 6 digits and keep them somewhere safe. They become the number&rsquo;s WhatsApp PIN, which
+                  Meta asks for if the number is ever moved. Meta allows 10 tries in 3 days.
+                </p>
+                <RegisterWhatsAppForm />
+              </>
+            )}
+            <p style={{ marginTop: 12 }}>
+              Send the first message to one number to see it arrive (while the number is Meta&rsquo;s test number, only its five test
+              numbers can get it):
+            </p>
+            <TestWhatsAppButton />
+          </>
+        )}
+      </Section>
+
+      <Section title="WhatsApp: your own number, on your phone and on the assistant" done={own.lines.some((l) => !l.disconnectedAt)}>
+        <p>
+          Your own number can stay in the WhatsApp Business app on your phone and be on the assistant as well. You keep answering in
+          the app as now; the assistant answers only new people asking about the homes, from your number. It never writes to your
+          contacts, anyone you have chatted with in the last six months, anyone you message first, workers, suppliers, buyers or
+          people in advanced talks with you, and it goes quiet in a chat for 12 hours when you write there yourself.
+        </p>
+        <ol className={styles.steplist}>
+          <li>
+            First switch off Meta&rsquo;s own AI for the number (in the WhatsApp Business app: <strong>Business tools</strong>,{" "}
+            <strong>Meta Business Agent</strong>), or people get two answers.
+          </li>
+          <li>
+            Press <strong>Connect your WhatsApp Business app</strong>, sign in to Facebook, choose <strong>The Lexington Apartments</strong>,
+            type your number and follow the steps: WhatsApp on your phone asks you to confirm. Say yes to sharing your chat history:
+            the website keeps only a private mark of each number, never the messages.
+          </li>
+          <li>
+            Keep WhatsApp open on your phone for a few minutes while your contacts and chats come over. Meta logs out the
+            number&rsquo;s linked devices once (WhatsApp Web works again after; the Windows WhatsApp app doesn&rsquo;t work with it).
+            Broadcast lists become read-only, and disappearing messages, view once and live location switch off.
+          </li>
+          <li>When all the chats have arrived, switch the assistant on for the number below.</li>
+        </ol>
+        {own.lines.map((line) => (
+          <div key={line._key} style={{ marginTop: 12 }}>
+            <p>
+              <strong>{line.display}</strong>
+              {line.name ? ` (${line.name})` : ""}: {lineWords(line)}
+              {line.problem && !line.disconnectedAt ? ` ${line.problem}` : ""}
+            </p>
+            {!line.disconnectedAt && (
+              <form action={setOwnNumberAssistantAction} style={{ marginTop: 6 }}>
+                <input type="hidden" name="phoneId" value={line.phoneId} />
+                <input type="hidden" name="on" value={line.assistant ? "0" : "1"} />
+                <PendingButton
+                  label={line.assistant ? "Switch the assistant off here" : historyDone(line) ? "Switch the assistant on here" : "Switch it on anyway (chats still arriving)"}
+                  pendingLabel="Saving…"
+                  primary={!line.assistant && historyDone(line)}
+                />
+              </form>
+            )}
+          </div>
+        ))}
+        {own.pending && (
+          <>
+            <p style={{ marginTop: 12 }}>Connected at Meta on {formatWhen(own.pending.at)}, not set up yet: {own.pending.problem}</p>
+            <FinishOwnWhatsApp wabaId={own.pending.wabaId} />
+          </>
+        )}
+        <ConnectOwnWhatsApp appId={process.env.WA_CONNECT_APP_ID?.trim() || CONNECT_APP_ID} configId={process.env.WA_CONNECT_CONFIG_ID?.trim() || CONNECT_CONFIG_ID} version={graphVersion} another={own.lines.some((l) => !l.disconnectedAt)} />
       </Section>
 
       <Section title="Meta ads (Facebook and Instagram)" done={metaDone}>
@@ -297,6 +440,47 @@ export default async function ConnectPage() {
             number is already built in.
           </li>
         </ol>
+      </Section>
+
+      <Section title="Meta: what the website tells it" done={Boolean(capiState?.lastOk)}>
+        <p>
+          Every enquiry, price-list request, visit booking and reservation request is reported to Meta by the website
+          itself, so Meta still sees it when the browser blocks its pixel, and can tell a visit booking (
+          <Code>Schedule</Code>) from an enquiry or price list (<Code>Lead</Code>) and a reservation request (
+          <Code>SubmitApplication</Code>). Email addresses and phone numbers go only as codes.
+        </p>
+        <p style={{ marginTop: 8 }}>
+          {capiState?.lastAt
+            ? capiState.lastOk
+              ? `Last one: ${capiState.lastEvent ?? "an event"}, ${formatWhen(capiState.lastAt)} GMT. Meta took it.`
+              : `Last one: ${capiState.lastEvent ?? "an event"}, ${formatWhen(capiState.lastAt)} GMT. Meta said: ${capiState.lastError ?? "no answer"}`
+            : "Nothing reported yet: it starts with the next enquiry or booking on the website."}
+          {capiState?.sent ? ` ${capiState.sent} taken so far.` : ""}
+        </p>
+        <p style={{ marginTop: 8 }}>
+          Key in use: <Code>{capi?.which ?? "none"}</Code>.{" "}
+          {capi?.which === "META_CAPI_TOKEN"
+            ? "The website has its own key, which does not run out."
+            : "Until the website has its own key it borrows the ads key, which runs out. To give it its own:"}
+        </p>
+        {capi?.which !== "META_CAPI_TOKEN" && (
+          <ol className={styles.steplist}>
+            <li>
+              Open <Ext href={`https://business.facebook.com/events_manager2/list/dataset/${META_PIXEL_ID}/settings`}>Events Manager, the dataset&rsquo;s Settings</Ext>{" "}
+              (dataset <Code>{META_PIXEL_ID}</Code>).
+            </li>
+            <li>
+              Under <strong>Conversions API</strong>, press <strong>Generate access token</strong> and copy it.
+            </li>
+            <li>
+              In Vercel, add it as <Code>META_CAPI_TOKEN</Code> and redeploy (see &ldquo;Where the settings go&rdquo;).
+            </li>
+          </ol>
+        )}
+        <p className={styles.hint} style={{ marginTop: 8 }}>
+          To watch one arrive: in Events Manager open <strong>Test events</strong>, copy its code (it starts with TEST), then open{" "}
+          <Code>/api/admin/meta-test?code=</Code> followed by the code. It shows only under Test events and counts for nothing.
+        </p>
       </Section>
 
       <Section title="Ads autopilot and ads manager" done={pilotDone}>

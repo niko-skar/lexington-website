@@ -1,4 +1,4 @@
-import { splitUnits, unitsText } from "@/lib/format";
+import { splitUnits, unitsText, whatsappUrl } from "@/lib/format";
 import { OLYMPIAN_URL } from "@/lib/olympian";
 import type { SiteSettings } from "@/lib/sanity/types";
 
@@ -34,7 +34,7 @@ function ctaButton(href: string, label: string) {
     </tr>`;
 }
 
-function shell(siteSettings: SiteSettings, bodyHtml: string) {
+function shell(siteSettings: Pick<SiteSettings, "officeAddress" | "contactPhone" | "contactEmail">, bodyHtml: string) {
   return `
 <div style="background:#ede7d8; padding:32px 12px; font-family:${FONT_SANS};">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px; margin:0 auto; background:#f7f4ec;">
@@ -477,23 +477,103 @@ export function reservationNotificationEmail({
 
 // ---- the lead responder's replies -------------------------------------------
 
+/** The eight-storey render on the website (public/email), the picture the Phase 1 emails open with. */
+const EMAIL_RENDER = "https://www.lexington.com.gh/email/lexington-render-8-storeys-1200.jpg";
+const URL_IN_TEXT = /(https?:\/\/[^\s<]+[^\s<.,;:!?)])/g;
+const C = { ink: "#15181a", body: "#3a3a36", muted: "#6b6b66", dim: "#ede7d8", brass: "#b08d57", clay: "#8b4a34", stone: "#c9c2b2" };
+
+/** Escaped text with its links working, each shown short (lexington.com.gh/visit). */
+function linkedText(line: string) {
+  return escapeHtml(line).replace(
+    URL_IN_TEXT,
+    (url) => `<a href="${url}" style="color:${C.clay}; text-decoration:underline;">${url.replace(/^https?:\/\/(www\.)?/, "")}</a>`
+  );
+}
+
+/** One home in the reply's list: "104B, one-bedroom, 1st floor, 44 m², list $103,200, offer $87,720 in full or ...". */
+function replyHome(item: { text: string; url?: string }, first: boolean) {
+  const split = /^(.*?)[,;]\s*(list\b.*)$/i.exec(item.text);
+  const head = split ? split[1] : item.text;
+  const prices = split ? split[2].replace(/^l/, "L") : "";
+  const named = /^([A-Z0-9]{2,6})\b[,\s]+(.+)$/i.exec(head);
+  const unit = named?.[1];
+  const title = named
+    ? `${escapeHtml(named[1])}<span style="font-family:${FONT_SANS}; font-size:14px; color:${C.muted};">&nbsp; ${escapeHtml(named[2])}</span>`
+    : escapeHtml(head);
+  return `<tr><td style="padding:13px 0 12px;${first ? "" : ` border-top:1px solid ${C.stone};`}">
+    <div style="font-family:${FONT_SERIF}; font-size:17px; line-height:1.35; color:${C.ink};">${title}</div>
+    ${prices ? `<div style="font-family:${FONT_SANS}; font-size:14.5px; line-height:1.55; color:${C.body}; margin-top:3px;">${escapeHtml(prices).replace(/(offer\s+)(\$[\d,]+(?:\.\d+)?)/i, "$1<strong style=\"color:#15181a;\">$2</strong>")}</div>` : ""}
+    ${item.url ? `<div style="margin-top:6px;"><a href="${escapeHtml(item.url)}" style="font-family:${FONT_SANS}; font-size:13.5px; color:${C.clay}; text-decoration:underline;">See ${unit ? escapeHtml(unit) : "this home"} &rarr;</a></div>` : ""}
+  </td></tr>`;
+}
+
 /**
- * A reply to a buyer, as a person would send it: plain paragraphs, links that
- * work, no banner. (The branded shell above reads as a newsletter; a first reply
- * should read like the sales team wrote it, because they did: Niko sends it.)
+ * A first reply to a buyer (the lead responder's, sent by Niko or by itself) in The Lexington's own email look, the
+ * one the Phase 1 emails have: the navy banner, the building's render, the homes in a box, a "Book a site visit"
+ * button and the footer. Only the look is added; the words are the reply as written and fact-checked, line for line
+ * (a "- " line is a home in the box, the link under it its "See 104B" link).
  */
-export function personalEmailHtml(text: string) {
-  const linked = (line: string) =>
-    escapeHtml(line).replace(
-      /(https?:\/\/[^\s<]+[^\s<.,;:!?)])/g,
-      '<a href="$1" style="color:#8b4a34; text-decoration:underline;">$1</a>'
-    );
-  const paragraphs = text
-    .trim()
-    .split(/\n\s*\n/)
-    .map((block) => `<p style="margin:0 0 14px;">${block.split("\n").map(linked).join("<br />")}</p>`)
-    .join("");
-  return `<div style="font-family:${FONT_SANS}; font-size:15px; line-height:1.6; color:#15181a; max-width:600px;">${paragraphs}</div>`;
+export function leadReplyEmailHtml(text: string, siteSettings: Pick<SiteSettings, "officeAddress" | "contactPhone" | "contactEmail">) {
+  const p = (html: string) => `<p style="font-family:${FONT_SANS}; font-size:15.5px; line-height:1.65; color:${C.body}; margin:0 0 16px;">${html}</p>`;
+  const parts: string[] = [];
+  let visitButton = false;
+  for (const block of text.trim().split(/\n\s*\n/)) {
+    const lines = block.split("\n").map((l) => l.trim()).filter(Boolean);
+    if (!lines.length) continue;
+    if (/^(?:(?:kind|warm|best)\s+)?regards,?$/i.test(lines[0])) {
+      const [greeting, who, ...rest] = lines;
+      parts.push(`<div style="padding-top:6px;">
+        <div style="font-family:${FONT_SANS}; font-size:15.5px; line-height:1.65; color:${C.body}; margin-bottom:4px;">${escapeHtml(greeting)}</div>
+        ${who ? `<div style="font-family:${FONT_SERIF}; font-size:18px; color:${C.ink}; margin-bottom:4px;">${escapeHtml(who)}</div>` : ""}
+        ${rest
+          .map((line) => {
+            const phone = /^\+?[\d\s()-]{9,}$/.test(line) ? line.replace(/\(0\)|[^\d+]/g, "") : "";
+            const shown = phone ? `<a href="tel:${phone}" style="color:${C.clay}; text-decoration:underline;">${escapeHtml(line)}</a>` : linkedText(line);
+            return `<div style="font-family:${FONT_SANS}; font-size:14px; line-height:1.6; color:${C.muted};">${shown}</div>`;
+          })
+          .join("")}
+      </div>`);
+      continue;
+    }
+    let words: string[] = [];
+    let homes: Array<{ text: string; url?: string }> = [];
+    const flushWords = () => {
+      if (words.length) parts.push(p(words.map(linkedText).join("<br />")));
+      words = [];
+    };
+    const flushHomes = () => {
+      if (homes.length)
+        parts.push(`<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:${C.dim}; border-left:3px solid ${C.brass}; margin:2px 0 20px;">
+          <tr><td style="padding:6px 22px 6px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0">${homes.map((h, i) => replyHome(h, i === 0)).join("")}</table></td></tr>
+        </table>`);
+      homes = [];
+    };
+    for (const line of lines) {
+      if (/^[-•–]\s+/.test(line)) {
+        flushWords();
+        homes.push({ text: line.replace(/^[-•–]\s+/, "") });
+      } else if (/^https?:\/\/\S+$/.test(line) && homes.length && !homes[homes.length - 1].url) {
+        homes[homes.length - 1].url = line;
+      } else {
+        flushHomes();
+        words.push(line);
+      }
+    }
+    flushWords();
+    flushHomes();
+    const visit = !visitButton && /https?:\/\/[^\s<]*\/visit\b/.test(block) ? block.match(URL_IN_TEXT)?.find((u) => /\/visit\b/.test(u)) : undefined;
+    if (visit) {
+      visitButton = true;
+      parts.push(`<table role="presentation" cellpadding="0" cellspacing="0" style="margin:2px 0 24px;"><tr><td style="background:${C.brass};">
+        <a href="${escapeHtml(visit)}" style="display:block; padding:14px 26px; font-family:${FONT_SANS}; font-size:13px; letter-spacing:1px; text-transform:uppercase; color:${C.ink}; text-decoration:none; font-weight:bold;">Book a site visit</a>
+      </td></tr></table>`);
+    }
+  }
+  const body = `
+    <tr><td style="padding:0; background:#0f141b;"><img src="${EMAIL_RENDER}" width="600" alt="The Lexington, Shiashie, East Legon (artist's impression)" style="display:block; width:100%; max-width:600px; height:auto; border:0;" /></td></tr>
+    <tr><td style="padding:10px 36px 0; font-family:${FONT_SANS}; font-size:12px; line-height:1.5; color:${C.muted};">The Lexington, Shiashie, East Legon (artist's impression).</td></tr>
+    <tr><td style="padding:26px 36px 34px;">${parts.join("\n")}</td></tr>`;
+  return shell(siteSettings, body);
 }
 
 // ---- site visits (lib/siteVisits) ---------------------------------------------------------------------
@@ -510,6 +590,9 @@ export function visitEmail({
   when,
   whenShort,
   people,
+  video = false,
+  phone = "",
+  localTime = "",
   mapUrl,
   manageUrl,
   bookUrl,
@@ -522,6 +605,12 @@ export function visitEmail({
   /** "Thursday 13 November at 10:00" (subjects) */
   whenShort: string;
   people: number | null;
+  /** A video tour on WhatsApp (Niko, 24 Nov 2026), not a visit to the site. */
+  video?: boolean;
+  /** The number we video call (a video tour). */
+  phone?: string;
+  /** The same hour where they are ("05:00 in New York"), "" when it is Accra's or unknown. */
+  localTime?: string;
   mapUrl: string;
   /** The visitor's own page to change or cancel it. */
   manageUrl: string;
@@ -531,6 +620,7 @@ export function visitEmail({
 }) {
   const first = escapeHtml(name.trim().split(/\s+/)[0] || name);
   const on = kind === "booked" || kind === "moved" || kind === "reminder";
+  if (video) return videoTourEmail({ kind, first, name, when, whenShort, phone, localTime, manageUrl, bookUrl, siteSettings });
   const heading: Record<VisitEmailKind, string> = {
     booked: `Your site visit is booked, ${first}.`,
     moved: `Your site visit has a new time, ${first}.`,
@@ -607,4 +697,177 @@ export function visitEmail({
     }`;
 
   return { subject: subject[kind], html: shell(siteSettings, body) };
+}
+
+/**
+ * The same emails for a video tour on WhatsApp: when (Accra time, and theirs when they are abroad), how (we video call
+ * them on WhatsApp), and a way to reach us. No map and no building-site advice.
+ */
+function videoTourEmail({
+  kind,
+  first,
+  name,
+  when,
+  whenShort,
+  phone,
+  localTime,
+  manageUrl,
+  bookUrl,
+  siteSettings,
+}: {
+  kind: VisitEmailKind;
+  first: string;
+  name: string;
+  when: string;
+  whenShort: string;
+  phone: string;
+  localTime: string;
+  manageUrl: string;
+  bookUrl: string;
+  siteSettings: SiteSettings;
+}) {
+  const on = kind === "booked" || kind === "moved" || kind === "reminder";
+  const heading: Record<VisitEmailKind, string> = {
+    booked: `Your video tour is booked, ${first}.`,
+    moved: `Your video tour has a new time, ${first}.`,
+    reminder: `Speak tomorrow, ${first}.`,
+    missed: `Sorry we missed you, ${first}.`,
+    cancelled: `Your video tour is cancelled, ${first}.`,
+    cancelledByUs: `We need to change your video tour, ${first}.`,
+  };
+  const intro: Record<VisitEmailKind, string> = {
+    booked: "Thank you for booking a video tour of The Lexington. At the time below we will video call you on WhatsApp and show you the building and the homes, wherever you are.",
+    moved: "Your video tour has moved to the time below. We will video call you on WhatsApp then.",
+    reminder: "This is a reminder of your video tour of The Lexington tomorrow. We will video call you on WhatsApp.",
+    missed: "We couldn't reach you on WhatsApp for your video tour. If something came up, you are welcome to pick another time.",
+    cancelled: "As you asked, your video tour is cancelled. You are welcome to book another time whenever it suits you.",
+    cancelledByUs: "We are sorry: we can no longer give you the video tour at the time you booked. Please pick another time that suits you.",
+  };
+  const time = whenShort.replace(/^.* at /, "");
+  const subject: Record<VisitEmailKind, string> = {
+    booked: `Your video tour: ${whenShort} (Accra time) — The Lexington`,
+    moved: `New time for your video tour: ${whenShort} (Accra time) — The Lexington`,
+    reminder: `Tomorrow: your video tour of The Lexington (${time} Accra time)`,
+    missed: "Sorry we missed you — pick another time for your video tour of The Lexington",
+    cancelled: "Your video tour is cancelled — The Lexington",
+    cancelledByUs: "We need to change your video tour — The Lexington",
+  };
+  const rows: Array<[string, string]> = on
+    ? [
+        ["When", `${when} (Accra time)`],
+        ...(localTime ? ([["Your time", localTime]] as Array<[string, string]>) : []),
+        ["How", phone ? `A WhatsApp video call to ${phone}` : "A WhatsApp video call"],
+      ]
+    : [[kind === "missed" ? "Your video tour was" : "Cancelled", `${when} (Accra time)`]];
+  const notes = on
+    ? [
+        "Keep WhatsApp open on your phone at that time: we will call you.",
+        "A good Wi-Fi or data connection makes the tour clearer.",
+        `If anything changes, WhatsApp us on ${siteSettings.contactPhone}.`,
+      ]
+    : [];
+  const whatsapp = whatsappUrl(siteSettings.contactPhone, `Hi, this is ${name.trim()} about my video tour of The Lexington (${whenShort}).`);
+
+  const body = `
+    <tr>
+      <td style="padding:44px 40px 8px;">
+        <div style="font-family:${FONT_SERIF}; font-size:24px; color:#15181a; line-height:1.3; margin-bottom:18px;">
+          ${heading[kind]}
+        </div>
+        <p style="font-family:${FONT_SANS}; font-size:15px; line-height:1.7; color:#3a3a36; margin:0 0 24px;">
+          ${escapeHtml(intro[kind])}
+        </p>
+      </td>
+    </tr>
+    ${factsBox(rows)}
+    ${
+      notes.length
+        ? `
+    <tr>
+      <td style="padding:0 40px 16px;">
+        ${notes.map((n) => `<p style="font-family:${FONT_SANS}; font-size:14.5px; line-height:1.6; color:#3a3a36; margin:0 0 8px;">${escapeHtml(n)}</p>`).join("")}
+      </td>
+    </tr>`
+        : ""
+    }
+    ${on ? ctaButton(escapeHtml(whatsapp), "WhatsApp us") : ctaButton(escapeHtml(bookUrl), "Pick another time")}
+    ${
+      on
+        ? `
+    <tr>
+      <td style="padding:0 40px 32px;">
+        <p style="font-family:${FONT_SANS}; font-size:13px; line-height:1.6; color:#6b6b66; margin:0;">
+          Need to change the time or cancel? <a href="${escapeHtml(manageUrl)}" style="color:#8b4a34;">Change or cancel your video tour</a>, or reply to this email.
+        </p>
+      </td>
+    </tr>`
+        : ""
+    }`;
+
+  return { subject: subject[kind], html: shell(siteSettings, body) };
+}
+
+// ---- the price list (lib/actions/priceList.ts) -------------------------------------------------------------------
+
+/**
+ * The price list someone asked for on the website (25 Nov 2026): the PDF is attached; the email says what is in it at a
+ * glance (each kind's "from" price and how many are left, the offer), and where to go next (the homes, a visit or a video
+ * tour, WhatsApp).
+ */
+export function priceListEmail({
+  name,
+  kinds,
+  offerLine,
+  vatOn,
+  links,
+  whatsappHref,
+  siteSettings,
+}: {
+  name: string;
+  /** "Studios", "from $76,800", "9 available" */
+  kinds: Array<{ label: string; from: string; available: string }>;
+  /** The offer running today, in one line, or "" when none. */
+  offerLine: string;
+  vatOn: boolean;
+  links: { residences: string; visit: string };
+  whatsappHref: string;
+  siteSettings: SiteSettings;
+}) {
+  const first = escapeHtml(name.trim().split(/\s+/)[0] || name);
+  const rows: Array<[string, string]> = kinds.map((k) => [k.label, `${k.from} · ${k.available}`]);
+  const body = `
+    <tr>
+      <td style="padding:44px 40px 8px;">
+        <div style="font-family:${FONT_SERIF}; font-size:24px; color:${C.ink}; line-height:1.3; margin-bottom:18px;">
+          Your price list, ${first}.
+        </div>
+        <p style="font-family:${FONT_SANS}; font-size:15px; line-height:1.7; color:${C.body}; margin:0 0 16px;">
+          Thank you for your interest in The Lexington. Today&rsquo;s price list is attached as a PDF: every home still for sale, with its floor, size and price${vatOn ? " (VAT included)" : ""}, the finishes, parking and storage, and how to pay.
+        </p>
+        ${
+          offerLine
+            ? `<p style="font-family:${FONT_SANS}; font-size:14.5px; line-height:1.6; color:${C.clay}; margin:0 0 20px;"><strong>${escapeHtml(offerLine)}</strong></p>`
+            : ""
+        }
+      </td>
+    </tr>
+    ${factsBox(rows)}
+    <tr>
+      <td style="padding:0 40px 8px;">
+        <p style="font-family:${FONT_SANS}; font-size:14.5px; line-height:1.6; color:${C.body}; margin:0 0 10px;">
+          Every home has its own 3D floor plan on our website. When you are ready, come and see the building, or book a video tour on WhatsApp if you live abroad.
+        </p>
+      </td>
+    </tr>
+    ${ctaButton(escapeHtml(links.residences), "See the homes")}
+    <tr>
+      <td style="padding:0 40px 32px;">
+        <p style="font-family:${FONT_SANS}; font-size:13px; line-height:1.7; color:${C.muted}; margin:0;">
+          <a href="${escapeHtml(links.visit)}" style="color:${C.clay};">Book a site visit or a video tour</a> &nbsp;·&nbsp;
+          <a href="${escapeHtml(whatsappHref)}" style="color:${C.clay};">Message us on WhatsApp</a><br />
+          Prices change as homes are reserved: the website always shows the latest. If you didn&rsquo;t ask for this price list, you can ignore this email.
+        </p>
+      </td>
+    </tr>`;
+  return { subject: "Your price list — The Lexington", html: shell(siteSettings, body) };
 }

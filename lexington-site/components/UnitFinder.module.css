@@ -1,7 +1,73 @@
+/* The price list band, after the homes. */
+.priceList {
+  margin-top: var(--space-7);
+  scroll-margin-top: 120px;
+}
+
+/* The finish packages, under the list. */
 .packages {
-  padding-bottom: var(--space-7);
-  border-bottom: 1px solid rgba(21, 24, 26, 0.14);
-  margin-bottom: var(--space-7);
+  margin-top: var(--space-8);
+  padding-top: var(--space-7);
+  border-top: 1px solid rgba(21, 24, 26, 0.14);
+}
+
+/* The kinds of home, first thing on the page: each a card that filters the list. */
+.kinds {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+  gap: 12px;
+  margin-bottom: var(--space-6);
+}
+
+.kind {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  min-height: 92px;
+  padding: 14px 16px;
+  text-align: left;
+  background: var(--paper);
+  border: 1px solid rgba(21, 24, 26, 0.16);
+  border-radius: var(--radius);
+  color: var(--ink);
+  transition: border-color 0.2s var(--ease), box-shadow 0.2s var(--ease);
+}
+
+.kind:hover {
+  border-color: var(--brass);
+}
+
+.kind:focus-visible {
+  outline: 2px solid var(--brass);
+  outline-offset: 2px;
+}
+
+.kind[aria-pressed="true"] {
+  border-color: var(--brass);
+  box-shadow: inset 0 0 0 1px var(--brass);
+  background: #fbf8f1;
+}
+
+.kindName {
+  font-family: var(--font-serif);
+  font-size: 18px;
+  line-height: 1.2;
+}
+
+.kindFrom {
+  font-size: 14px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.kindLeft {
+  margin-top: auto;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--brass-text);
 }
 
 .filters {
@@ -11,6 +77,16 @@
   padding-bottom: var(--space-6);
   border-bottom: 1px solid rgba(21, 24, 26, 0.14);
   margin-bottom: var(--space-5);
+}
+
+.countFinish {
+  color: #6b6355;
+}
+
+.countFinish a {
+  color: var(--brass-text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 .filterGroup {
@@ -269,7 +345,15 @@
   max-width: calc(100vw - 32px);
 }
 
+.compareBarTop {
+  display: flex;
+  align-items: center;
+  gap: var(--space-5);
+  min-width: 0;
+}
+
 .compareBarCount {
+  min-width: 0;
   font-size: 13.5px;
   white-space: nowrap;
   overflow: hidden;
@@ -316,20 +400,104 @@
   cursor: not-allowed;
 }
 
+/* To the price calculator with the picked homes: an outline beside the brass Compare button. */
+.compareBarPayments {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 9px 16px;
+  color: var(--paper);
+  border: 1px solid var(--brass);
+  border-radius: var(--radius);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.compareBarPayments:hover {
+  background: rgba(176, 141, 87, 0.2);
+}
+
+.compareBarPayments:focus-visible,
+.compareBarButton:focus-visible,
+.compareBarClear:focus-visible {
+  outline: 2px solid var(--brass);
+  outline-offset: 2px;
+}
+
 @media (max-width: 640px) {
+  /* Two kinds a row and tighter filters, so the first homes show on the first screens of a phone. */
+  .kinds {
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    margin-bottom: var(--space-5);
+  }
+
+  .kind {
+    min-height: 78px;
+    padding: 10px 12px;
+  }
+
+  .kindName {
+    font-size: 16px;
+  }
+
+  .kindFrom {
+    font-size: 13px;
+  }
+
+  .filters {
+    gap: var(--space-4);
+    padding-bottom: var(--space-5);
+  }
+
+  .pills {
+    gap: 8px;
+  }
+
+  .pill,
+  .pillActive {
+    padding: 7px 13px;
+  }
+
+}
+
+/* Phones (the WhatsApp button's sizes): the bar keeps clear of that button in the bottom-right corner (16px in, 52px
+   wide), with the picked homes and Clear on top and "Payments" beside "Compare (2)" underneath. */
+@media (max-width: 720px) {
   .compareBar {
-    left: 16px;
-    right: 16px;
+    left: 12px;
+    right: 80px;
     bottom: 16px;
     transform: none;
     max-width: none;
     flex-direction: column;
     align-items: stretch;
+    gap: 10px;
+    padding: 12px 14px;
+  }
+
+  .compareBarTop {
+    justify-content: space-between;
     gap: 12px;
   }
 
   .compareBarActions {
-    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .compareBarPayments,
+  .compareBarButton {
+    flex: 1 1 0;
+    padding: 10px 6px;
+    font-size: 12.5px;
+  }
+
+  .compareBarWide {
+    display: none;
   }
 }
 

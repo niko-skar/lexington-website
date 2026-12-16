@@ -30,6 +30,14 @@ export const receipt = defineType({
     defineField({ name: "emailClaimedAt", title: "Email in progress since", type: "datetime" }),
     defineField({ name: "emailAttempts", title: "Failed email attempts", type: "number" }),
     defineField({ name: "emailError", title: "Last email error", type: "string" }),
+    defineField({
+      name: "evat",
+      title: "E-VAT invoice number",
+      description: "From GRA's E-VAT system, typed in the site app's Buyers. It shows on the receipt.",
+      type: "string",
+    }),
+    defineField({ name: "evatBy", title: "E-VAT number typed by", type: "string" }),
+    defineField({ name: "evatAt", title: "E-VAT number typed", type: "datetime" }),
   ],
   preview: {
     select: { title: "number", issued: "issuedAt", emailed: "emailedAt", skip: "skipEmail" },

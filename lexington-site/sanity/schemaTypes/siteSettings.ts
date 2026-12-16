@@ -59,6 +59,13 @@ export const siteSettings = defineType({
     }),
 
     defineField({ name: "contactPhone", title: "Phone", type: "string", group: "contact" }),
+    defineField({
+      name: "whatsappPhone",
+      title: "WhatsApp number",
+      description: "The number the website's WhatsApp buttons open. Leave empty to use the Phone above. Calls always go to the Phone.",
+      type: "string",
+      group: "contact",
+    }),
     defineField({ name: "contactEmail", title: "Email", type: "string", group: "contact" }),
     defineField({
       name: "notificationEmail",
@@ -79,7 +86,8 @@ export const siteSettings = defineType({
     defineField({ name: "amenitiesIntro", title: "Amenities intro", type: "object", fields: pageIntroFields, group: "pages" }),
     defineField({ name: "galleryIntro", title: "Gallery intro", type: "object", fields: pageIntroFields, group: "pages" }),
     defineField({ name: "progressIntro", title: "Progress intro", type: "object", fields: pageIntroFields, group: "pages" }),
-    defineField({ name: "investIntro", title: "Invest intro", type: "object", fields: pageIntroFields, group: "pages" }),
+    // Not shown since 25 Nov 2026: the page is "Payment Plans" with its own heading over the price calculator.
+    defineField({ name: "investIntro", title: "Invest intro (not shown)", type: "object", fields: pageIntroFields, group: "pages", hidden: true }),
     defineField({ name: "aboutIntro", title: "About intro", type: "object", fields: pageIntroFields, group: "pages" }),
     defineField({ name: "contactIntro", title: "Contact intro", type: "object", fields: pageIntroFields, group: "pages" }),
   ],

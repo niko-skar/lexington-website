@@ -64,6 +64,8 @@
   font-weight: 500;
   letter-spacing: 0.03em;
   text-transform: uppercase;
+  /* A label never breaks onto two lines ("Payment Plans", "Buyer Portal"). */
+  white-space: nowrap;
   position: relative;
   padding: 6px 0;
   transition: color 0.2s var(--ease);
@@ -94,6 +96,20 @@
 
 .cta:hover {
   background: var(--brass-lt);
+}
+
+/* Buyer Portal: a small, quieter link after Contact Us, for people who already bought (Niko, 25 Nov 2026). */
+.nav a.portal {
+  padding: 4px 0 4px 18px;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  opacity: 0.85;
+  border-left: 1px solid rgba(255, 255, 255, 0.2);
+}
+
+.nav a.portal:hover,
+.nav a.portal[aria-current="page"] {
+  opacity: 1;
 }
 
 .toggle {
@@ -127,7 +143,24 @@
   top: 7px;
 }
 
-@media (max-width: 1040px) {
+/* A narrower laptop: the same menu, a little tighter, so every label stays on one line. The shorter menu (25 Nov 2026)
+   fits down to 1101 px; below that, the phone menu. */
+@media (min-width: 1101px) and (max-width: 1360px) {
+  .nav {
+    gap: 20px;
+  }
+
+  .nav a {
+    font-size: 12.5px;
+    letter-spacing: 0.02em;
+  }
+
+  .cta {
+    padding: 9px 14px !important;
+  }
+}
+
+@media (max-width: 1100px) {
   .nav {
     position: fixed;
     inset: 100px 0 0 0;
@@ -150,6 +183,12 @@
 
   .nav a {
     font-size: 17px;
+  }
+
+  .nav a.portal {
+    padding: 6px 0;
+    font-size: 13px;
+    border-left: 0;
   }
 
   .toggle {

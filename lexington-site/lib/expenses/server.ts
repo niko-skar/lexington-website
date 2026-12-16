@@ -1,11 +1,13 @@
 import "server-only";
 import { createHash, randomBytes } from "node:crypto";
 
+import { BUYER_MARK } from "@/lib/buyers/shared";
 import { areasWith } from "@/lib/quickbooks/books";
 import { cleanOrderLink, orderUsed } from "@/lib/orders/link";
 import { cleanAlreadyIn, orderCheckIns, orderOfPayment } from "@/lib/store/deliveriesServer";
 import { cachedBookLists } from "@/lib/quickbooks/booksCache";
 import { getBuyersClient } from "@/lib/sanity/buyersClient";
+import { billCategory, type Bill } from "@/lib/suppliers/shared";
 import { BILL_PREFIX, EXPENSE_COUNTER_ID, EXPENSE_PREFIX, EXPENSE_SETTINGS_ID, isId, newId, QBO_GONE_PREFIX, SHEET_DELETION_PREFIX } from "@/lib/site/ids";
 import { itemForPurchase } from "@/lib/store/server";
 import { cleanText, TodoError } from "@/lib/todo/server";
@@ -24,10 +26,12 @@ import {
   MAX_RECEIPTS,
   METHODS,
   money,
+  TAX_PAID,
   todayISO,
   VAT_RATE,
   type Expense,
   type ExtraCategory,
+  type TaxPaid,
 } from "./shared";
 
 // Sanity asset ids: image-<sha1>-<width>x<height>-<format>, file-<sha1>-<extension>.
@@ -40,6 +44,8 @@ export const FIELDS = `{
   "kind": coalesce(kind, "expense"),
   "forWho": coalesce(forWho, "Site"),
   amount,
+  "taxKept": taxKept,
+  "taxPaid": taxPaid{ form, month },
   "vat": coalesce(vat, false),
   "vatRate": vatRate,
   "supplier": coalesce(supplier, ""),
@@ -58,13 +64,21 @@ export const FIELDS = `{
   "driveUrl": sheet.fileUrl,
   "bank": bank{ at, account, balance, "matched": coalesce(matched, false) },
   "costClass": costClass{ id, name },
-  "payday": payday{ week, kind, lines[]{ id, name, group, amount, at, ref } },
+  "payday": payday{ week, kind, lines[]{ id, name, group, amount, tax, ssnit, employee, at, ref } },
   "steelTons": steelTons,
   "billId": billId,
   "poId": poId,
   "withId": withId,
   "moreReceipts": coalesce(moreReceipts[defined(asset)]{ "id": asset._ref, "url": asset->url, "type": asset->mimeType }, []),
   "moreLines": coalesce(moreLines[]{ material, qty, itemId, "toStore": coalesce(toStore, false), alreadyIn }, []),
+  "buyerPayment": buyerPayment{
+    buyerId,
+    key,
+    "name": *[_type == "buyerAccount" && _id == ^.buyerId][0].name,
+    "receipt": *[_type == "receipt" && buyerId == ^.buyerId && paymentKey == ^.key][0].number,
+    "emailedAt": *[_type == "receipt" && buyerId == ^.buyerId && paymentKey == ^.key][0].emailedAt,
+    "onPage": key in *[_type == "buyerAccount" && _id == ^.buyerId][0].payments[]._key
+  },
   createdAt,
   "createdBy": coalesce(createdBy, ""),
   "updatedAt": coalesce(updatedAt, sourceUpdatedAt, createdAt)
@@ -78,7 +92,8 @@ export async function listExpenses(): Promise<Expense[]> {
   );
 }
 
-async function getExpense(id: string): Promise<Expense | null> {
+/** One entry as the page shows it, or null. */
+export async function getExpense(id: string): Promise<Expense | null> {
   return getBuyersClient().fetch<Expense | null>(`*[_id == $id && _type == "siteExpense"][0] ${FIELDS}`, { id });
 }
 
@@ -158,13 +173,22 @@ function cleanReceiptId(value: unknown) {
 async function fields(me: TodoMe, body: Record<string, unknown>, receiptId: string | null, self: string | null = null) {
   const kind: "expense" | "inflow" = body.kind === "inflow" ? "inflow" : "expense";
   const inflow = kind === "inflow";
-  const forWho = pick(body.forWho ?? "Site", FOR_WHO, "Pick who it's for: Site, House, Niko or Event.");
   const amount = Math.round(cleanNumber(body.amount, inflow ? "Enter the amount received." : "Enter the amount paid.") * 100) / 100;
+  // Paying a supplier's bill (lib/suppliers): only a payment. Niko, 14 Dec 2026: "the materials should already have
+  // counted into the store room from the bill as the goods were delivered ... it's just a payment on an existing bill,
+  // not a whole new expense". What it was for, its floor and cost type are the bill's (billCategory), and it adds
+  // nothing to the store room.
+  const bill = inflow ? null : await paidBill(body.billId, amount, self);
+  const forWho = bill ? "Site" : pick(body.forWho ?? "Site", FOR_WHO, "Pick who it's for: Site, House, Niko or Event.");
   const method = pick(body.method, METHODS, inflow ? "Pick how the money came in." : "Pick how it was paid.");
-  const category = inflow ? null : pick(body.category, CATEGORIES, "Pick Material, Service or Other.");
-  // The floors, and the QuickBooks locations that aren't one ("Foundations", "Stormdrain").
-  const areas = inflow || forWho !== "Site" ? [] : areasWith(FLOORS, (await cachedBookLists().catch(() => ({ locations: [] }))).locations);
-  const floor = inflow || forWho !== "Site" ? null : pick(body.floor, areas, "Pick the floor or area.");
+  const category = inflow ? null : bill ? billCategory(bill) : pick(body.category, CATEGORIES, "Pick Material, Service or Other.");
+  // A payment of the company's own taxes (to GRA, SSNIT or the pension trustee): which return it pays. Money out only.
+  const taxPaid = inflow || bill ? null : cleanTaxPaid(body.taxPaid);
+  // The floors, and the QuickBooks locations that aren't one ("Foundations", "Stormdrain"). A tax payment isn't a cost
+  // of any floor: it has none. A bill's payment is on the bill's (a bill with none is for the whole building).
+  const onFloor = !inflow && forWho === "Site" && !taxPaid;
+  const areas = onFloor && !bill ? areasWith(FLOORS, (await cachedBookLists().catch(() => ({ locations: [] }))).locations) : [];
+  const floor = bill ? bill.floor || "Whole building" : onFloor ? pick(body.floor, areas, "Pick the floor or area.") : null;
   // VAT is in the amount; Niko, 23 Oct 2026: "if VAT is ticked then a photo is required".
   const vat = body.vat === true;
   let vatRate: number | null = null;
@@ -174,12 +198,14 @@ async function fields(me: TodoMe, body: Record<string, unknown>, receiptId: stri
     vatRate = Math.round(rate * 100) / 100;
     if (!receiptId) throw new TodoError(400, "With VAT, the receipt is a must: take a photo of it or upload it.");
   }
+  // The tax kept back (a supplier's WHT, from the switch-over): money out only, less than the amount. None on a tax payment.
+  const taxKept = inflow || taxPaid ? null : cleanKept(body.taxKept, amount);
   let material: string | null = null;
   let qty: number | null = null;
   let itemId: string | null = null;
   let toStore = false;
   let alreadyIn: string | null = null;
-  if (category === "Material") {
+  if (category === "Material" && !bill) {
     material = cleanText(body.material, MAX_MATERIAL, "material").replace(/\s+/g, " ");
     if (!material) throw new TodoError(400, "Write which material you bought.");
     qty = Math.round(cleanNumber(body.qty ?? 1, "Pick how many.") * 1000) / 1000;
@@ -197,27 +223,46 @@ async function fields(me: TodoMe, body: Record<string, unknown>, receiptId: stri
     kind,
     forWho,
     amount,
+    // A change from a page that doesn't know about the tax kept back leaves it as it was (a tax payment has none).
+    ...(self && body.taxKept === undefined && !taxPaid ? {} : { taxKept }),
+    ...(self && body.taxPaid === undefined ? {} : { taxPaid }),
     vat,
     vatRate,
-    supplier: cleanText(body.supplier, MAX_SUPPLIER, "supplier"),
-    description: cleanText(body.description, MAX_DESCRIPTION, "description"),
+    supplier: cleanText(body.supplier, MAX_SUPPLIER, "supplier") || (bill?.supplier ?? ""),
+    description: cleanText(body.description, MAX_DESCRIPTION, "description") || (bill ? `Pays ${bill.appRef ?? "a bill"}: ${bill.description}`.slice(0, MAX_DESCRIPTION).trim() : ""),
     floor,
     method,
-    category,
-    material,
-    qty,
-    itemId,
-    toStore,
+    // A bill's payment changed later keeps what it was saved as, materials and all: before 14 Dec 2026 a bill's payment
+    // said what it bought, and could put it into the store room (that stock stays as it was counted).
+    ...(bill && self ? {} : { category, material, qty, itemId, toStore }),
     // A change from a page that doesn't know about deliveries leaves the tie as it was.
-    ...(self && body.alreadyIn === undefined ? {} : { alreadyIn }),
-    // The QuickBooks class (cost type): site expenses only.
-    costClass: inflow || forWho !== "Site" ? null : cleanClass(body.costClass),
+    ...((bill && self) || (self && body.alreadyIn === undefined) ? {} : { alreadyIn }),
+    // The QuickBooks class (cost type): site expenses only (not a tax payment: it isn't a cost). A bill's payment: the bill's.
+    costClass: bill ? bill.costClass : onFloor ? cleanClass(body.costClass) : null,
     // The supplier's bill it pays (lib/suppliers): money out only.
-    billId: inflow ? null : await cleanBillId(body.billId, amount, self),
+    billId: bill?.id ?? null,
     // The purchase order it pays for (lib/orders): set when it's made from one ("Pay it now"); a change leaves it be.
     ...(!self && !inflow && body.poId ? { poId: await cleanOrderLink(body.poId) } : {}),
-    moreLines: category === "Material" ? await cleanMoreLines(me, body.moreLines, self) : [],
+    ...(bill && self ? {} : { moreLines: category === "Material" && !bill ? await cleanMoreLines(me, body.moreLines, self) : [] }),
   };
+}
+
+/** Which return a tax payment pays ({ form, month }), or null for none. */
+function cleanTaxPaid(value: unknown): TaxPaid | null {
+  if (value === null || value === undefined || value === "") return null;
+  const v = value as { form?: unknown; month?: unknown };
+  const form = TAX_PAID.find((t) => t.value === v?.form)?.value;
+  const month = typeof v?.month === "string" && /^\d{4}-(0[1-9]|1[0-2])$/.test(v.month) ? v.month : null;
+  if (!form || !month) throw new TodoError(400, "Pick which tax this paid, and its month.");
+  return { form, month };
+}
+
+/** The tax kept back from a payment: none (null), or less than what it's kept back from. */
+function cleanKept(value: unknown, amount: number): number | null {
+  if (value === null || value === undefined || value === "" || value === 0) return null;
+  const n = typeof value === "number" ? value : Number(String(value).replace(/,/g, ""));
+  if (!Number.isFinite(n) || n < 0 || n >= amount) throw new TodoError(400, "The tax kept back has to be less than the amount.");
+  return Math.round(n * 100) / 100 || null;
 }
 
 /** More materials on one entry (the first is the entry's own): each named, how many, and into the store room or not. */
@@ -256,15 +301,22 @@ function cleanMoreReceipts(value: unknown): string[] {
 }
 const moreReceiptRefs = (ids: string[]) => ids.map((id) => ({ _key: randomBytes(4).toString("hex"), ...receiptRef(id) }));
 
+/** A bill being paid: what its payment takes from it. */
+type PaidBill = Pick<Bill, "id" | "appRef" | "supplier" | "description" | "floor" | "costClass" | "poId" | "orderCategory">;
+
 /**
  * The bill a payment pays: one that's there (not deleted), or none. It can't pay more than the bill has left
  * (QuickBooks would refuse the bill payment): the rest goes in as an expense of its own, or the bill is changed first.
  */
-async function cleanBillId(value: unknown, amount: number, self: string | null): Promise<string | null> {
+async function paidBill(value: unknown, amount: number, self: string | null): Promise<PaidBill | null> {
   if (value === null || value === undefined || value === "") return null;
   if (!isId(BILL_PREFIX, value)) throw new TodoError(404, "That bill isn't there any more: pick it again.");
-  const bill = await getBuyersClient().fetch<{ amount: number; appRef: string | null; paid: number | null } | null>(
-    `*[_id == $id && _type == "supplierBill" && !coalesce(deleted, false)][0]{ amount, appRef, "paid": math::sum(*[_type == "siteExpense" && billId == $id && _id != $self && coalesce(kind, "expense") == "expense"].amount) }`,
+  const bill = await getBuyersClient().fetch<(Omit<PaidBill, "id"> & { amount: number; paid: number | null }) | null>(
+    `*[_id == $id && _type == "supplierBill" && !coalesce(deleted, false)][0]{
+      amount, appRef, "supplier": coalesce(supplier, ""), "description": coalesce(description, ""), "floor": floor, "costClass": costClass{ id, name },
+      "poId": poId, "orderCategory": *[_type == "purchaseOrder" && _id == ^.poId][0].category,
+      "paid": math::sum(*[_type == "siteExpense" && billId == $id && _id != $self && coalesce(kind, "expense") == "expense"].amount)
+    }`,
     { id: value, self: self ?? "" }
   );
   if (!bill) throw new TodoError(404, "That bill isn't there any more: pick it again.");
@@ -277,7 +329,16 @@ async function cleanBillId(value: unknown, amount: number, self: string | null):
         : `${bill.appRef ?? "That bill"} is paid off already: pick "No bill".`
     );
   }
-  return value;
+  return {
+    id: value,
+    appRef: bill.appRef ?? null,
+    supplier: bill.supplier,
+    description: bill.description,
+    floor: bill.floor ?? null,
+    costClass: bill.costClass?.id && bill.costClass.name ? { id: bill.costClass.id, name: bill.costClass.name } : null,
+    poId: bill.poId ?? null,
+    orderCategory: bill.orderCategory ?? null,
+  };
 }
 
 function cleanClass(value: unknown): { id: string; name: string } | null {
@@ -305,8 +366,11 @@ export async function createExpense(me: TodoMe, body: Record<string, unknown>, e
   const more = cleanMoreReceipts(body.moreReceiptIds);
   if (more.length && !receiptId) throw new TodoError(400, "Add the receipt first, then the other photos.");
   const data = await fields(me, body, receiptId);
-  // Paying for an order (or its bill) whose goods were checked in already: those lines are tied to the check-ins.
-  const order = data.kind === "expense" ? await orderOfPayment("poId" in data ? data.poId : null, data.billId) : null;
+  // Paying for an order whose goods were checked in already: its lines into the store room are tied to the check-ins.
+  // (A bill's payment has no lines: the bill's goods counted as they came.)
+  const moreLines = data.moreLines ?? [];
+  const intoStore = !!data.toStore || moreLines.some((l) => l.toStore);
+  const order = data.kind === "expense" && intoStore ? await orderOfPayment("poId" in data ? data.poId : null, data.billId) : null;
   if (order) {
     const checkIns = await orderCheckIns(order);
     const tie = (line: { itemId: string | null; toStore: boolean; alreadyIn?: string | null }) => {
@@ -315,9 +379,9 @@ export async function createExpense(me: TodoMe, body: Record<string, unknown>, e
       checkIns.delete(line.itemId);
       return found;
     };
-    const main = tie({ itemId: data.itemId, toStore: data.toStore, alreadyIn: "alreadyIn" in data ? data.alreadyIn : null });
+    const main = tie({ itemId: data.itemId ?? null, toStore: !!data.toStore, alreadyIn: "alreadyIn" in data ? data.alreadyIn : null });
     if (main) Object.assign(data, { alreadyIn: main });
-    for (const l of data.moreLines) l.alreadyIn = tie(l) ?? l.alreadyIn;
+    for (const l of moreLines) l.alreadyIn = tie(l) ?? l.alreadyIn;
   }
   const id = newId(EXPENSE_PREFIX);
   const now = new Date().toISOString();
@@ -393,18 +457,19 @@ export async function createWithExtras(me: TodoMe, body: Record<string, unknown>
   return { expense, extras: made };
 }
 
-/** What a new entry and its other costs come to (the bank's debit is for all of it). */
+/** What a new entry and its other costs come to, less the tax kept back (the bank's debit is for what was paid out). */
 export const totalWithExtras = (body: Record<string, unknown>): unknown => {
-  if (!Array.isArray(body.extras) || !body.extras.length) return body.amount;
   const n = (v: unknown) => Number(String(v ?? "").replace(/,/g, "")) || 0;
-  return Math.round((n(body.amount) + body.extras.reduce((sum: number, e) => sum + n((e as { amount?: unknown })?.amount), 0)) * 100) / 100;
+  if ((!Array.isArray(body.extras) || !body.extras.length) && !n(body.taxKept)) return body.amount;
+  const extras = Array.isArray(body.extras) ? body.extras : [];
+  return Math.round((n(body.amount) - n(body.taxKept) + extras.reduce((sum: number, e) => sum + n((e as { amount?: unknown })?.amount), 0)) * 100) / 100;
 };
 
 export async function updateExpense(me: TodoMe, id: string, body: Record<string, unknown>): Promise<Expense> {
   if (!isId(EXPENSE_PREFIX, id)) throw new TodoError(404, "That entry isn't there any more.");
   const client = getBuyersClient();
-  const before = await client.fetch<{ receipt?: string; more: string[] | null; ref?: string; kind?: string; payday: boolean } | null>(
-    `*[_id == $id && _type == "siteExpense"][0]{ "receipt": receipt.asset._ref, "more": moreReceipts[].asset._ref, ref, "kind": coalesce(kind, "expense"), "payday": defined(payday) }`,
+  const before = await client.fetch<{ receipt?: string; more: string[] | null; ref?: string; kind?: string; payday: boolean; amount?: number; buyer: boolean } | null>(
+    `*[_id == $id && _type == "siteExpense"][0]{ "receipt": receipt.asset._ref, "more": moreReceipts[].asset._ref, ref, "kind": coalesce(kind, "expense"), "payday": defined(payday), amount, "buyer": defined(buyerPayment) }`,
     { id }
   );
   if (!before) throw new TodoError(404, "That entry isn't there any more.");
@@ -414,6 +479,12 @@ export async function updateExpense(me: TodoMe, id: string, body: Record<string,
   const more = body.moreReceiptIds === undefined ? (before.more ?? []) : cleanMoreReceipts(body.moreReceiptIds);
   if (more.length && !receiptId) throw new TodoError(400, "Add the receipt first, then the other photos.");
   const data = await fields(me, body, receiptId, id);
+  // A buyer's payment (lib/buyers/payments.ts) stays their money, that amount, in the books as theirs.
+  if (before.buyer) {
+    const what =
+      data.kind !== "inflow" ? "make it an expense" : Math.abs(data.amount - (before.amount ?? 0)) > 0.005 ? "change the amount" : !data.supplier.includes(BUYER_MARK) ? "take “(buyer)” out of From" : "";
+    if (what) throw new TodoError(409, `${before.ref ?? "This"} is a buyer's payment: tap “Take it off” on it first, then ${what}.`);
+  }
   // Switched between expense and money in: it takes a number from the other series.
   const ref = before.ref && before.kind === data.kind ? before.ref : await nextRef(data.kind);
   const set = { ...data, ref, updatedAt: new Date().toISOString(), updatedBy: me.name, ...(receiptId ? { receipt: receiptRef(receiptId) } : {}) };
@@ -438,6 +509,9 @@ export async function updateExpense(me: TodoMe, id: string, body: Record<string,
 export async function deleteExpense(id: string, { payday = false } = {}): Promise<void> {
   if (!isId(EXPENSE_PREFIX, id)) throw new TodoError(404, "That entry isn't there any more.");
   if (!payday && (await getBuyersClient().fetch<boolean>(`defined(*[_id == $id][0].payday)`, { id }))) throw new TodoError(409, FROM_PAYDAY);
+  // A buyer's payment: their receipt and their page show it, so it's untied first (lib/buyers/payments.ts).
+  const tied = await getBuyersClient().fetch<{ ref: string } | null>(`*[_id == $id && defined(buyerPayment)][0]{ "ref": coalesce(ref, "") }`, { id });
+  if (tied) throw new TodoError(409, `${tied.ref || "This"} is a buyer's payment: tap “Take it off” on it first, then delete it.`);
   const client = getBuyersClient();
   const before = await client.fetch<{
     receipt?: string;
@@ -520,7 +594,9 @@ export interface PaydayEntryData {
   costClass: { id: string; name: string } | null;
   /** The QuickBooks location chosen in Payday (its name), or "Whole building" when none was. */
   floor: string;
-  payday: { week: string; kind: "workers" | "machines"; lines: Array<{ id: string; name: string; group: string; amount: number; at: string; ref: string | null }> };
+  /** The workers' tax and SSNIT kept back (from the switch-over), or null. */
+  taxKept: number | null;
+  payday: { week: string; kind: "workers" | "machines" | "charges"; lines: Array<{ id: string; name: string; group: string; amount: number; tax?: number; ssnit?: number; employee?: boolean; at: string; ref: string | null }> };
 }
 
 /**
@@ -542,6 +618,7 @@ export async function savePaydayEntry(id: string, data: PaydayEntryData | null):
     kind: "expense",
     forWho: "Site",
     amount: data.amount,
+    taxKept: data.taxKept,
     vat: false,
     vatRate: null,
     supplier: data.supplier,

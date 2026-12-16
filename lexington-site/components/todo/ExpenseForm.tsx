@@ -16,22 +16,45 @@ import {
   MAX_RECEIPTS,
   MAX_SUPPLIER,
   METHODS,
+  isSsnit,
+  isTaxOffice,
   money,
+  TAX_PAID,
   todayISO,
   VAT_RATE,
   vatParts,
   type Expense,
   type ExtraCategory,
   type ForWho,
+  type TaxPaidForm,
 } from "@/lib/expenses/shared";
 import type { ReceiptReading } from "@/lib/expenses/readReceipt";
+import {
+  beforeWht,
+  isWages,
+  monthName,
+  nextMonth,
+  prevMonth,
+  supplierKey as taxKeyOf,
+  switchDay,
+  WHT_THRESHOLD,
+  WHT_KINDS,
+  WHT_WORDS,
+  whtFor,
+  whtPaymentOf,
+  type SupplierTax,
+  type WhtPayment,
+  type WhtType,
+} from "@/lib/filings/shared";
 import { areasWith, guessClass, type BookLists, type BookNamed } from "@/lib/quickbooks/books";
 import { WAGES_FROM_WEEK } from "@/lib/rollcall/payday";
 import { arrivalsFor, mustAsk, qtyWords, type OpenArrival } from "@/lib/store/deliveries";
 import { MAX_UNIT, qtyUnit, UNITS, type StoreItem } from "@/lib/store/shared";
 import { photoAt } from "@/lib/todo/shared";
 import { supplierKey, type OpenBill } from "@/lib/suppliers/shared";
+import { BUYER_MARK } from "@/lib/buyers/shared";
 import { errorText, send } from "./api";
+import { BuyerLinkBox, type BuyerToast } from "./BuyerMoney";
 import { QtyPicker } from "./QtyPicker";
 import { forgetReceipt, isPdf, uploadReceipt } from "./receipt";
 import dl from "./Deliveries.module.css";
@@ -456,6 +479,11 @@ export function ExpenseForm({
   bills,
   vendors,
   arrivals = [],
+  tax = null,
+  onTax,
+  buyersOk = false,
+  onFromBuyer,
+  onBuyerChanged,
 }: {
   /** The entry being changed; null for a new one. */
   editing: Expense | null;
@@ -469,6 +497,10 @@ export function ExpenseForm({
   vendors?: string[];
   /** Goods checked in at the store and not paid for yet ("Already in the store?", lib/store/deliveries.ts). */
   arrivals?: OpenArrival[];
+  /** The switch-over and each supplier's tax kind and TIN (Tax & filings), for "Tax to keep back"; null until they've come. */
+  tax?: SupplierTax | null;
+  /** A supplier's tax kind or TIN changed here: as they are now. */
+  onTax?: (tax: SupplierTax) => void;
   expenses: Expense[];
   items: StoreItem[];
   /** Saved, with the other costs that went in with it as entries of their own. */
@@ -479,6 +511,12 @@ export function ExpenseForm({
   onOpenReceipt: (x: Expense) => void;
   /** Straight after a save: ready for the next amount, as on the old page. */
   focusAmount?: boolean;
+  /** The login can open Buyers: a money in can be made a buyer's payment (BuyerMoney.tsx). */
+  buyersOk?: boolean;
+  /** "From a buyer?" on a money in: the sheet that picks the buyer and the payment. */
+  onFromBuyer?: (x: Expense) => void;
+  /** The money in stopped being a buyer's payment ("Take it off"): as the expenses show it now. */
+  onBuyerChanged?: (expense: Expense | null, toast: BuyerToast) => void;
 }) {
   const x = editing;
   const p = x ? null : (prefill ?? null);
@@ -487,7 +525,8 @@ export function ExpenseForm({
   const [date, setDate] = useState(() => x?.date ?? p?.date ?? todayISO());
   const [dateTouched, setDateTouched] = useState(!!x || !!p);
   const [dateOpen, setDateOpen] = useState(false);
-  const [amount, setAmount] = useState(x ? (x.amount || 0).toFixed(2) : p ? p.amount.toFixed(2) : "");
+  // Started for the user with no amount ("Pay part" on a bill): left empty to type.
+  const [amount, setAmount] = useState(x ? (x.amount || 0).toFixed(2) : p && p.amount > 0 ? p.amount.toFixed(2) : "");
   const [vat, setVat] = useState(x?.vat ?? false);
   const [vatRate, setVatRate] = useState(String(x?.vatRate ?? VAT_RATE));
   // Paying a purchase order: what it was for, its materials, floor and cost type as the order had them.
@@ -509,6 +548,16 @@ export function ExpenseForm({
   // The QuickBooks class: suggested from what it is until one is picked by hand.
   const [classPick, setClassPick] = useState<string | null>(x?.costClass?.id ?? p?.costClass?.id ?? null);
   const [classTouched, setClassTouched] = useState(!!x?.costClass || !!p?.costClass);
+  // A supplier's tax from the switch-over: kept back from the payment (the usual) or paid in full (the company owes it).
+  const [keepWht, setKeepWht] = useState(x ? !!x.taxKept : true);
+  // Changing the supplier's tax kind or TIN, and the TIN the receipt showed.
+  const [taxEdit, setTaxEdit] = useState<{ type: WhtType | ""; tin: string; place: string } | null>(null);
+  const [taxSaving, setTaxSaving] = useState(false);
+  const [readTin, setReadTin] = useState<string | null>(null);
+  // A payment to GRA, SSNIT or the pension trustee: which return it paid (undefined: not tapped yet), and its month
+  // (null: the month before the payment's).
+  const [taxPaidPick, setTaxPaidPick] = useState<TaxPaidForm | null | undefined>(x ? (x.taxPaid?.form ?? null) : undefined);
+  const [taxMonth, setTaxMonth] = useState<string | null>(x?.taxPaid?.month ?? null);
   // Paying a supplier's bill: the bill's photo is the receipt from the start (it stays the bill's too).
   const [kept, setKept] = useState<Receipt | null>(x?.receiptId && x.receiptUrl ? { id: x.receiptId, url: x.receiptUrl, type: x.receiptType ?? "image/jpeg" } : (p?.receipt ?? null));
   const more = useMorePhotos(x?.moreReceipts ?? []);
@@ -603,6 +652,7 @@ export function ExpenseForm({
       }
     }
     const seen = [r.invoiceNumber ? `receipt no. ${r.invoiceNumber}` : "", r.supplierTin ? `supplier TIN ${r.supplierTin}` : ""].filter(Boolean).join(", ");
+    if (r.supplierTin) setReadTin(r.supplierTin);
     setReading({
       state: "done",
       note: [
@@ -641,10 +691,30 @@ export function ExpenseForm({
   };
 
   const inflow = kind === "inflow";
-  const isMaterial = !inflow && category === "Material";
+  // This supplier's bills still to pay (and the one this already pays).
+  const supplierBills = useMemo(
+    () => (inflow || !supplier.trim() ? [] : (bills ?? []).filter((b) => supplierKey(b.supplier) === supplierKey(supplier))),
+    [bills, supplier, inflow]
+  );
+  const billKept = !!billId && (supplierBills.some((b) => b.id === billId) || billId === x?.billId);
+  const payingBill = !x && billKept ? (supplierBills.find((b) => b.id === billId) ?? null) : null;
+  // Paying a supplier's bill (a new payment, or one being changed): only a payment. Niko, 14 Dec 2026: "the materials
+  // should already have counted into the store room from the bill as the goods were delivered ... it's just a payment
+  // on an existing bill, not a whole new expense". What it was for, its floor and cost type are the bill's
+  // (lib/expenses/server.ts), and the store room doesn't change: the form asks how much, when, how it was paid, the VAT
+  // (its receipt may carry it) and the receipt.
+  const billPay = !inflow && billKept;
+  const billInfo: OpenBill | null = billPay ? (payingBill ?? (bills ?? []).find((b) => b.id === billId) ?? null) : null;
+  const isMaterial = !inflow && !billPay && category === "Material";
   const match = useMemo(() => (material.trim() ? items.find((i) => key(i.name) === key(material)) : undefined), [items, material]);
   const toStore = isMaterial && (toStoreChoice ?? (forWho === "Site" && (match ? match.stocked : true)));
-  const showFloors = !inflow && forWho === "Site";
+  // A payment of the company's own taxes: which return it paid, so the books take it off what the company owes and it
+  // isn't counted as a building cost (lib/quickbooks/feed.ts), so no floor or cost type. SSNIT's are always SSNIT's;
+  // GRA's can be any return.
+  const taxOffice = !inflow && !billPay && forWho === "Site" && (isTaxOffice(supplier) || !!x?.taxPaid);
+  const paysTax: TaxPaidForm | null = taxOffice ? (taxPaidPick === undefined ? (isSsnit(supplier) ? "ssnit" : null) : taxPaidPick) : null;
+  const taxMonthNow = taxMonth ?? prevMonth(date.slice(0, 7));
+  const showFloors = !inflow && !billPay && forWho === "Site" && !paysTax;
   // The floors, with the books' locations that aren't one ("Foundations", "Stormdrain").
   const areas = useMemo(() => areasWith(FLOORS, books?.locations ?? []), [books]);
   const classes = useMemo(() => books?.classes ?? [], [books]);
@@ -664,7 +734,7 @@ export function ExpenseForm({
   const keptClass: BookNamed | null = x?.costClass && x.costClass.id === classPick ? x.costClass : null;
   const chosenClass: BookNamed | null = classTouched ? (classes.find((c) => c.id === classPick) ?? keptClass) : guessed;
   // Typing the week's wages by hand, now that Payday puts them in by itself.
-  const looksLikeWages = !x && !inflow && forWho === "Site" && date >= WAGES_FROM_WEEK && /payroll|\bwages?\b|labou?r for the week|all labou?r/i.test(`${supplier} ${description}`);
+  const looksLikeWages = !x && !inflow && !billPay && forWho === "Site" && date >= WAGES_FROM_WEEK && /payroll|\bwages?\b|labou?r for the week|all labou?r/i.test(`${supplier} ${description}`);
 
   const parsedAmount = () => {
     const n = parseFloat(amount.replace(/[^0-9.,]/g, "").replace(/,/g, ""));
@@ -673,13 +743,59 @@ export function ExpenseForm({
   // With other costs, the amount is all that was paid: this entry's part is what they leave.
   const extrasTotal = Math.round(extras.reduce((n, l) => n + (toAmount(l.amount) || 0), 0) * 100) / 100;
   const ownAmount = () => Math.round((parsedAmount() - extrasTotal) * 100) / 100;
-  const extraGuess = (l: ExtraDraft) => (showClass ? guessClass({ category: l.category, material: null, description: l.description, supplier }, classes, classHistory) : null);
+  // The other costs' cost types: a bill's payment hides its own (the bill's), not theirs.
+  const extraClassesOn = (showFloors || billPay) && classes.length > 0;
+  const extraGuess = (l: ExtraDraft) => (extraClassesOn ? guessClass({ category: l.category, material: null, description: l.description, supplier }, classes, classHistory) : null);
   const extraClass = (l: ExtraDraft): BookNamed | null => (l.classTouched ? (classes.find((c) => c.id === l.classPick) ?? null) : extraGuess(l));
   const addExtra = (amountText = "") => {
     setExtras((list) => [...list, { key: ++nextExtra.current, description: "", amount: amountText, category: "Service", classPick: null, classTouched: false }]);
   };
   const rate = Number(vatRate);
   const vatPreview = vat && parsedAmount() > 0 && rate > 0 ? vatParts(parsedAmount(), rate) : null;
+
+  // The supplier's tax to keep back (from the switch-over, Niko 3 Dec 2026): the company's payments to a supplier over
+  // GH₵2,000 in the year carry withholding tax (goods 3%, building work 5%, services 7.5%), kept back from what they're
+  // paid and paid to GRA by the 15th. lib/filings/shared.ts whtFor is the rule; the WHT return uses the same.
+  const whtOthers = useMemo(() => (tax?.payFrom ? expenses.map(whtPaymentOf).filter((e): e is WhtPayment => !!e) : []), [expenses, tax]);
+  const whtSelf: WhtPayment | null =
+    tax?.payFrom && !inflow && supplier.trim() && !paysTax
+      ? {
+          id: x?.id ?? "new",
+          ref: x?.ref ?? null,
+          date,
+          forWho: billPay ? "Site" : forWho,
+          amount: extras.length ? ownAmount() : parsedAmount(),
+          supplier,
+          description,
+          // A bill's payment: what the bill is for, and its cost type.
+          category: billPay ? (billInfo?.category ?? x?.category ?? category) : category,
+          costClass: billPay ? (billInfo?.costClass?.name ?? x?.costClass?.name ?? null) : (chosenClass?.name ?? x?.costClass?.name ?? null),
+          wages: !!x?.payday || isWages({ wages: null, machines: false, supplier, description }),
+        }
+      : null;
+  const wht = whtSelf && whtSelf.amount > 0 && tax ? whtFor(whtSelf, whtOthers, tax) : null;
+  const taxKey = taxKeyOf(supplier);
+  const supplierSet = tax?.suppliers[taxKey] ?? null;
+  // Made from the bank's debit: that's what was paid out. With the tax kept back, the price was more.
+  const bankPaid = p?.debitId && !extras.length ? p.amount : null;
+  const grossUp = wht && bankPaid && Math.abs(parsedAmount() - bankPaid) < 0.005 ? beforeWht(bankPaid, wht.rate) : null;
+  // The company pays from its bank or MoMo from the switch-over: cash leaves no record for GRA.
+  const cashAfterSwitch = !inflow && method === "Cash" && (forWho === "Site" || forWho === "Event") && !!tax?.payFrom && date >= (switchDay(tax) ?? "9999");
+
+  const saveSupplierTax = async () => {
+    if (!taxEdit) return;
+    setTaxSaving(true);
+    setError("");
+    try {
+      const got = await send<{ tax: SupplierTax }>("/api/expenses/supplier-tax", "POST", { supplier: supplier.trim(), type: taxEdit.type || null, tin: taxEdit.tin.trim(), place: taxEdit.place.trim() });
+      onTax?.(got.tax);
+      setTaxEdit(null);
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setTaxSaving(false);
+    }
+  };
   const hasReceipt = !!receipt.slot || !!kept;
 
   // New money in with the same day and amount as one already in (often the bank's text added it):
@@ -709,15 +825,10 @@ export function ExpenseForm({
     const seen = new Set(suppliers.map((s) => s.toLowerCase()));
     return [...suppliers, ...(vendors ?? []).filter((v) => !seen.has(v.toLowerCase()))];
   }, [suppliers, vendors, inflow]);
-  // This supplier's bills still to pay (and the one this already pays).
-  const supplierBills = useMemo(
-    () => (inflow || !supplier.trim() ? [] : (bills ?? []).filter((b) => supplierKey(b.supplier) === supplierKey(supplier))),
-    [bills, supplier, inflow]
-  );
-  const billKept = !!billId && (supplierBills.some((b) => b.id === billId) || billId === x?.billId);
   // Paying a bill more than it's owed (the transport on top): the rest can be its own cost.
-  const payingBill = !x && billKept ? (supplierBills.find((b) => b.id === billId) ?? null) : null;
   const overBill = payingBill && parsedAmount() > 0 ? Math.round((ownAmount() - payingBill.left) * 100) / 100 : 0;
+  // Paying less than the bill has left (a part payment, 12 Dec 2026): the rest stays on it.
+  const underBill = payingBill && ownAmount() > 0 ? Math.round((payingBill.left - ownAmount()) * 100) / 100 : 0;
   const materials = useMemo(() => {
     const stats = new Map<string, { name: string; count: number; lastAt: string }>();
     for (const e of expenses) {
@@ -751,7 +862,7 @@ export function ExpenseForm({
     }
     if (vat && !(rate > 0 && rate <= 50)) return setError("Type the VAT rate in percent, e.g. 20.");
     if (showFloors && !floor) return setError("Pick the floor or area.");
-    if (!inflow && !category) return setError("Pick Material, Service or Other.");
+    if (!inflow && !billPay && !category) return setError("Pick Material, Service or Other.");
     if (isMaterial && !material.trim()) return setError("Write which material you bought.");
     if (isMaterial && lines.some((l) => !l.material.trim())) return setError("Write which material each line is, or take the empty line off.");
     if (toStore && !answeredMain && mustAsk(match?.id ?? null, qty, arrivals)) return setError(`Already in the store? ${material.trim()} was checked in at the store: tap Yes or No.`);
@@ -792,15 +903,21 @@ export function ExpenseForm({
       const body = {
         date,
         kind,
-        forWho,
+        // A bill's payment is the site's, on the bill's floor (the server takes them from the bill; its other costs
+        // go on the same floor).
+        forWho: billPay ? "Site" : forWho,
         amount: extras.length ? ownAmount() : value,
+        // The supplier's tax kept back (from the switch-over); without the settings here, an entry keeps what it had.
+        ...(tax ? { taxKept: wht && keepWht ? wht.tax : null } : {}),
+        // Which return a tax payment paid (cleared when it's no longer one).
+        ...(taxOffice ? { taxPaid: paysTax ? { form: paysTax, month: taxMonthNow } : null } : x?.taxPaid ? { taxPaid: null } : {}),
         vat,
         vatRate: vat ? rate : null,
         supplier: supplier.trim(),
         description: description.trim(),
-        floor: showFloors ? floor : null,
+        floor: billPay ? billInfo?.floor || "Whole building" : showFloors ? floor : null,
         method,
-        category: inflow ? null : category,
+        category: inflow ? null : billPay ? (billInfo?.category ?? null) : category,
         material: isMaterial ? material.trim() : null,
         qty: isMaterial ? qty : null,
         toStore,
@@ -816,7 +933,7 @@ export function ExpenseForm({
             })
           : [],
         // The QuickBooks class (site expenses); without the lists here, an entry keeps the one it had.
-        costClass: showFloors ? (showClass ? (chosenClass ? { id: chosenClass.id, name: chosenClass.name } : null) : (x?.costClass ?? null)) : null,
+        costClass: billPay ? (billInfo?.costClass ?? null) : showFloors ? (showClass ? (chosenClass ? { id: chosenClass.id, name: chosenClass.name } : null) : (x?.costClass ?? null)) : null,
         // Made from a bank debit: that debit is done once this is saved.
         ...(p?.debitId ? { bankDebitId: p.debitId } : {}),
         // The supplier's bill it pays (money out only).
@@ -827,7 +944,7 @@ export function ExpenseForm({
         ...(!x && !inflow && extras.length
           ? {
               extras: extras.map((l) => {
-                const c = showFloors && showClass ? extraClass(l) : null;
+                const c = extraClassesOn ? extraClass(l) : null;
                 return { description: l.description.trim(), amount: toAmount(l.amount), category: l.category, costClass: c ? { id: c.id, name: c.name } : null };
               }),
             }
@@ -909,7 +1026,7 @@ export function ExpenseForm({
     return (
       <div id="exp-form" className={`${site.card} ${site.cardEditing}`}>
         <h2 className={site.formTitle}>
-          {x.ref ?? ""} · {paid.kind === "machines" ? "steel machines" : "wages"} from Payday
+          {x.ref ?? ""} · {paid.kind === "machines" ? "steel machines" : paid.kind === "charges" ? "MoMo charges" : "wages"} from Payday
         </h2>
         <p className={site.storeNote}>
           {x.description} · {money(x.amount)} by {x.method}. It follows Payday: change or take back a payment there and this changes too (and QuickBooks with it).
@@ -956,20 +1073,22 @@ export function ExpenseForm({
             Money in
           </button>
         </div>
-        <div className={site.chipsEven} role="group" aria-label="Who it's for">
-          {FOR_WHO.map((f) => (
-            <button key={f} type="button" className={forWho === f ? styles.chipOn : styles.chip} aria-pressed={forWho === f} onClick={() => setForWho(f)}>
-              {f}
-            </button>
-          ))}
-        </div>
+        {!billPay && (
+          <div className={site.chipsEven} role="group" aria-label="Who it's for">
+            {FOR_WHO.map((f) => (
+              <button key={f} type="button" className={forWho === f ? styles.chipOn : styles.chip} aria-pressed={forWho === f} onClick={() => setForWho(f)}>
+                {f}
+              </button>
+            ))}
+          </div>
+        )}
 
         {p && (
           <p className={site.storeNote} role="status">
             {p.note}
           </p>
         )}
-        {!x && !receipt.slot && !kept && (
+        {!x && !billPay && !receipt.slot && !kept && (
           <div className={site.receiptFirst}>
             <span>Have the receipt? Start with it: the app reads it and fills in the rest.</span>
             <div className={styles.slotButtons}>
@@ -991,14 +1110,17 @@ export function ExpenseForm({
           <p className={site.storeNote}>
             {x.bank.matched ? "Confirmed by your bank's text" : "Added by your bank's text"} of {niceDate(x.bank.at.slice(0, 10))}
             {x.bank.at.length > 10 ? `, ${x.bank.at.slice(11)}` : ""} (account ending {x.bank.account.replace(/^.*x/, "")}).
-            {x.bank.matched ? "" : " Not from Leo? Change who it's from below, or delete it."}
+            {x.bank.matched || x.buyerPayment || x.supplier.includes(BUYER_MARK) ? "" : " Not from Leo? Change who it's from below, or delete it."}
           </p>
+        )}
+        {x && x.kind === "inflow" && inflow && (
+          <BuyerLinkBox x={x} canEdit={buyersOk && !!onFromBuyer} onOpen={() => onFromBuyer?.(x)} onChanged={(expense, toast) => onBuyerChanged?.(expense, toast)} />
         )}
 
         <div className={site.formHead}>
           <h2 className={site.formTitle}>
             {x ? `Edit ${x.ref ?? ""} ` : "New "}
-            {inflow ? "money in" : "expense"}
+            {inflow ? "money in" : billPay ? "bill payment" : "expense"}
           </h2>
           <div className={site.dateBar}>
             <span>{niceDate(date)}</span>
@@ -1030,6 +1152,11 @@ export function ExpenseForm({
           <span>GH₵</span>
           <input id="exp-amount" ref={amountRef} type="text" inputMode="decimal" enterKeyHint="next" placeholder="0.00" value={amount} onChange={(e) => setAmount(e.target.value)} />
         </div>
+        {payingBill && underBill > 0.004 && (
+          <p className={site.storeNote} role="status">
+            Part payment: <b>{money(underBill)}</b> stays on {payingBill.appRef ?? "the bill"} to pay later.
+          </p>
+        )}
         {twins.length > 0 && (
           <p className={site.receiptNeeded} role="status">
             Already in for this day:{" "}
@@ -1062,7 +1189,7 @@ export function ExpenseForm({
           </>
         )}
 
-        {!inflow && (
+        {!inflow && !billPay && (
           <>
             <span className={styles.label}>What for</span>
             <div className={site.chipsEven} role="group" aria-label="What for">
@@ -1174,7 +1301,7 @@ export function ExpenseForm({
                 key={l.key}
                 n={i + 1}
                 line={l}
-                classes={showFloors && showClass ? classes : null}
+                classes={extraClassesOn ? classes : null}
                 guessed={extraGuess(l)}
                 onChange={(next) => setExtras((list) => list.map((e) => (e.key === l.key ? next : e)))}
                 onRemove={() => setExtras((list) => list.filter((e) => e.key !== l.key))}
@@ -1193,7 +1320,7 @@ export function ExpenseForm({
                 )}
               </p>
             )}
-            {extras.length < MAX_EXTRAS && (
+            {extras.length < MAX_EXTRAS && !billPay && (
               <button type="button" className={site.addLine} onClick={() => addExtra()}>
                 + Transport or another cost
               </button>
@@ -1201,42 +1328,45 @@ export function ExpenseForm({
           </>
         )}
 
-        <div className={site.row2}>
-          <div className={site.field}>
-            <label className={styles.label} htmlFor="exp-supplier">
-              {inflow ? "From" : "Supplier"}
-            </label>
-            <input
-              id="exp-supplier"
-              className={styles.input}
-              list="exp-supplier-list"
-              value={supplier}
-              onChange={(e) => setSupplier(e.target.value)}
-              maxLength={MAX_SUPPLIER}
-              autoCapitalize="words"
-              placeholder={inflow ? "e.g. tenant, buyer, bank" : "e.g. block factory"}
-            />
-            <datalist id="exp-supplier-list">
-              {supplierOptions.map((s) => (
-                <option key={s} value={s} />
-              ))}
-            </datalist>
+        {/* A bill's payment: the supplier and what it pays are the bill's. */}
+        {!billPay && (
+          <div className={site.row2}>
+            <div className={site.field}>
+              <label className={styles.label} htmlFor="exp-supplier">
+                {inflow ? "From" : "Supplier"}
+              </label>
+              <input
+                id="exp-supplier"
+                className={styles.input}
+                list="exp-supplier-list"
+                value={supplier}
+                onChange={(e) => setSupplier(e.target.value)}
+                maxLength={MAX_SUPPLIER}
+                autoCapitalize="words"
+                placeholder={inflow ? "e.g. tenant, buyer, bank" : "e.g. block factory"}
+              />
+              <datalist id="exp-supplier-list">
+                {supplierOptions.map((s) => (
+                  <option key={s} value={s} />
+                ))}
+              </datalist>
+            </div>
+            <div className={site.field}>
+              <label className={styles.label} htmlFor="exp-desc">
+                Description
+              </label>
+              <input
+                id="exp-desc"
+                className={styles.input}
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                maxLength={MAX_DESCRIPTION}
+                autoCapitalize="sentences"
+                placeholder={inflow ? "e.g. deposit for flat 2B" : "e.g. 40 bags cement"}
+              />
+            </div>
           </div>
-          <div className={site.field}>
-            <label className={styles.label} htmlFor="exp-desc">
-              Description
-            </label>
-            <input
-              id="exp-desc"
-              className={styles.input}
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              maxLength={MAX_DESCRIPTION}
-              autoCapitalize="sentences"
-              placeholder={inflow ? "e.g. deposit for flat 2B" : "e.g. 40 bags cement"}
-            />
-          </div>
-        </div>
+        )}
         {!inflow && (supplierBills.length > 0 || billKept) && (
           <>
             <span className={styles.label}>Pays a bill?</span>
@@ -1273,15 +1403,59 @@ export function ExpenseForm({
                 </button>
               </p>
             )}
+            {billPay && (
+              <p className={site.storeNote}>
+                To {supplier.trim() || billInfo?.supplier || "the supplier"}. Only a payment: what it was for, the floor and the cost type stay as the bill has them, and the
+                store room doesn&rsquo;t change.
+              </p>
+            )}
           </>
         )}
-        {suppliers.length > 0 && (
+        {!billPay && suppliers.length > 0 && (
           <div className={styles.chips} aria-label="Recent suppliers">
             {suppliers.slice(0, 5).map((s) => (
               <button key={s} type="button" className={site.smallChip} onClick={() => setSupplier(s)}>
                 {s}
               </button>
             ))}
+          </div>
+        )}
+
+        {/* Right under the name, above the floors: the answer decides whether there's a floor to pick at all. */}
+        {taxOffice && (
+          <div className={site.taxBox} role="group" aria-label="Which tax it paid">
+            <span className={styles.label}>Which tax it paid</span>
+            <div className={styles.chips}>
+              {TAX_PAID.map((t) => (
+                <button
+                  key={t.value}
+                  type="button"
+                  className={paysTax === t.value ? styles.chipOn : styles.chip}
+                  aria-pressed={paysTax === t.value}
+                  onClick={() => setTaxPaidPick(paysTax === t.value ? null : t.value)}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
+            {paysTax ? (
+              <>
+                <p className={site.taxLine}>
+                  For the <b>{monthName(taxMonthNow)}</b> return.
+                </p>
+                <div className={site.taxLinks}>
+                  <button type="button" className={styles.linkButton} onClick={() => setTaxMonth(prevMonth(taxMonthNow))}>
+                    A month earlier
+                  </button>
+                  <button type="button" className={styles.linkButton} onClick={() => setTaxMonth(nextMonth(taxMonthNow))}>
+                    A month later
+                  </button>
+                </div>
+                <p className={site.taxLine}>It pays what the company owes, so it isn&rsquo;t counted as a cost of the building.</p>
+              </>
+            ) : (
+              <p className={site.taxLine}>Tap the tax this paid. Not a tax return (stamp duty or a permit, say)? Leave it: it counts as a cost.</p>
+            )}
           </div>
         )}
 
@@ -1323,6 +1497,90 @@ export function ExpenseForm({
           </p>
         )}
 
+        {wht && whtSelf && (
+          <div className={site.taxBox} role="group" aria-label="Tax to keep back">
+            <span className={styles.label}>Tax to keep back</span>
+            <p className={site.taxLine}>
+              {WHT_WORDS[wht.type]} withholding tax: keep back <b>{money(wht.tax)}</b> and pay {supplier.trim()} <b>{money(Math.round((parsedAmount() - wht.tax) * 100) / 100)}</b>.
+              {wht.yearBefore <= WHT_THRESHOLD ? ` This payment takes them over ${money(WHT_THRESHOLD)} this year.` : ""}
+            </p>
+            <div className={styles.chips}>
+              <button type="button" className={keepWht ? styles.chipOn : styles.chip} aria-pressed={keepWht} onClick={() => setKeepWht(true)}>
+                Kept back
+              </button>
+              <button type="button" className={!keepWht ? styles.chipOn : styles.chip} aria-pressed={!keepWht} onClick={() => setKeepWht(false)}>
+                Paid in full
+              </button>
+            </div>
+            {!keepWht && (
+              <p className={site.receiptNeeded}>The company still owes GRA the {money(wht.tax)}: it goes on the month&rsquo;s WHT return, paid from the company&rsquo;s own money.</p>
+            )}
+            {grossUp && bankPaid && (
+              <>
+                <p className={site.taxLine}>
+                  The bank paid {money(bankPaid)}. If that was after keeping the tax back, the price was {money(grossUp)}.
+                </p>
+                <div className={site.taxLinks}>
+                  <button
+                    type="button"
+                    className={styles.linkButton}
+                    onClick={() => {
+                      setAmount(grossUp.toFixed(2));
+                      setKeepWht(true);
+                    }}
+                  >
+                    Make it {money(grossUp)}
+                  </button>
+                </div>
+              </>
+            )}
+            {taxEdit ? (
+              <div className={site.taxEdit}>
+                <label className={styles.label} htmlFor="exp-wht-kind">
+                  What {supplier.trim()} is paid for
+                </label>
+                <select id="exp-wht-kind" className={styles.input} value={taxEdit.type} onChange={(e) => setTaxEdit({ ...taxEdit, type: e.target.value as WhtType | "" })} disabled={taxSaving}>
+                  <option value="">Guess from each expense</option>
+                  {WHT_KINDS.map((t) => (
+                    <option key={t} value={t}>
+                      {WHT_WORDS[t]}
+                    </option>
+                  ))}
+                </select>
+                <label className={styles.label} htmlFor="exp-wht-tin">
+                  Their TIN (on their invoice), or a person&rsquo;s Ghana Card number
+                </label>
+                <input id="exp-wht-tin" className={styles.input} value={taxEdit.tin} onChange={(e) => setTaxEdit({ ...taxEdit, tin: e.target.value.toUpperCase() })} maxLength={20} placeholder="e.g. C0001234567" disabled={taxSaving} />
+                <label className={styles.label} htmlFor="exp-wht-place">
+                  Where their business is (GRA&rsquo;s return asks)
+                </label>
+                <input id="exp-wht-place" className={styles.input} value={taxEdit.place} onChange={(e) => setTaxEdit({ ...taxEdit, place: e.target.value })} maxLength={80} placeholder="e.g. Spintex, Accra" disabled={taxSaving} />
+                <div className={styles.chips}>
+                  <button type="button" className={styles.chipOn} onClick={() => void saveSupplierTax()} disabled={taxSaving}>
+                    {taxSaving ? "Saving…" : "Save for this supplier"}
+                  </button>
+                  <button type="button" className={styles.chip} onClick={() => setTaxEdit(null)} disabled={taxSaving}>
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <>
+                <p className={site.taxLine}>
+                  {supplierSet?.tin ? `TIN ${supplierSet.tin}.` : "No TIN for them yet: GRA's return needs it."}
+                  {supplierSet?.place ? ` ${supplierSet.place}.` : " Where their business is: GRA's return asks."}
+                  {!supplierSet?.type && " The kind is a guess: change it with the button below if it's wrong."}
+                </p>
+                <div className={site.taxLinks}>
+                  <button type="button" className={styles.linkButton} onClick={() => setTaxEdit({ type: supplierSet?.type ?? "", tin: supplierSet?.tin ?? readTin ?? "", place: supplierSet?.place ?? "" })}>
+                    {supplierSet?.tin && supplierSet?.place ? "Change" : readTin && !supplierSet?.tin ? `Save ${readTin} from the receipt` : supplierSet?.tin ? "Add where they are" : "Add their TIN"}
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        )}
+
         <span className={styles.label}>{inflow ? "Received by" : "Paid by"}</span>
         <div className={site.chipsTwo} role="group" aria-label={inflow ? "Received by" : "Paid by"}>
           {METHODS.map((m) => (
@@ -1331,6 +1589,7 @@ export function ExpenseForm({
             </button>
           ))}
         </div>
+        {cashAfterSwitch && <p className={site.receiptNeeded}>From the switch-over the company pays from its bank or MoMo, not cash: cash leaves no record for GRA.</p>}
 
         <span className={styles.label}>{vat ? "Receipt (needed for VAT)" : "Receipt"}</span>
         {receipt.slot ? (
@@ -1425,7 +1684,7 @@ export function ExpenseForm({
           </p>
         )}
         <button type="submit" className={inflow ? site.saveIn : site.save} disabled={saving}>
-          {saving ? (receipt.slot?.state === "uploading" ? "Uploading the receipt…" : "Saving…") : x ? "Save changes" : inflow ? "Save money in" : "Save expense"}
+          {saving ? (receipt.slot?.state === "uploading" ? "Uploading the receipt…" : "Saving…") : x ? "Save changes" : inflow ? "Save money in" : billPay ? "Save payment" : "Save expense"}
         </button>
         {x && (
           <div className={site.editButtons}>

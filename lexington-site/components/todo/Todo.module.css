@@ -269,6 +269,54 @@
   }
 }
 
+/* The to-do lists (23 Nov 2026): Site, House and My to-do side by side under the title, like Finance's tabs, the
+   one showing filled in. ".listSwitch" in front: stronger than the app's "buttons use the page's font" rule. */
+.listSwitch {
+  display: flex;
+  gap: 6px;
+  max-width: var(--x-page);
+  margin: 10px auto 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+.listSwitch::-webkit-scrollbar {
+  display: none;
+}
+.listSwitch .listPick,
+.listSwitch .listPickOn {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  min-height: 40px;
+  padding: 0 14px;
+  border: 1px solid var(--x-line);
+  border-radius: 99px;
+  background: var(--x-surface);
+  color: var(--x-muted);
+  font-family: var(--x-display);
+  font-weight: 700;
+  font-size: 15px;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.listSwitch .listPickOn {
+  border-color: var(--x-accent);
+  background: var(--x-accent);
+  color: var(--x-accent-ink);
+}
+.listPickOn .tabCount {
+  background: rgba(255, 255, 255, 0.22);
+  color: inherit;
+}
+@media (hover: hover) {
+  .listSwitch .listPick:hover {
+    border-color: var(--x-muted);
+    color: var(--x-ink);
+  }
+}
+
 /* ---------- notes under the header ---------- */
 .banner,
 .hint {
@@ -286,6 +334,17 @@
 .banner a {
   color: inherit;
   font-weight: 700;
+}
+/* A banner's own button that reads like its link (a part that couldn't open: "Try again"). */
+.bannerLink {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-weight: 700;
+  text-decoration: underline;
+  cursor: pointer;
 }
 .hint {
   display: flex;
@@ -730,6 +789,58 @@ select.input {
   background: var(--x-accent);
   color: var(--x-accent-ink);
 }
+/* Niko's own list (23 Nov 2026): "+ New tag", and the tag being written. */
+.chipNew {
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: 8px;
+  border: 1.5px dashed var(--x-line);
+  background: transparent;
+  color: var(--x-muted);
+  font-weight: 600;
+  font-size: 15px;
+}
+.newTag {
+  display: flex;
+  flex: 1 1 240px;
+  gap: 8px;
+  min-width: 0;
+}
+.newTag .input {
+  flex: 1;
+  min-height: 44px;
+  padding: 8px 12px;
+}
+/* ...and the row of its tags above the list, to show one only (what's left to do when out, say). */
+.tagRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 6px 0 4px;
+}
+.tag,
+.tagOn {
+  min-height: 40px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1px solid var(--x-line);
+  background: var(--x-surface);
+  color: var(--x-ink);
+  font-weight: 600;
+  font-size: 15px;
+}
+.tagOn {
+  border-color: var(--x-accent);
+  background: var(--x-accent);
+  color: var(--x-accent-ink);
+}
+.tag span,
+.tagOn span {
+  margin-left: 4px;
+  font-family: var(--x-num);
+  font-weight: 500;
+  opacity: 0.75;
+}
 .urgentOff,
 .urgentOn {
   justify-self: start;
@@ -803,10 +914,6 @@ select.input {
 .menuList form {
   margin: 0;
 }
-.menuList .menuCurrent {
-  border-color: var(--x-accent);
-  box-shadow: inset 0 0 0 1px var(--x-accent);
-}
 .menuGrow {
   flex: 1;
   display: grid;
@@ -815,12 +922,6 @@ select.input {
 .menuGrow small {
   font-size: 13px;
   font-weight: 500;
-  color: var(--x-muted);
-}
-.menuCount {
-  margin-left: 10px;
-  font-family: var(--x-num);
-  font-size: 13px;
   color: var(--x-muted);
 }
 .result {

@@ -68,6 +68,18 @@
     {
       "path": "/api/cron/site-visits",
       "schedule": "5 6,17,19 * * *"
+    },
+    {
+      "path": "/api/cron/filings",
+      "schedule": "5 7 * * *"
+    },
+    {
+      "path": "/api/cron/analysis-review",
+      "schedule": "0 6 * * 1"
+    },
+    {
+      "path": "/api/cron/wages",
+      "schedule": "40 18 * * *"
     }
   ]
 }

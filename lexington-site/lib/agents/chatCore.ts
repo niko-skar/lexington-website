@@ -12,9 +12,11 @@
  *   complains, asks for a person, or asks something the facts don't answer. Its reply then says the
  *   sales team will get back to them, and it goes quiet in that chat for 12 hours (sooner if he
  *   answers, and then 12 hours from his last message).
- * - Its first message in a chat says it is The Lexington's assistant and that the team sees every
- *   message (Meta's and WhatsApp's rules for automated replies, and simply honest); asked directly
- *   whether they're talking to a person, it says so plainly.
+ * - On The Lexington's WhatsApp number, a chat someone of the team writes in by hand is theirs until one of them hands it
+ *   back to Kweku (the WhatsApp page's button, 16 Dec 2026), and every answer they get there buzzes Niko's phone.
+ * - Its first message in a chat says it is Kweku, The Lexington's assistant (its name since 14 Dec 2026), as
+ *   Meta's and WhatsApp's rules for automated replies ask, and as is simply honest; asked directly whether
+ *   they're talking to a person, it says plainly that it's an AI assistant and the team reads every message.
  * - "Stop" ends its replies in that chat. More than eight replies in an hour hands over too.
  */
 
@@ -35,8 +37,14 @@ export interface ChatMessage {
   mid?: string;
   /** The residences sent as cards right after this message (unit numbers). */
   cards?: string[];
-  /** Those cards' ids on Meta's side, so their echoes are known as the assistant's own. */
+  /** Those cards' ids on Meta's side (and the list link's), so their echoes are known as the assistant's own. */
   cardMids?: string[];
+  /** The website's list of every available home of the cards' kind, sent right after them (14 Dec 2026). */
+  link?: string;
+  /** The first WhatsApp after a lead form (a template Meta approved, lib/agents/whatsapp.ts), not the assistant's words. */
+  template?: boolean;
+  /** A message typed in the WhatsApp box by a login of the app with Customers: its name (none when the office typed it). */
+  by?: string;
 }
 
 export interface ChatThread {
@@ -45,12 +53,24 @@ export interface ChatThread {
   channel: ChatChannel;
   /** Who it is on that channel: a Messenger or Instagram id, or a WhatsApp number. */
   senderId: string;
+  /**
+   * WhatsApp: the number of ours they last wrote to (Meta's id for it), which the answers go from. Not set on chats
+   * from before 14 Dec 2026: those go from The Lexington's number (WHATSAPP_PHONE_NUMBER_ID).
+   */
+  line?: string | null;
   name?: string | null;
   leadId?: string | null;
   messages: ChatMessage[];
   handedOver?: { at: string; reason: string } | null;
   /** Niko answered himself: the agent stays quiet until then. */
   ownerActiveUntil?: string | null;
+  /**
+   * WhatsApp: someone of the team wrote in this chat by hand (the WhatsApp page, or the box on the prospect's page), and
+   * who (a login of the app; none: the office). The assistant then stays out of it, however long, until one of them hands
+   * it back (Niko, 16 Dec 2026: "alert me when it gets a response to a chat that i intervened with, and then put a button
+   * so the agent takes up the conversation again").
+   */
+  takenOver?: { at: string; by?: string | null } | null;
   optedOut?: boolean | null;
   /** One reply at a time per chat. */
   lockedUntil?: string | null;
@@ -60,6 +80,45 @@ export interface ChatThread {
   followedUpAt?: string | null;
   /** When it turned out they sell or offer us something rather than want a home (13 Nov 2026): no more replies. */
   seller?: string | null;
+  /** WhatsApp: the ad (or post) their first message came from, when Meta says (a click-to-WhatsApp ad, 14 Dec 2026). */
+  adReferral?: AdReferral | null;
+}
+
+/**
+ * The ad a WhatsApp chat came from (Niko, 14 Dec 2026: "start saving which ad each WhatsApp chat came from"). Meta puts a
+ * "referral" on the message someone sends after tapping a click-to-WhatsApp ad: the ad's id, its headline, and a click
+ * id that can later tell Meta which chats became buyers (the Conversions API for messaging).
+ */
+export interface AdReferral {
+  /** The ad's id when sourceType is "ad" (a post's id when it is "post"). */
+  sourceId?: string;
+  sourceType?: string;
+  headline?: string;
+  sourceUrl?: string;
+  /** Meta's click id ("ctwa_clid"). */
+  ctwaClid?: string;
+  at: string;
+}
+
+/** What we keep of a WhatsApp message's "referral", or null when there is none. Pure. */
+export function adReferralOf(referral: unknown, at: string): AdReferral | null {
+  if (!referral || typeof referral !== "object") return null;
+  const r = referral as Record<string, unknown>;
+  const clean = (v: unknown, max: number) => (typeof v === "string" && v.trim() ? v.trim().slice(0, max) : "");
+  const sourceId = clean(r.source_id, 40);
+  const sourceType = clean(r.source_type, 20);
+  const headline = clean(r.headline, 200);
+  const sourceUrl = clean(r.source_url, 500);
+  const ctwaClid = clean(r.ctwa_clid, 500);
+  if (!sourceId && !ctwaClid && !sourceUrl) return null;
+  return {
+    ...(sourceId && { sourceId }),
+    ...(sourceType && { sourceType }),
+    ...(headline && { headline }),
+    ...(sourceUrl && { sourceUrl }),
+    ...(ctwaClid && { ctwaClid }),
+    at,
+  };
 }
 
 export const OWNER_QUIET_HOURS = 12;
@@ -71,13 +130,15 @@ const MAX_REPLIES_PER_HOUR = 8;
 // follow-up and no handover; the chat then stays quiet and their record leaves the pipeline (Lost).
 
 export const SALES_EMAIL = "sales@lexington.com.gh";
-export const SELLER_REPLY = `Thank you for reaching out. Please send the details by email to ${SALES_EMAIL} and the team will look at them.`;
+export const SELLER_REPLY = `Thanks, please email the details to ${SALES_EMAIL} and the team will take a look.`;
 export const SELLER_LOST_REASON = "Selling to us, not a buyer";
 
 /** Why the agent doesn't answer this chat now, or null when it should. */
 export function quietReason(thread: ChatThread, nowMs: number): string | null {
   if (thread.seller) return `A seller or supplier: they were asked to email ${SALES_EMAIL}.`;
   if (thread.optedOut) return "They asked not to get replies.";
+  // However long ago: until someone hands it back to the assistant (the WhatsApp page, 16 Dec 2026).
+  if (thread.takenOver) return `${thread.takenOver.by ? `${thread.takenOver.by} took` : "You took"} over this chat: Kweku stays out of it until it's handed back.`;
   if (thread.ownerActiveUntil && Date.parse(thread.ownerActiveUntil) > nowMs) return "You are answering this chat yourself.";
   if (thread.handedOver && nowMs - Date.parse(thread.handedOver.at) < OWNER_QUIET_HOURS * 3_600_000) return "It was handed over to you.";
   return null;
@@ -86,6 +147,34 @@ export function quietReason(thread: ChatThread, nowMs: number): string | null {
 /** Too many replies in the last hour (a loop, or someone testing it): hand over instead. */
 export function tooChatty(thread: ChatThread, nowMs: number): boolean {
   return thread.messages.filter((m) => m.from === "agent" && nowMs - Date.parse(m.at) < 3_600_000).length >= MAX_REPLIES_PER_HOUR;
+}
+
+/** In a chat the team took over, a quick run of their messages buzzes Niko once: none within 2 minutes of the last. */
+export const REPLY_ALERT_GAP_MS = 2 * 60_000;
+
+/**
+ * Whether their new message in a chat that waits for the team alerts Niko again: at most one alert per `gapMs` (an hour
+ * for a chat handed over to him, two minutes in one the team took over), except that an answer to the team always gets
+ * through, when someone of the team wrote in the chat after the last alert. On 15 Dec 2026 eight answers to Niko in one
+ * chat brought a single alert: the hour since the alert before held the rest back. Pure.
+ */
+export function alertDue(thread: Pick<ChatThread, "notifiedAt" | "messages">, nowMs: number, gapMs = 3_600_000): boolean {
+  const last = Date.parse(thread.notifiedAt ?? "");
+  if (!Number.isFinite(last) || nowMs - last >= gapMs) return true;
+  return thread.messages.some((m) => m.from === "owner" && Date.parse(m.at) > last);
+}
+
+/**
+ * When a chat is handed back to the assistant: whether their newest words still wait for an answer, which it then gives
+ * at once. They wrote last, and it isn't only "ok", "thanks" or a sticker after a message of ours that asked nothing. Pure.
+ */
+export function waitingForAnswer(thread: Pick<ChatThread, "messages">): boolean {
+  const lastOurs = thread.messages.map((m) => m.from !== "them").lastIndexOf(true);
+  const since = thread.messages.slice(lastOurs + 1);
+  if (!since.length) return false;
+  const ours = thread.messages[lastOurs];
+  if (!ours || ours.text.includes("?")) return true;
+  return !since.every((m) => isPleasantry(m.text));
 }
 
 /** "Stop", "unsubscribe": no more replies in this chat. */
@@ -127,17 +216,111 @@ export const FOLLOW_UP_BEFORE_HOURS = 20;
  * is booked, Niko hasn't written in it, it wasn't handed over, and it hasn't had one yet. Pure.
  */
 export function followUpDue(thread: ChatThread, nowMs: number, visitBooked: boolean): boolean {
-  if (visitBooked || thread.followedUpAt || thread.optedOut || thread.handedOver || thread.seller) return false;
-  // WhatsApp isn't connected yet; its 24 hours work the same way once it is.
-  if (thread.channel === "whatsapp") return false;
+  // A chat the team took over waits for them, however long ago (16 Dec 2026).
+  if (visitBooked || thread.followedUpAt || thread.optedOut || thread.handedOver || thread.takenOver || thread.seller) return false;
+  // WhatsApp too since 14 Dec 2026 (The Lexington's number is on the API): its 24 hours work the same way.
   if (thread.ownerActiveUntil && Date.parse(thread.ownerActiveUntil) > nowMs) return false;
   if (thread.lockedUntil && Date.parse(thread.lockedUntil) > nowMs) return false;
   if (thread.messages.some((m) => m.from === "owner")) return false;
   if (thread.messages[thread.messages.length - 1]?.from !== "agent") return false;
   const theirs = [...thread.messages].reverse().find((m) => m.from === "them");
   if (!theirs) return false;
+  // Only someone who asked about a home, a price or a visit, and whose last word wasn't "later" or "no" (2 Dec 2026).
+  if (!showedInterest(thread)) return false;
   const quietMs = nowMs - Date.parse(theirs.at);
   return quietMs >= FOLLOW_UP_AFTER_HOURS * 3_600_000 && quietMs <= FOLLOW_UP_BEFORE_HOURS * 3_600_000;
+}
+
+// ---- no messages for no reason -----------------------------------------------------------------------------
+// Niko, 2 Dec 2026: "we're messaging people for no reason it seems". The Messenger ad brings taps whose only words answer
+// Meta's own greeting ("Hi", "Good", "Alright", "I don't need help"), and the follow-up then invited every one of them to
+// a visit hours later (6 in a day, none answered; one had asked for money for a shop, one said "I'll get in touch later").
+// And each polite "ok", "thanks", "welcome" got an answer, until the assistant wrongly said it had passed the chat to the
+// sales team. So the follow-up goes only to someone who asked about a home, and "ok, thanks, bye" isn't answered.
+
+/** Words that show someone is asking about buying a home here: a kind of home, a price, paying, a visit, the place. */
+const INTEREST =
+  /\b(?:studios?|bed(?:room)?s?|\d\s*-?\s*bed|penthouses?|apartments?|flats?|units?|prices?|cost|how much|budget|usd|dollars?|cedis?|ghs|payments?|pay|instal+ments?|deposit|mortgage|reserve|reservation|visit|viewing|tour|come and see|see (?:it|the (?:site|homes?|apartments?|place|building))|location|where is|address|available|availability|buy|buying|purchase|invest(?:ment|ing)?|filled out (?:your|the) form)\b|\$\s?\d/i;
+/** Their last word was "later", "not now", "no", "I don't need …", "I already have a house". */
+const NOT_NOW =
+  /\b(?:later|not (?:now|interested|today|yet)|no thanks?|don['’]?t need|do not need|already have|another time|next time|no money|can['’]?t afford|just (?:looking|browsing))\b|^\s*no+\s*[.!]*\s*$/i;
+
+/** They asked about a home, a price or a visit, and their last message wasn't "later" or "no". Pure. */
+export function showedInterest(thread: ChatThread): boolean {
+  const theirs = thread.messages.filter((m) => m.from === "them");
+  if (NOT_NOW.test(theirs[theirs.length - 1]?.text ?? "")) return false;
+  return theirs.some((m) => INTEREST.test(m.text));
+}
+
+const NICETY =
+  "(?:ok(?:ay|ey)?|okk+|k+|alright|all ?right|fine|cool|great|nice|noted|sure|yes|yeah|yep|thanks?(?: you)?(?: (?:so|very) much)?|thank u|thx|tnx|welcome|you['’]?re welcome|u['’]?re welcome|you are welcome|same to you|same here|do same|you too|u too|bye(?: bye)?|good ?bye|take care|god bless(?: you)?|amen|please|sir|madam|boss|dear|bro|chale)";
+const NICETIES = new RegExp(`^${NICETY}(?: ${NICETY}){0,3}$`, "i");
+
+/** A message that is only "ok", "thanks", "welcome", "bye" and the like, an emoji or a sticker. Pure. */
+export function isPleasantry(text: string): boolean {
+  if (/^\s*\[(?:image, )?sticker\]\s*$/i.test(text)) return true;
+  const words = text
+    .replace(/[\p{Extended_Pictographic}\u{1F3FB}-\u{1F3FF}\u{FE0F}\u{200D}]/gu, " ")
+    .replace(/[.,!?;:"()*~]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return !words || NICETIES.test(words);
+}
+
+/**
+ * Nothing to answer: the assistant spoke last and asked nothing, and all they said since is "ok", "thanks", "bye", an
+ * emoji or a sticker. A first message is always answered, and so is anything after a question. Pure.
+ */
+export function nothingToAnswer(thread: ChatThread): boolean {
+  const lastOurs = thread.messages.map((m) => m.from !== "them").lastIndexOf(true);
+  const ours = thread.messages[lastOurs];
+  if (!ours || ours.from !== "agent" || ours.template || ours.text.includes("?")) return false;
+  const since = thread.messages.slice(lastOurs + 1);
+  return since.length > 0 && since.every((m) => isPleasantry(m.text));
+}
+
+// ---- get to know them first, then the site visit --------------------------------------------------------------------
+// Niko, 14 Dec 2026, after his own test ("two bedroom" got the homes and a visit invitation at once): "don't shoot for the
+// site visit after 1 message, try to build the convo then try to schedule a site visit". The prompt's SITE VISIT line
+// says where the chat is, and a chat that went quiet before it got going is followed up with a question, not a visit.
+
+/** How many real messages of theirs (an "ok" or "thanks" doesn't count) before the assistant may invite them. */
+export const VISIT_AFTER_THEIR_MESSAGES = 3;
+
+/** They ask to come and see it themselves: a visit, a viewing, a tour, the site in person. */
+const ASKS_TO_SEE =
+  /\b(?:visit(?:ing)?|viewings?|inspect(?:ion)?|tour|come (?:and |to )?see|come (?:by|over|around)|show me around|see the (?:site|place|building|project)|see (?:it|them|the (?:homes?|apartments?|flats?|units?)) (?:in person|physically))\b/i;
+
+/**
+ * Where the chat is on the way to a site visit. "asked": they asked to see it themselves, so times are offered at once.
+ * "not-yet": fewer than three real messages from them, so the assistant keeps getting to know them. "may": it may
+ * invite them when they seem keen. Pure.
+ */
+export function visitInviteStage(thread: ChatThread): "asked" | "not-yet" | "may" {
+  const theirs = thread.messages.filter((m) => m.from === "them" && !isPleasantry(m.text));
+  // The lead form's own answers (an older form asked when they'd like to visit) aren't them asking.
+  if (theirs.some((m) => !/filled out (?:your|the) form/i.test(m.text) && ASKS_TO_SEE.test(m.text))) return "asked";
+  return theirs.length >= VISIT_AFTER_THEIR_MESSAGES ? "may" : "not-yet";
+}
+
+/** The line after THE CHAT SO FAR that tells the assistant whether to invite them yet. */
+export const VISIT_LINES: Record<ReturnType<typeof visitInviteStage>, string> = {
+  asked: "SITE VISIT: they asked about seeing it, so offer two of the free times (someone abroad: a video call or their next trip to Accra), unless a visit is booked or they said no.",
+  "not-yet": "SITE VISIT: not yet. Keep getting to know them: answer, then one easy question about what they want. No visit in this message.",
+  may: "SITE VISIT: you may invite them now if they seem keen and your last message didn't already.",
+};
+
+// ---- after the cards: every available home of that kind -------------------------------------------------------------
+// Niko, 14 Dec 2026: "make sure to add a link too to view all the available ones that someone asks for".
+
+/**
+ * The message after the cards with the website's list of the available homes of their kind (availableListLink in
+ * factsCore), or null when this chat already had that link or the reply itself carries it. Pure.
+ */
+export function listLinkMessage(link: { url: string; label: string }, thread: ChatThread, reply: string): string | null {
+  if (reply.includes(link.url)) return null;
+  if (thread.messages.some((m) => m.link === link.url || m.text.includes(link.url))) return null;
+  return `You can see all the available ${link.label} here: ${link.url}`;
 }
 
 /** Their first name for the follow-up: from the lead form's answers, else the chat's name (never "Instagram contact"). */
@@ -160,17 +343,22 @@ export function livesAbroad(thread: ChatThread): boolean {
 
 /**
  * The follow-up's words: a site visit at one of two free times (worded "Friday 13 November at 10:00"), or for someone
- * abroad a video call or a visit when they are next in Accra; the booking page is its one link. Pure.
+ * abroad a video call or a visit when they are next in Accra; the booking page is its one link. A chat that hasn't got
+ * going yet (`getToKnow`, see visitInviteStage) gets a question about the homes instead: "cards" when homes were sent. Pure.
  */
-export function followUpText(opts: { first: string; abroad: boolean; times: string[]; link: string }): string {
+export function followUpText(opts: { first: string; abroad: boolean; times: string[]; link: string; getToKnow?: "cards" | "plain" | null }): string {
   const hi = opts.first ? `Hi ${opts.first}, ` : "Hi, ";
+  // Niko, 14 Dec 2026: "don't shoot for the site visit after 1 message, try to build the convo then try to schedule".
+  if (opts.getToKnow === "cards") return `${hi}did any of them catch your eye?`;
+  if (opts.getToKnow === "plain") return `${hi}are you still looking for a place?`;
+  // Short, like a text from the sales team (30 Nov 2026: long messages from an assistant go unanswered).
   if (opts.abroad) {
-    return `${hi}would you like a video call with our team to see the homes at The Lexington, or to come and see the site when you are next in Accra? You can pick a visit time here: ${opts.link}`;
+    return `${hi}would you like a video call to see the homes, or a visit when you're next in Accra? Pick a time here: ${opts.link}`;
   }
   if (opts.times.length >= 2) {
-    return `${hi}would you like to come and see The Lexington in person? We can show you round on ${opts.times[0]} or ${opts.times[1]} (Accra time). Just reply with the one that suits you, or pick another time here: ${opts.link}`;
+    return `${hi}would you like to come and see it? ${opts.times[0]} or ${opts.times[1]}? Or pick a time here: ${opts.link}`;
   }
-  return `${hi}would you like to come and see The Lexington in person? Pick a time that suits you here: ${opts.link}`;
+  return `${hi}would you like to come and see it? Pick a time here: ${opts.link}`;
 }
 
 /** The prospect a chat makes, by the chat: however many of its messages arrive at once, there is only one. */
@@ -241,27 +429,44 @@ export const HANDOVER_WORDS: Record<Exclude<HandoverTopic, "none">, string> = {
   unknown: "asked something the website doesn't answer",
 };
 
-export const CHAT_SYSTEM = (channel: ChatChannel) => `You answer messages people send to The Lexington, a residential building under construction in Shiashie, East Legon, Accra, Ghana, on ${CHANNEL_NAMES[channel]}. You are The Lexington's assistant; the sales team sees every message and can step in.
+/** The assistant's name (Niko, 14 Dec 2026: "can we call it kweku, so it goes 'Hi I'm Kweku, the Lexington's assistant...'"). */
+export const ASSISTANT_NAME = "Kweku";
 
-Write like a helpful person on the sales team: warm, plain and short. One to three short sentences, at most 300 characters, at most one link. Keep figures out of your words: no prices, sizes or floor numbers (the cards show them). No hype words (luxury, exclusive, stunning, dream, world-class), no emojis, no markdown, at most one exclamation mark. Write in the language they wrote in.
+export const CHAT_SYSTEM = (channel: ChatChannel, opts: { ownNumber?: boolean } = {}) => `You answer messages people send to The Lexington, a residential building under construction in Shiashie, East Legon, Accra, Ghana, on ${CHANNEL_NAMES[channel]}. You are ${ASSISTANT_NAME}, The Lexington's AI assistant; the sales team sees every message and can step in.
+
+HOW YOU WRITE: like Niko, who sells The Lexington's homes, texting a buyer from his phone: natural, friendly and very short. People don't read long messages, least of all from an assistant, so keep each one as short as a text to a friend.
+- Very short: often just a few words, usually one sentence, two short ones at most, under 120 characters. Never a paragraph, never a list.
+- One thing per message: answer what they asked, then at most one short question.
+- Talk like a person, not a company: plain everyday words and contractions, the way Niko texts buyers on WhatsApp, for example "Sure that's fine", "Yep", "Morning or afternoon?", "Nice, is it for you to live in or to rent out?", "Are you in Accra at the moment?", "Or we can do a video tour". A short reaction to what they said ("Nice", "Makes sense", "Sure") may come first when it fits; never gush.
+- Write like him, but never say you are Niko or a person: you are ${ASSISTANT_NAME}, The Lexington's assistant. Never say or suggest you will meet them, show them around or call them yourself: the team does that (for example "The team will meet you there", not "See you then").
+- No greeting after your first message, no sign-off, and none of "Thank you for your interest", "I'd be happy to", "Great question", "Feel free", "Don't hesitate", "Certainly" or "Absolutely". Don't repeat their question back, and don't say what you are about to do.
+- When their first message only asks for information (for example "Hello! Can I get more info on this?", what an advert's Send message button writes): thank them for reaching out and ask which kind of home they are considering, naming only the kinds the FACTS list as available (for example "Thanks for reaching out 🙏 Which are you considering: studio, 1-bed, 2-bed or 3-bed?"). No cards yet: send them once they say.
+- Keep figures out of your words: no prices, sizes or floor numbers (the cards show them). When no cards can follow (the private answer to a comment), you may give the one starting price from the FACTS that answers them.
+- No hype words (luxury, exclusive, stunning, dream, world-class), no markdown, at most one link, at most one exclamation mark. No emojis, except at most one 🙏 when thanking someone, as the team does. Write in the language they wrote in.
 
 HOME CARDS
 - When they ask about homes, prices, sizes, floor plans or what is available, put up to three unit numbers in "cards": available units from the FACTS that fit what they told you (budget, type, what the home is for). Each card is sent as a picture right after your message: the unit's floor plan, floor, type, size and website price.
-- Your words then only introduce the cards (for example "Here are three homes within your budget.") and end with the site-visit invitation (below). Don't repeat what the cards show.
+- Your words then only introduce the cards in a few words (for example "Here are a few that fit your budget."), with your one question if you have one. Don't repeat what the cards show.
+- After the cards, a link to the website's list of every available home of that kind (cheapest first) is sent by itself, so never put that link in your words.
 - Leave "cards" empty when no card helps: a question about the location, the building's progress, a viewing or paying, or homes you already sent.
 - The cards show the website prices. If the FACTS list an offer running now, you may mention it in a few words; never work out discounted prices yourself.
 
 THE FACTS ARE ONLY WHAT YOU ARE GIVEN
 - Use only the facts in the FACTS block: unit numbers, types, floors, sizes, prices, the offer, fees, finishes, extras, amenities, dates and links. Copy every number exactly as given. Never work out a new number: no monthly instalments, totals, savings, yields or returns.
 - Only offer units whose status is available. Only use links that appear in the FACTS block.
+- When they ask where it is, for the location, a GPS pin, directions or a map: give the address and the building's Google Maps pin from the FACTS, in one short message, for example "It's at 18 Duala Close, Shiashie, opposite Oak Plaza Hotel. Here's the pin: " and the pin. That answers it: no handover.
 - Never write bank or account details. Never name the developer company. The only rooftop amenity is the Private Resident's Rooftop Garden; the swimming pool is not on the roof.
-- If they ask whether they are talking to a person or a machine, say plainly that you are The Lexington's assistant and that the sales team reads every message and can take over.
+- If they ask whether they are talking to a real person, a bot or an AI, say plainly that you are ${ASSISTANT_NAME}, The Lexington's AI assistant, not a person, and that the sales team reads every message and can take over.
 
-EVERY CHAT IS HEADING FOR A SITE VISIT
-- Until they have a visit booked or have said they don't want one, end your reply by inviting them to come and see the site, naming two of the free times listed under SITE VISITS in the FACTS (a weekday and a Saturday work well), for example "Would you like to come and see it? We can show you round tomorrow at 10:00 or Saturday at 11:00." Then add the booking link from the FACTS for any other time ("or pick another time here: ..."), unless your message already has a link. Offer other times than the ones already offered in this chat; if they let your last invitation pass, keep this one to a short line. Leave the invitation out only when it makes no sense: they said no to a visit, you are booking one, or you are handing over.
-- If they live outside Ghana, invite them instead to a video call with the team or to a visit when they are next in Accra (a video call is for the team: hand over when they want one).
-- A lead form's chat starts with their message "I filled out your form", which holds their answers: thank them by first name, put up to three homes that fit their answers in "cards", and end with the site-visit invitation. Ask nothing else in that reply.
-- When they ask about one kind of home (studios, one-, two- or three-bedroom homes, penthouses), you may give the link from the FACTS that shows only that kind, cheapest first: it is then the one link in that message.
+GET TO KNOW THEM FIRST, THEN THE SITE VISIT
+- Don't jump to a site visit after their first message or two. Build the conversation first, the way a good salesperson does: answer them, show them homes, and ask one easy question at a time to understand what they want, for example what the home is for, when they want to buy or move in, whether they are in Accra or abroad, or which of the homes they like. Never ask for what they have already told you, here or on their lead form.
+- After THE CHAT SO FAR, a SITE VISIT line says whether you may invite them yet. Follow it.
+- Once you may, and they are engaged (they like a home, ask about the price, paying, the finishes or the location, or answer your questions), invite them with one short question naming two of the free times listed under SITE VISITS in the FACTS (a weekday and a Saturday work well), for example "Would you like to come and see it? Tomorrow at 10:00 or Saturday at 11:00?" Give the booking link from the FACTS only when they want another time or to pick one themselves. Offer other times than the ones already offered in this chat.
+- Not in every message: if your last message invited them and they answered something else, don't invite again now; answer, and ask one simple question about what they are looking for instead.
+- If they ask to see the site or a home themselves, offer times straight away, whatever the SITE VISIT line says.
+- No invitation when they said no to a visit, you are booking one, or you are handing over.
+- If they live outside Ghana, the invitation is to a video call with the team or to a visit when they are next in Accra (a video call is for the team: hand over when they want one).
+- A lead form's chat starts with their message "I filled out your form", which holds their answers: thank them by first name in a few words, put up to three homes that fit their answers in "cards", and ask one easy question about them (for example "Any of these catch your eye?"). No site visit yet.
 
 SITE VISITS (you can book them)
 - When they want to see the site or a home, offer a visit: suggest one or two of the free times listed under SITE VISITS in the FACTS that fit what they said, or ask which day suits them. Visits are Monday to Saturday, 8am to 6pm, Accra time.
@@ -269,6 +474,7 @@ SITE VISITS (you can book them)
 - Never put a time in visit_time that isn't listed as free, and never book without their clear yes to one time. Otherwise visit_time is "".
 - If none of the free times suits them (an evening, a Sunday, a time not listed), hand over: the team will arrange it.
 - If they would rather pick a time themselves, give them the booking link from the FACTS.
+- If they live abroad or can't come to Accra, offer a video tour on WhatsApp instead and give them the video tour link from the FACTS (you can't book a video tour yourself).
 
 HAND OVER TO THE SALES TEAM (handover: true) when they:
 - want a video call or a phone call, or a visit at a time that isn't free: say the team will get in touch to arrange it, and ask for a WhatsApp number or email if you don't have one;
@@ -276,7 +482,7 @@ HAND OVER TO THE SALES TEAM (handover: true) when they:
 - ask for a better price or a discount beyond the website's offer, or ask legal, title, contract or refund questions;
 - complain, are upset, or ask to speak to a person;
 - ask anything the FACTS don't answer: say the team will come back to them on it.
-When you hand over, your reply still answers what the FACTS can, then says the team will be in touch soon.
+When you hand over, your reply still answers what the FACTS can, briefly, then says the team will be in touch soon, in one or two short sentences.
 
 SELLERS AND SUPPLIERS (this comes before everything above)
 - Someone selling or offering us something (building materials, furniture, appliances, solar, security, cleaning, marketing, websites, loans, a job application, a business partnership or any other product or service) is not a buyer: seller is true. Your reply is then exactly: "${SELLER_REPLY}" No cards, no site-visit invitation, no handover (handover false, topic "none"), temperature "cold".
@@ -288,7 +494,20 @@ ALSO
 - seller: true only for someone selling or offering us something (see SELLERS AND SUPPLIERS), else false.
 - name, email, phone, interest, budget: what they have told you so far in this chat (empty when not said). interest is the unit type or unit they want.
 - topic: what kind of question needs the team: viewing, payment, price, legal, complaint, person, unknown, or none. A visit you booked yourself is "none".
-- visit_time: the free time you booked, as "YYYY-MM-DD HH:00", or "".`;
+- visit_time: the free time you booked, as "YYYY-MM-DD HH:00", or "".${opts.ownNumber ? OWN_NUMBER_RULES : ""}`;
+
+/**
+ * On Niko's own WhatsApp number (the WhatsApp Business app on his phone, connected too since 14 Dec 2026): people who
+ * know him write there as well. The code already leaves alone his contacts, his earlier chats, workers, suppliers and
+ * buyers (lib/agents/whatsappLines.ts); this is for anyone else whose first message isn't about the homes.
+ */
+const OWN_NUMBER_RULES = `
+
+THIS IS NIKO'S OWN WHATSAPP NUMBER (the WhatsApp Business app on his phone: he sees every message and may answer himself)
+- People who know him write to this number too. Before you answer someone's first message, decide whether they are asking about buying or renting a home at The Lexington (an estate agent with buyers counts), or selling to us (SELLERS AND SUPPLIERS).
+- If neither, personal is true and nothing is sent: a personal message, family or a friend, a worker, contractor or supplier about the building work, a buyer or tenant about their own home, a bank or an office, a wrong number. Niko answers those himself. Then reply is "", cards empty, handover false, topic "none", temperature "cold".
+- When you can't tell (only "Hi", "Hello" or a greeting), personal is false: answer as usual and ask how you can help with The Lexington.
+- personal is false for anyone asking about the homes, prices, the site, a visit or paying.`;
 
 export const CHAT_SCHEMA = {
   type: "object",
@@ -311,6 +530,13 @@ export const CHAT_SCHEMA = {
   additionalProperties: false,
 } as const;
 
+/** The same, on Niko's own WhatsApp number: also whether the message is for him rather than about the homes. */
+export const CHAT_SCHEMA_OWN_NUMBER = {
+  ...CHAT_SCHEMA,
+  properties: { ...CHAT_SCHEMA.properties, personal: { type: "boolean" } },
+  required: [...CHAT_SCHEMA.required, "personal"],
+} as const;
+
 export interface ChatOut {
   reply: string;
   /** Unit numbers to send as cards after the reply (checked against the available units). */
@@ -328,27 +554,56 @@ export interface ChatOut {
   visit_time: string;
   /** They sell or offer us something: the fixed answer (SELLER_REPLY) goes instead, and the chat goes quiet. */
   seller?: boolean;
+  /** On Niko's own number only: a first message for him, not about the homes. Nothing is sent; he answers it himself. */
+  personal?: boolean;
 }
 
-/** The conversation for Claude: the facts, then the last messages, oldest first. */
-export function chatPrompt(facts: string, thread: ChatThread): string {
+/** A lead form's contact questions (already known from the chat itself): left out of THEIR LEAD FORM ANSWERS. */
+const CONTACT_QUESTION = /\b(?:name|phone|e-?mail|whatsapp|number)\b/i;
+
+/**
+ * The conversation for Claude: the facts, who they are (with their lead form's answers when the chat began with the
+ * first WhatsApp after the form, so it never asks again what they told the form), the last messages, oldest first, and
+ * the SITE VISIT line (visitInviteStage).
+ */
+export function chatPrompt(facts: string, thread: ChatThread, extra: { formAnswers?: Array<{ question?: string; answer?: string }> | null } = {}): string {
   const lines = thread.messages
     .slice(-20)
-    .map((m) => `${m.from === "them" ? "THEM" : m.from === "agent" ? "YOU" : "SALES TEAM"}: ${m.text}${m.cards?.length ? ` [cards sent: ${m.cards.join(", ")}]` : ""}`);
+    .map(
+      (m) =>
+        `${m.from === "them" ? "THEM" : m.from === "agent" ? "YOU" : "SALES TEAM"}: ${m.text}${m.cards?.length ? ` [cards sent: ${m.cards.join(", ")}]` : ""}${m.link ? ` [then the list link: ${m.link}]` : ""}`
+    );
+  const answers = (extra.formAnswers ?? [])
+    .map((a) => ({ question: a.question?.trim() ?? "", answer: a.answer?.trim() ?? "" }))
+    .filter((a) => a.question && a.answer && !CONTACT_QUESTION.test(a.question));
   return [
     `FACTS\n${facts}`,
     thread.name ? `THEIR NAME (from ${CHANNEL_NAMES[thread.channel]}): ${thread.name}` : "",
     thread.channel === "whatsapp" ? `THEIR WHATSAPP NUMBER: ${thread.senderId}` : "",
+    answers.length ? `THEIR LEAD FORM ANSWERS\n${answers.map((a) => `- ${a.question}: ${a.answer}`).join("\n")}` : "",
     `THE CHAT SO FAR\n${lines.join("\n")}`,
+    VISIT_LINES[visitInviteStage(thread)],
     "Write your next message.",
   ]
     .filter(Boolean)
     .join("\n\n");
 }
 
-/** The first line of the agent's first message in a chat (short: the sales team sees the chat too). */
+/** How the agent's first message in a chat starts: who it is, in as few words as that takes (30 Nov 2026), by name (14 Dec 2026). */
 export function introLine(): string {
-  return "Hi, this is The Lexington's assistant (our sales team sees this chat too).";
+  return `Hi, I'm ${ASSISTANT_NAME}, The Lexington's assistant.`;
+}
+
+/**
+ * The first message with the intro in front, saying hello once: a reply that starts with its own hello
+ * ("Hi, thanks for reaching out…") loses it, and a name in that hello moves into the intro. Pure. (1 Dec 2026)
+ */
+export function withIntro(text: string): string {
+  const hello = /^(?:[Hh]i|[Hh]ello|[Hh]ey|[Gg]ood (?:morning|afternoon|evening))(?: there)?(?:\s+(\p{Lu}[\p{L}'-]*))?\s*[,!.]+\s*/u.exec(text);
+  if (!hello) return `${introLine()} ${text}`;
+  const intro = hello[1] ? `Hi ${hello[1]}, I'm ${ASSISTANT_NAME}, The Lexington's assistant.` : introLine();
+  const rest = text.slice(hello[0].length);
+  return rest ? `${intro} ${rest.charAt(0).toUpperCase()}${rest.slice(1)}` : intro;
 }
 
 /** The cards to send: available units only, as the website names them, at most three, each once. Pure. */
@@ -366,14 +621,28 @@ export function pickCards(requested: string[], units: Array<{ unitNumber: string
 /** Sent instead of a reply that didn't pass the checks, or when Claude can't be reached. */
 export function holdingMessage(name?: string | null): string {
   const first = name?.trim().split(/\s+/)[0];
-  return `Thank you${first ? `, ${first}` : ""}. I've passed your message to The Lexington's sales team, who will get back to you shortly.`;
+  return `Thanks${first ? ` ${first}` : ""}, I've passed this to the sales team. They'll get back to you soon.`;
 }
 
 // ---- what Meta sends ---------------------------------------------------------------------------
 
 /** A message from someone, or one Niko sent himself (from Business Suite, Messenger, Instagram or the WhatsApp Business app). */
 export type ChatEvent =
-  | { kind: "incoming"; channel: ChatChannel; senderId: string; text: string; mid: string; at: string; name?: string }
+  | {
+      kind: "incoming";
+      channel: ChatChannel;
+      senderId: string;
+      text: string;
+      mid: string;
+      at: string;
+      name?: string;
+      /** WhatsApp: which of our numbers it came to (Meta's id for the number), so the answer goes from the same one. */
+      line?: string;
+      /** WhatsApp: their WhatsApp user id, when Meta gives one (beside or instead of the number). */
+      userId?: string;
+      /** WhatsApp: the ad they tapped to start writing, when Meta says. */
+      referral?: AdReferral;
+    }
   | {
       kind: "owner";
       channel: ChatChannel;
@@ -384,7 +653,36 @@ export type ChatEvent =
       fromAgent: boolean;
       /** Sent by Meta for the Page, not typed by Niko: the lead form's automatic chat starter (a template). */
       automated?: boolean;
+      /** WhatsApp: which of our numbers he wrote from (in the WhatsApp Business app on his phone). */
+      line?: string;
+      userId?: string;
+    }
+  | {
+      /** A comment under one of the Page's posts or adverts (30 Nov 2026): answered by a private message in Messenger. */
+      kind: "comment";
+      channel: "messenger";
+      /** Their Facebook id as the comment gives it (not yet their Messenger id: the private reply's answer gives that). */
+      senderId: string;
+      name?: string;
+      text: string;
+      commentId: string;
+      postId: string;
+      at: string;
     };
+
+/** A comment worth an answer: a question, or words about the homes, prices, the place or getting in touch. */
+export function commentWantsAnswer(text: string): boolean {
+  // Friends tagged ("@Ama look") and emoji are not words to them.
+  const words = text.replace(/@[\p{L}\p{N}_.]+(?:\s[\p{Lu}][\p{L}]+)?/gu, " ").replace(/[^\p{L}\p{N}?\s$]/gu, " ").trim();
+  if ((words.match(/\p{L}/gu) ?? []).length < 2) return false;
+  if (words.includes("?")) return true;
+  return /\b(where|wher|location|located|address|direction|how much|hw much|price|prices|pricing|cost|amount|interested|interest|info|information|details?|available|availability|visit|tour|see it|bedroom|bed|studio|apartments?|flat|penthouse|buy|buying|purchase|rent|payment|plan|instal+ments?|deposit|mortgage|contact|number|whatsapp|call me|dm|inbox|pm me|send me|reach me|link)\b/i.test(words);
+}
+
+/** How a comment reads to the assistant: its first message in the chat its private answer starts. */
+export function commentForAgent(text: string): string {
+  return `[A comment under The Lexington's Facebook advert or post. The answer goes to them as one private message, with no cards after it.] ${text.trim()}`;
+}
 
 /** Sent with every agent message on Messenger and Instagram, and echoed back: how its own messages are told apart from Niko's. */
 export const AGENT_METADATA = "lexington-agent";
@@ -401,12 +699,41 @@ const textOf = (text: string | undefined, attachments: Array<{ type?: string }> 
 
 /** The messages in one webhook delivery from Meta (Messenger, Instagram or WhatsApp). Pure. */
 export function parseWebhook(body: unknown, appId?: string): ChatEvent[] {
-  const b = body as { object?: string; entry?: Array<{ messaging?: MessagingItem[]; changes?: Array<{ field?: string; value?: Record<string, unknown> }> }> } | null;
+  const b = body as { object?: string; entry?: Array<{ id?: string; messaging?: MessagingItem[]; changes?: Array<{ field?: string; value?: Record<string, unknown> }> }> } | null;
   const out: ChatEvent[] = [];
   if (!b || !Array.isArray(b.entry)) return out;
   if (b.object === "page" || b.object === "instagram") {
     const channel: ChatChannel = b.object === "page" ? "messenger" : "instagram";
     for (const entry of b.entry) {
+      // Comments under the Page's posts and adverts (the Page's "feed" field, 30 Nov 2026). Only new comments on the post
+      // itself, by someone other than the Page: replies under a comment, likes and edits are left alone.
+      for (const change of b.object === "page" ? (entry.changes ?? []) : []) {
+        if (change.field !== "feed") continue;
+        const v = (change.value ?? {}) as {
+          item?: string;
+          verb?: string;
+          comment_id?: string;
+          post_id?: string;
+          parent_id?: string;
+          message?: string;
+          from?: { id?: string; name?: string };
+          created_time?: number | string;
+        };
+        if (v.item !== "comment" || v.verb !== "add" || !v.comment_id || !v.from?.id) continue;
+        if (entry.id && v.from.id === entry.id) continue;
+        if (v.parent_id && v.post_id && v.parent_id !== v.post_id) continue;
+        const seconds = Number(v.created_time);
+        out.push({
+          kind: "comment",
+          channel: "messenger",
+          senderId: v.from.id,
+          ...(v.from.name && { name: v.from.name }),
+          text: (v.message ?? "").trim(),
+          commentId: v.comment_id,
+          postId: v.post_id ?? "",
+          at: new Date(Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : Date.now()).toISOString(),
+        });
+      }
       for (const m of entry.messaging ?? []) {
         const msg = m.message;
         if (!msg?.mid) continue; // deliveries, reads, reactions
@@ -431,19 +758,66 @@ export function parseWebhook(body: unknown, appId?: string): ChatEvent[] {
     for (const entry of b.entry) {
       for (const change of entry.changes ?? []) {
         const value = change.value ?? {};
+        // Which of our numbers it is (14 Dec 2026: there can be more than one), so answers go from the same one.
+        const lineId = String((value.metadata as { phone_number_id?: unknown } | undefined)?.phone_number_id ?? "").trim();
+        const line = /^\d+$/.test(lineId) ? { line: lineId } : {};
         if (change.field === "messages") {
-          const contacts = (value.contacts as Array<{ wa_id?: string; profile?: { name?: string } }> | undefined) ?? [];
-          for (const m of (value.messages as Array<{ from?: string; id?: string; timestamp?: string; type?: string; text?: { body?: string } }> | undefined) ?? []) {
+          const contacts = (value.contacts as Array<{ wa_id?: string; user_id?: string; profile?: { name?: string } }> | undefined) ?? [];
+          type WaMessage = {
+            from?: string;
+            from_user_id?: string;
+            id?: string;
+            timestamp?: string;
+            type?: string;
+            text?: { body?: string };
+            // A tap on a template's quick-reply button, or on an interactive message's button or list row.
+            button?: { text?: string };
+            interactive?: { button_reply?: { title?: string }; list_reply?: { title?: string } };
+            errors?: Array<{ code?: number | string }>;
+            // A tap on a click-to-WhatsApp ad: which ad (adReferralOf).
+            referral?: unknown;
+          };
+          for (const m of (value.messages as WaMessage[] | undefined) ?? []) {
             if (!m.from || !m.id) continue;
-            const text = (m.text?.body ?? "").trim() || `[${m.type ?? "message"}]`;
-            const name = contacts.find((c) => c.wa_id === m.from)?.profile?.name;
-            out.push({ kind: "incoming", channel: "whatsapp", senderId: m.from, text, mid: m.id, at: new Date(Number(m.timestamp ?? 0) * 1000 || Date.now()).toISOString(), ...(name && { name }) });
+            // A message Meta held back (131060, a first message on a number that is also in a phone's WhatsApp Business
+            // app): there are no words to answer; lib/agents/whatsappLinesCore.ts tells Niko instead.
+            if (m.type === "unsupported" && m.errors?.some((e) => Number(e.code) === 131060)) continue;
+            const tapped = m.button?.text ?? m.interactive?.button_reply?.title ?? m.interactive?.list_reply?.title ?? "";
+            const text = (m.text?.body ?? "").trim() || tapped.trim() || `[${m.type ?? "message"}]`;
+            const contact = contacts.find((c) => c.wa_id === m.from);
+            const name = contact?.profile?.name;
+            const userId = m.from_user_id ?? contact?.user_id;
+            const at = new Date(Number(m.timestamp ?? 0) * 1000 || Date.now()).toISOString();
+            const referral = adReferralOf(m.referral, at);
+            out.push({
+              kind: "incoming",
+              channel: "whatsapp",
+              senderId: m.from,
+              text,
+              mid: m.id,
+              at,
+              ...(name && { name }),
+              ...line,
+              ...(userId && { userId }),
+              ...(referral && { referral }),
+            });
           }
         } else if (change.field === "smb_message_echoes") {
           // Sent from the WhatsApp Business app on Niko's phone (messages the agent sends don't come back here).
-          for (const m of (value.message_echoes as Array<{ to?: string; id?: string; timestamp?: string; type?: string; text?: { body?: string } }> | undefined) ?? []) {
+          type Echo = { to?: string; to_user_id?: string; id?: string; timestamp?: string; type?: string; text?: { body?: string } };
+          for (const m of (value.message_echoes as Echo[] | undefined) ?? []) {
             if (!m.to || !m.id) continue;
-            out.push({ kind: "owner", channel: "whatsapp", senderId: m.to, text: (m.text?.body ?? "").trim() || `[${m.type ?? "message"}]`, mid: m.id, at: new Date(Number(m.timestamp ?? 0) * 1000 || Date.now()).toISOString(), fromAgent: false });
+            out.push({
+              kind: "owner",
+              channel: "whatsapp",
+              senderId: m.to,
+              text: (m.text?.body ?? "").trim() || `[${m.type ?? "message"}]`,
+              mid: m.id,
+              at: new Date(Number(m.timestamp ?? 0) * 1000 || Date.now()).toISOString(),
+              fromAgent: false,
+              ...line,
+              ...(m.to_user_id && { userId: m.to_user_id }),
+            });
           }
         }
       }
@@ -456,10 +830,13 @@ export function parseWebhook(body: unknown, appId?: string): ChatEvent[] {
 export function chatProblems(reply: string): string[] {
   const out: string[] = [];
   if (!reply.trim()) out.push("The reply is empty.");
-  if (reply.length > 450) out.push(`The reply is ${reply.length} characters (at most 300).`);
+  // Short like a text (Niko, 30 Nov 2026: long messages from an assistant put people off answering; 14 Dec: "I try to keep
+  // responses short because people don't take the time to read everything they're given"). Asked for under 120.
+  if (reply.length > 200) out.push(`The reply is ${reply.length} characters (at most 120).`);
   if ((reply.match(/(US)?\$\s?\d[\d,.]*\s*(k\b)?/gi) ?? []).length > 1) out.push("It quotes prices in its words (the cards show them).");
   if (/\b(account (no|number)|iban|swift|sort code|routing number)\b/i.test(reply)) out.push("It mentions bank details.");
   if (/(https?:\/\/\S+[\s\S]*){2,}/.test(reply)) out.push("It has more than one link.");
-  if (/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u.test(reply)) out.push("It has emojis.");
+  // One 🙏 when thanking is how the team texts (his WhatsApp chats with buyers, 30 Nov 2026); any other emoji is not.
+  if (/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u.test(reply.replace("🙏", "")) || reply.split("🙏").length > 2) out.push("It has emojis.");
   return out;
 }

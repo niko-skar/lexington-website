@@ -10,13 +10,42 @@ export type Area = (typeof AREAS)[number];
 export const areaLabel = (area: string | null | undefined) =>
   !area ? "No floor given" : area === "Ground" ? "Ground floor" : area === "Roof" || area === "Outside" ? area : `${area} floor`;
 
-/** Two lists: the site (shared with the foreman) and the house (the office only, never shown to a site login). */
-export const LISTS = ["site", "house"] as const;
+/**
+ * The lists: the site (shared with the foreman), the house, and Niko's own (23 Nov 2026: "make me a separate to do list
+ * only for me for things to do when out, or give me the options to put tags on it, so to do when out, computer work.
+ * etc."). The house and his own are the office's only, never shown to a site login.
+ */
+export const LISTS = ["site", "house", "mine"] as const;
 export type TodoList = (typeof LISTS)[number];
-export const listLabel = (list: TodoList) => (list === "house" ? "House to-do" : "Site to-do");
+const LIST_LABELS: Record<TodoList, string> = { site: "Site to-do", house: "House to-do", mine: "My to-do" };
+export const listLabel = (list: TodoList) => LIST_LABELS[list] ?? LIST_LABELS.site;
 
 export const MAX_TEXT = 600;
 export const MAX_NOTE = 300;
+
+/**
+ * Tags on his own list (one per job): these to start with, and any he makes himself. The list shows a group for each,
+ * and a row of them on top to show one only (what's left to do when out, say).
+ */
+export const STARTER_TAGS = ["When out", "Computer work", "Calls"] as const;
+export const MAX_TAG = 30;
+/** A tag as kept: one line, single spaces. */
+export const tidyTag = (value: string) => value.replace(/\s+/g, " ").trim();
+export const sameTag = (a: string | null | undefined, b: string | null | undefined) => !!a && !!b && a.toLowerCase() === b.toLowerCase();
+/** The tags to offer on his own list: the starter ones, then the others its jobs carry (A to Z). */
+export function tagsOn(tasks: TodoTask[]): string[] {
+  const out: string[] = [...STARTER_TAGS];
+  const own = tasks
+    .filter((t) => t.list === "mine" && t.tag)
+    .map((t) => t.tag as string)
+    .sort((a, b) => a.localeCompare(b));
+  for (const tag of own) if (!out.some((t) => sameTag(t, tag))) out.push(tag);
+  return out;
+}
+/** How many of these jobs carry each tag, in the order tagsOn gives (tags no job carries left out). */
+export function countTags(tasks: TodoTask[], tags = tagsOn(tasks)): [string, number][] {
+  return tags.map((tag): [string, number] => [tag, tasks.filter((t) => sameTag(t.tag, tag)).length]).filter(([, n]) => n > 0);
+}
 
 export interface TodoTask {
   id: string;
@@ -24,6 +53,8 @@ export interface TodoTask {
   list: TodoList;
   text: string;
   area: string | null;
+  /** On his own list: the job's tag ("When out", "Computer work", one of his own), or none. */
+  tag: string | null;
   urgent: boolean;
   status: "open" | "done";
   createdAt: string;
@@ -46,7 +77,7 @@ export interface TodoTask {
  * messages). To-do, Store, Expenses and Alerts are drawn in the one page; the roll call's three parts
  * (Today, Payday, Workers) are its own page, /todo/rollcall (lib/rollcall).
  */
-export const SECTIONS = ["todo", "store", "expenses", "alerts", "rollcall", "payday", "workers", "concrete", "buyers", "steel", "suppliers", "spending", "orders", "cashflow", "analysis", "asbuilt", "visits", "updates"] as const;
+export const SECTIONS = ["todo", "store", "expenses", "alerts", "rollcall", "payday", "workers", "concrete", "buyers", "steel", "suppliers", "spending", "orders", "cashflow", "analysis", "filings", "asbuilt", "visits", "updates", "prospects", "whatsapp"] as const;
 export type Section = (typeof SECTIONS)[number];
 /**
  * Concrete (the trucks on pour days, lib/concrete, 30 Oct 2026), Buyers (their payments and receipts,
@@ -61,20 +92,41 @@ export type Section = (typeof SECTIONS)[number];
  * see the site, booked by the visitors themselves, lib/siteVisits, the office only) came on 11 Nov 2026, and Site updates
  * (the progress reporter: site photos to the website's Construction Progress page, Facebook and Instagram,
  * lib/agents/progress, the office only) the same day (Niko: "make me the site update thing from the website and put it
- * on the app under asbuilt"): next to As-built on the laptop's rail.
+ * on the app under asbuilt"): next to As-built on the laptop's rail. The prospects (the CRM, lib/crm, until then only
+ * on the admin pages) came in on 19 Nov 2026 beside the site visits, the two of them one place on the bar, Customers,
+ * where Visits was (Niko: "add the CRM into the ERP app, change visits to customers and put the crm inside of that along
+ * with the existing site visit stuff"), and a login can open Customers alone (Rahma's).
  */
-export const PAGE_SECTIONS = ["todo", "store", "visits", "expenses", "alerts", "concrete", "buyers", "steel", "asbuilt", "updates", "suppliers", "spending", "orders", "cashflow", "analysis"] as const;
+export const PAGE_SECTIONS = ["todo", "store", "prospects", "whatsapp", "visits", "expenses", "alerts", "concrete", "buyers", "steel", "asbuilt", "updates", "suppliers", "spending", "orders", "cashflow", "analysis", "filings"] as const;
 export type PageSection = (typeof PAGE_SECTIONS)[number];
 export const isPageSection = (section: string): section is PageSection => (PAGE_SECTIONS as readonly string[]).includes(section);
 /**
  * Finance (Niko, 5 Nov 2026: "turn expenses into finance and house everything finance related in there"): one place
  * on the bar for the money parts, each a tab of it, in this order.
  */
-export const FINANCE_SECTIONS = ["expenses", "orders", "suppliers", "cashflow", "spending", "analysis", "buyers"] as const;
+export const FINANCE_SECTIONS = ["expenses", "orders", "suppliers", "cashflow", "spending", "analysis", "buyers", "filings"] as const;
 export type FinanceSection = (typeof FINANCE_SECTIONS)[number];
 export const isFinance = (section: string): section is FinanceSection => (FINANCE_SECTIONS as readonly string[]).includes(section);
-export type SiteSection = Exclude<Section, "expenses" | "alerts" | "buyers" | "steel" | "suppliers" | "spending" | "orders" | "cashflow" | "analysis" | "asbuilt" | "visits" | "updates">;
-export const SITE_SECTIONS: readonly SiteSection[] = ["todo", "store", "rollcall", "payday", "workers", "concrete"];
+/**
+ * Customers (19 Nov 2026): the prospects and the site visits, one place on the bar with a tab for each; and since
+ * 15 Dec 2026 the chats on The Lexington's WhatsApp number (Niko: "i want to see all the chats that the new phone number
+ * is responding to ... all in one place").
+ */
+export const CUSTOMER_SECTIONS = ["prospects", "whatsapp", "visits"] as const;
+export type CustomerSection = (typeof CUSTOMER_SECTIONS)[number];
+export const isCustomers = (section: string): section is CustomerSection => (CUSTOMER_SECTIONS as readonly string[]).includes(section);
+export type SiteSection = Exclude<Section, "expenses" | "alerts" | "buyers" | "steel" | "suppliers" | "spending" | "orders" | "cashflow" | "analysis" | "filings" | "asbuilt" | "updates">;
+/**
+ * What the office can tick for a login (the foreman, a storekeeper, the roll call clerk, someone in sales). Customers is
+ * one tick that opens all of its parts (the prospects, the WhatsApp chats and the site visits): a login has all or none.
+ */
+export const SITE_SECTIONS: readonly SiteSection[] = ["todo", "store", "rollcall", "payday", "workers", "concrete", "prospects", "whatsapp", "visits"];
+/** A login's parts as ticked, with Customers' parts kept together (a login with Customers since before 15 Dec 2026 gets WhatsApp too). */
+export function withCustomersTogether<T extends string>(sections: T[]): T[] {
+  const customers = sections.some((s) => isCustomers(s));
+  const rest = sections.filter((s) => !isCustomers(s));
+  return customers ? ([...rest, ...CUSTOMER_SECTIONS] as T[]) : rest;
+}
 const HREF: Record<Section, string> = {
   todo: "/todo/jobs",
   store: "/todo/store",
@@ -91,11 +143,19 @@ const HREF: Record<Section, string> = {
   orders: "/todo/orders",
   cashflow: "/todo/cashflow",
   analysis: "/todo/analysis",
+  filings: "/todo/filings",
   asbuilt: "/todo/asbuilt",
   visits: "/todo/visits",
   updates: "/todo/updates",
+  prospects: "/todo/customers",
+  whatsapp: "/todo/whatsapp",
 };
 export const sectionHref = (section: Section) => HREF[section];
+/** A prospect's page in the app (the CRM's /admin/crm/<id> on the admin pages). */
+export const prospectHref = (id: string) => `/todo/customers/${encodeURIComponent(id)}`;
+const PROSPECT_PATH_RE = /^\/todo\/customers\/([A-Za-z0-9_.-]{1,80})\/?$/;
+/** The prospect an app address opens, if it's one's page. */
+export const prospectOfPath = (path: string): string | null => PROSPECT_PATH_RE.exec(path)?.[1] ?? null;
 const SECTION_NAMES: Record<Section, string> = {
   todo: "To-do",
   store: "Store",
@@ -112,9 +172,12 @@ const SECTION_NAMES: Record<Section, string> = {
   orders: "Orders",
   cashflow: "Cash flow",
   analysis: "Analysis",
+  filings: "Tax & filings",
   asbuilt: "As-built",
-  visits: "Visits",
+  visits: "Site visits",
   updates: "Site updates",
+  prospects: "Prospects",
+  whatsapp: "WhatsApp",
 };
 export const sectionName = (section: Section) => SECTION_NAMES[section];
 /** Where a sign-in from the app may send someone back to. */
@@ -133,9 +196,15 @@ export const APP_PAGES: readonly string[] = [
   "/todo/orders",
   "/todo/cashflow",
   "/todo/analysis",
+  "/todo/filings",
   "/todo/asbuilt",
   "/todo/updates",
+  "/todo/visits",
+  "/todo/customers",
+  "/todo/whatsapp",
 ];
+/** An app page a sign-in may send someone back to: one of the above, or a prospect's page. */
+export const isAppPage = (path: string) => APP_PAGES.includes(path) || prospectOfPath(path) !== null;
 
 /** Who is using the page: Niko and other admins add and delete; a "site" login (the foreman) ticks. */
 export interface TodoMe {

@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { useOptimistic, useState, useTransition } from "react";
 
 import {
@@ -14,9 +13,11 @@ import { addDaysISO, daysUntil, dueLabel, dueState, firstName } from "@/lib/crm"
 import { phoneHref, whatsappUrl } from "@/lib/format";
 import type { Lead, LeadTask } from "@/lib/sanity/crmTypes";
 import { CopyNumber } from "./CopyNumber";
+import { LeadLink, runChange, useCrmHost } from "./CrmHost";
 import styles from "./Crm.module.css";
 import { useFollowUp } from "./FollowUp";
 import { StageSelect } from "./StageSelect";
+import { AssignButton, useAssign } from "./Team";
 import { useToast } from "./Toasts";
 import { aboutLine } from "./data";
 
@@ -38,7 +39,7 @@ interface Shown {
 
 const IDLE: Shown = { gone: false };
 
-type RowLead = Pick<Lead, "_id" | "name" | "phone" | "stage" | "interest" | "unitNumber" | "paymentPreference" | "context">;
+type RowLead = Pick<Lead, "_id" | "name" | "phone" | "stage" | "interest" | "unitNumber" | "paymentPreference" | "context" | "assignedTo">;
 
 // One open task. "me" rows are things Niko owes someone; "them" rows are
 // things Niko is waiting to receive (so there's a nudge on WhatsApp).
@@ -70,8 +71,11 @@ export function TaskRow({
   const [error, setError] = useState("");
   const toast = useToast();
   const followUp = useFollowUp();
+  const host = useCrmHost();
+  const assign = useAssign(lead);
 
-  if (shown.gone) return null;
+  // Done, moved out of the list, or given to someone else's list (or taken back from it).
+  if (shown.gone || assign.owner !== assign.saved) return null;
 
   const due = shown.due ?? task.due;
   const state = dueState(due, today);
@@ -96,7 +100,7 @@ export function TaskRow({
         data.set("taskKey", task._key);
         for (const [key, value] of Object.entries(fields)) data.set(key, value);
         try {
-          resolve(await action(data));
+          resolve(await runChange(host, action, data));
         } catch {
           setError("Couldn't save that. Please try again.");
           resolve(undefined);
@@ -114,7 +118,7 @@ export function TaskRow({
       data.set("leadId", lead._id);
       data.set("taskKey", task._key);
       data.set("noteKey", done.noteKey);
-      await reopenTaskAction(data);
+      await runChange(host, reopenTaskAction, data);
     });
     if (showLead && followUp && openCount <= 1 && !NO_FOLLOW_UP.includes(lead.stage)) {
       followUp.ask({ leadId: lead._id, name: lead.name });
@@ -129,7 +133,7 @@ export function TaskRow({
       data.set("leadId", lead._id);
       data.set("taskKey", task._key);
       data.set("due", previous);
-      await setTaskDueAction(data);
+      await runChange(host, setTaskDueAction, data);
     });
   }
 
@@ -138,9 +142,9 @@ export function TaskRow({
       <div className={styles.rowMain}>
         {showLead && (
           <div className={styles.rowTop}>
-            <Link href={`/admin/crm/${lead._id}`} className={styles.leadLink}>
+            <LeadLink id={lead._id} className={styles.leadLink}>
               {lead.name}
-            </Link>
+            </LeadLink>
             <StageSelect leadId={lead._id} stage={lead.stage} />
           </div>
         )}
@@ -180,6 +184,7 @@ export function TaskRow({
             <CopyNumber phone={lead.phone} />
           </>
         )}
+        {showLead && <AssignButton assign={assign} />}
         {!showLead && (
           <button
             type="button"

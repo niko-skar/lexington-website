@@ -15,12 +15,14 @@ import { setAreaUnit, useAreaUnit } from "./useAreaUnit";
 import { floorTierName, isTierClamped, priceAtTier, tierAddon } from "@/lib/pricing";
 import { StatusBadge } from "./StatusBadge";
 import { withVat, type Vat } from "@/lib/vat";
+import { calculatorHref } from "@/lib/calculatorLink";
 
 import { UnitDetailModal } from "./UnitDetailModal";
 import { CompareModal } from "./CompareModal";
 import { VatNote, VatTag } from "./Vat";
 import { has3DModel, levelOfPlan, warm3D } from "./Penthouse3D";
 import { PackageTiers } from "./PackageTiers";
+import { PriceListForm } from "./PriceListForm";
 import styles from "./UnitFinder.module.css";
 
 type FloorFilter = number | "all";
@@ -105,9 +107,15 @@ interface UnitFinderProps {
   tiers: PackageTier[];
   /** VAT on the prices (Site settings; off until registered). */
   vat: Vat;
+  /** The WhatsApp number (Site settings), for the WhatsApp button in a home's pop-up. */
+  whatsappPhone: string;
 }
 
-export function UnitFinder({ units, tiers, vat }: UnitFinderProps) {
+/** The kinds of home as a buyer says them, smallest first (the row of kinds at the top of the list). */
+const TYPE_WORDS = ["Studios", "One bedroom", "Two bedrooms", "Three bedrooms", "Duplex penthouses"];
+const typeWords = (type: string) => TYPE_WORDS[typeRank(type)] ?? type;
+
+export function UnitFinder({ units, tiers, vat, whatsappPhone }: UnitFinderProps) {
   // The filters a click picked; null until then (the link's filter, else All).
   const [floorPick, setFloor] = useState<FloorFilter | null>(null);
   const [typePick, setType] = useState<TypeFilter | null>(null);
@@ -214,6 +222,25 @@ export function UnitFinder({ units, tiers, vat }: UnitFinderProps) {
 
   const availableInFiltered = filtered.filter((u) => u.status === "available").length;
 
+  // The row of kinds at the top of the list (Niko, 24 Nov 2026: homes first; on a phone the first home used to sit three
+  // screens down, under the finish packages). Each kind says how many are still for sale and the lowest price among
+  // those, at the finish chosen under the list; picking one filters the list.
+  const kinds = [...types]
+    .sort((a, b) => typeRank(a) - typeRank(b) || a.localeCompare(b))
+    .map((t) => {
+      const forSale = units.filter((u) => u.bedroomType === t && u.status === "available");
+      return { type: t, available: forSale.length, from: forSale.length > 0 ? Math.min(...forSale.map(shownAt)) : null };
+    });
+  const availableAll = units.filter((u) => u.status === "available").length;
+  const tierName = tiers.find((t) => t.key === selectedTier)?.name ?? null;
+
+  function pickType(t: TypeFilter) {
+    setType(t);
+    // On a phone the list sits under the other filters: bring its top up (a laptop already shows it).
+    const list = document.getElementById("pricing-list");
+    if (list && list.getBoundingClientRect().top > window.innerHeight * 0.75) list.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
   function handleSort(column: SortColumn) {
     setSortColumn(column);
     if (sortBy === column) {
@@ -239,22 +266,48 @@ export function UnitFinder({ units, tiers, vat }: UnitFinderProps) {
   }
 
   const compareUnits = units.filter((u) => compareIds.includes(u._id));
+  const compareForSale = compareUnits.filter((u) => u.status === "available");
 
   return (
-    <div>
-      <div className={styles.packages}>
-        <PackageTiers tiers={tiers} selected={selectedTier} onSelect={setSelectedTier} vat={vat} />
-      </div>
-
+    // One region for the tap check: a filter or a finish changes the list, not itself.
+    <div data-visit-region>
       {/* scrollMarginTop clears the sticky header (100px), so #pricing
           lands right under it instead of the browser's default
           flush-to-viewport-top jump. */}
-      <div id="pricing" className={styles.filters} style={{ scrollMarginTop: 140 }}>
+      <div id="pricing" style={{ scrollMarginTop: 140 }}>
+        <div className={styles.kinds} role="group" aria-label="Kind of home">
+          <button type="button" className={styles.kind} aria-pressed={type === "all"} onClick={() => pickType("all")}>
+            <span className={styles.kindName}>All homes</span>
+            <span className={styles.kindLeft}>{availableAll} available</span>
+          </button>
+          {kinds.map((k) => (
+            <button key={k.type} type="button" className={styles.kind} aria-pressed={type === k.type} onClick={() => pickType(k.type)}>
+              <span className={styles.kindName}>{typeWords(k.type)}</span>
+              <span className={styles.kindFrom}>
+                {k.from !== null ? (
+                  <>
+                    from {formatUSD(k.from)}
+                    <VatTag vat={vat} />
+                  </>
+                ) : (
+                  "All reserved or sold"
+                )}
+              </span>
+              <span className={styles.kindLeft}>{k.available} available</span>
+            </button>
+          ))}
+        </div>
+
+        {/* For visitors not ready to talk (Niko, 25 Nov 2026): the price list by email or WhatsApp, folded to one line here. */}
+        <PriceListForm from="/residences" collapsed />
+
+        <div className={styles.filters}>
         <div className={styles.filterGroup}>
           <span className={styles.filterLabel}>Floor</span>
           <div className={styles.pills}>
             <button
               className={floor === "all" ? styles.pillActive : styles.pill}
+              aria-pressed={floor === "all"}
               onClick={() => setFloor("all")}
             >
               All
@@ -263,30 +316,10 @@ export function UnitFinder({ units, tiers, vat }: UnitFinderProps) {
               <button
                 key={f}
                 className={floor === f ? styles.pillActive : styles.pill}
+                aria-pressed={floor === f}
                 onClick={() => setFloor(f)}
               >
                 {formatFloor(f)}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <div className={styles.filterGroup}>
-          <span className={styles.filterLabel}>Type</span>
-          <div className={styles.pills}>
-            <button
-              className={type === "all" ? styles.pillActive : styles.pill}
-              onClick={() => setType("all")}
-            >
-              All
-            </button>
-            {types.map((t) => (
-              <button
-                key={t}
-                className={type === t ? styles.pillActive : styles.pill}
-                onClick={() => setType(t)}
-              >
-                {t}
               </button>
             ))}
           </div>
@@ -299,6 +332,7 @@ export function UnitFinder({ units, tiers, vat }: UnitFinderProps) {
               <button
                 key={s}
                 className={status === s ? styles.pillActive : styles.pill}
+                aria-pressed={status === s}
                 onClick={() => setStatus(s)}
               >
                 {s === "all" ? "All" : s[0].toUpperCase() + s.slice(1)}
@@ -323,10 +357,17 @@ export function UnitFinder({ units, tiers, vat }: UnitFinderProps) {
             ))}
           </div>
         </div>
+        </div>
       </div>
 
       <div id="pricing-list" className={styles.count} style={{ scrollMarginTop: 120 }}>
         {availableInFiltered} of {filtered.length} shown are available
+        {tiers.length > 1 && tierName && (
+          <span className={styles.countFinish}>
+            {" "}
+            · Prices with the {tierName} finish. <a href="#finishes">Finish packages</a>
+          </span>
+        )}
       </div>
 
       <div className={styles.tableWrap}>
@@ -491,6 +532,15 @@ export function UnitFinder({ units, tiers, vat }: UnitFinderProps) {
       )}
       <VatNote vat={vat} />
 
+      <div className={styles.priceList} id="price-list">
+        <PriceListForm from="/residences" />
+      </div>
+
+      {/* The finish packages, under the homes (they used to come first): choosing one changes the prices in the list. */}
+      <div id="finishes" className={styles.packages} style={{ scrollMarginTop: 120 }}>
+        <PackageTiers tiers={tiers} selected={selectedTier} onSelect={setSelectedTier} vat={vat} />
+      </div>
+
       {openUnit && (
         <UnitDetailModal
           unit={openUnit}
@@ -499,6 +549,7 @@ export function UnitFinder({ units, tiers, vat }: UnitFinderProps) {
           tiers={tiers}
           selectedTier={selectedTier}
           vat={vat}
+          whatsappPhone={whatsappPhone}
           onClose={() => {
             setSelectedUnit(null);
             setLinkClosed(true);
@@ -508,13 +559,21 @@ export function UnitFinder({ units, tiers, vat }: UnitFinderProps) {
 
       {compareUnits.length > 0 && (
         <div className={styles.compareBar}>
-          <span className={styles.compareBarCount}>
-            {compareUnits.length} of {MAX_COMPARE} selected — {compareUnits.map((u) => u.unitNumber).join(", ")}
-          </span>
-          <div className={styles.compareBarActions}>
+          <div className={styles.compareBarTop}>
+            <span className={styles.compareBarCount}>
+              {compareUnits.length} of {MAX_COMPARE} selected — {compareUnits.map((u) => u.unitNumber).join(", ")}
+            </span>
             <button className={styles.compareBarClear} onClick={() => setCompareIds([])}>
               Clear
             </button>
+          </div>
+          <div className={styles.compareBarActions}>
+            {/* The picked homes' payments side by side, on the price calculator (only homes still for sale have one). */}
+            {compareForSale.length > 0 && (
+              <a className={styles.compareBarPayments} href={calculatorHref(compareForSale.map((u) => u.unitNumber))}>
+                <span className={styles.compareBarWide}>Compare&nbsp;</span>payments
+              </a>
+            )}
             <button
               className={styles.compareBarButton}
               disabled={compareUnits.length < 2}

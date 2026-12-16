@@ -28,8 +28,12 @@ export function ProgressGallery({ updates }: { updates: ConstructionUpdate[] }) 
   const [filter, setFilter] = useState<string | "all">("all");
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
 
+  // Newest photo first, under every button (Niko, 25 Nov 2026: "if i click a floor, or any of these buttons, make sure
+  // its the most recent photo first to the oldest"). `order` is the site's timeline: the progress reporter adds each new
+  // photo after the last, and older photos added later were slotted in by date (decimal orders), so it reads newest
+  // first backwards. The buttons themselves stay in building order.
   const filtered = useMemo(
-    () => updates.filter((u) => filter === "all" || u.stage === filter),
+    () => updates.filter((u) => filter === "all" || u.stage === filter).sort((a, b) => b.order - a.order),
     [updates, filter]
   );
 
@@ -45,19 +49,23 @@ export function ProgressGallery({ updates }: { updates: ConstructionUpdate[] }) 
 
   const active = lightboxIndex !== null ? filtered[lightboxIndex] : null;
 
+  // One region for the tap check: a filter changes the photos under it, Next changes the photo in the pop-up.
   return (
-    <>
-      <div className={styles.filters}>
+    <div data-visit-region style={{ display: "contents" }}>
+      {/* Inside the Gallery's Progress (25 Nov 2026), under its own All: so "All stages". */}
+      <div className={styles.filters} role="group" aria-label="Stage">
         <button
           className={filter === "all" ? styles.chipActive : styles.chip}
+          aria-pressed={filter === "all"}
           onClick={() => setFilter("all")}
         >
-          All
+          All stages
         </button>
         {stages.map((s) => (
           <button
             key={s}
             className={filter === s ? styles.chipActive : styles.chip}
+            aria-pressed={filter === s}
             onClick={() => setFilter(s)}
           >
             {s}
@@ -98,6 +106,6 @@ export function ProgressGallery({ updates }: { updates: ConstructionUpdate[] }) 
           onNext={showNext}
         />
       )}
-    </>
+    </div>
   );
 }

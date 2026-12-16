@@ -1,8 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 
 import { debitGuess, debitWords, isInflow, money, shopOf, todayISO, type BankDebit, type Expense } from "@/lib/expenses/shared";
+import type { SupplierTax } from "@/lib/filings/shared";
 import type { BookLists } from "@/lib/quickbooks/books";
 import type { OpenArrival } from "@/lib/store/deliveries";
 import type { StoreItem } from "@/lib/store/shared";
@@ -11,7 +12,8 @@ import type { OpenBill } from "@/lib/suppliers/shared";
 import { AccessSheet } from "./AccessSheet";
 import { send, startPolling, when } from "./api";
 import { BankDebits } from "./BankDebits";
-import { ExpenseBook, receiptDownload } from "./ExpenseBook";
+import { BuyerMoneySheet, type BuyerToast } from "./BuyerMoney";
+import { ExpenseBook, receiptDownload, searchWords } from "./ExpenseBook";
 import { ExpenseForm, niceDate, type ExpensePrefill } from "./ExpenseForm";
 import site from "./Site.module.css";
 import { SiteHeader, SiteMenu } from "./SiteChrome";
@@ -21,7 +23,7 @@ import styles from "./Todo.module.css";
 // The expense log (the office only): the entry form, then the totals and the list. The page holds
 // the entries; the form keeps its own state so typing stays quick on a phone.
 
-type ToastData = { text: string; tone?: "error"; action?: { label: string; run: () => void } };
+type ToastData = { text: string; tone?: "error"; action?: { label: string; run: () => void }; /** How long it stays (3.5 s unless said). */ ms?: number };
 
 /** The form into view: on a phone it's above the list; on a laptop it sits beside it, so only its column goes back to the top. */
 function showForm() {
@@ -29,7 +31,7 @@ function showForm() {
   if (side && getComputedStyle(side).position === "sticky") side.scrollTo({ top: 0, behavior: "smooth" });
   else document.getElementById("exp-form")?.scrollIntoView({ behavior: "smooth", block: "start" });
 }
-type ExpensesData = { expenses: Expense[]; items: StoreItem[]; arrivals?: OpenArrival[]; pending?: BankDebit[]; books?: BookLists; bills?: OpenBill[]; vendors?: string[] };
+type ExpensesData = { expenses: Expense[]; items: StoreItem[]; arrivals?: OpenArrival[]; pending?: BankDebit[]; books?: BookLists; bills?: OpenBill[]; vendors?: string[]; tax?: SupplierTax | null };
 type SheetState = { configured: boolean; waiting: number; failed: number; lastSyncedAt: string | null; sheetUrl: string | null };
 
 const sortExpenses = (list: Expense[]) =>
@@ -232,7 +234,7 @@ export function ExpensesApp({
   /** Opens the steel page (the steel card's button). */
   onSteel: () => void;
   /** "Pay" on a supplier's bill (lib/suppliers): the form starts filled in for it. "at" makes the same one count again. */
-  payBill?: { payment: { billId: string; supplier: string; amount: number; description: string; bill: OpenBill; receipt?: { id: string; url: string; type: string } | null }; at: number } | null;
+  payBill?: { payment: { billId: string; supplier: string; amount: number; description: string; bill: OpenBill; receipt?: { id: string; url: string; type: string } | null; part?: boolean }; at: number } | null;
   /** "Pay it now" on a purchase order (lib/orders): the form starts filled in for it. */
   payOrder?: { prefill: ExpensePrefill; at: number } | null;
   /** Finance's tabs, under the header. */
@@ -252,6 +254,8 @@ export function ExpensesApp({
   // The suppliers' bills still to pay, and QuickBooks' supplier names (lib/suppliers).
   const [bills, setBills] = useState<OpenBill[]>(initial?.bills ?? []);
   const [vendors, setVendors] = useState<string[]>(initial?.vendors ?? []);
+  // The switch-over and each supplier's tax kind and TIN (Tax & filings): the form's "Tax to keep back".
+  const [tax, setTax] = useState<SupplierTax | null>(initial?.tax ?? null);
   const [prefill, setPrefill] = useState<ExpensePrefill | null>(null);
   const prefillRef = useRef<ExpensePrefill | null>(null);
   const pendingCount = useRef(pending.length);
@@ -267,6 +271,14 @@ export function ExpensesApp({
   const [menuOpen, setMenuOpen] = useState(false);
   const [accessOpen, setAccessOpen] = useState(false);
   const [editing, setEditing] = useState<Expense | null>(null);
+  // A money in that is a buyer's payment (BuyerMoney.tsx): the office's logins that can open Buyers say whose.
+  const buyersOk = me.kind === "admin" && me.sections.includes("buyers");
+  const [buyerFor, setBuyerFor] = useState<Expense | null>(null);
+  // The search box over the page: what it finds shows instead of the totals, from every month. The list follows a
+  // moment behind the typing, so the box stays quick on a phone.
+  const [query, setQuery] = useState("");
+  const search = useDeferredValue(query);
+  const searching = searchWords(search).length > 0;
   const [formKey, setFormKey] = useState(0);
   const [justSaved, setJustSaved] = useState(false);
   const saving = useRef(false);
@@ -280,7 +292,7 @@ export function ExpensesApp({
   const showToast = useCallback((data: ToastData) => {
     clearTimeout(toastTimer.current);
     setToast(data);
-    toastTimer.current = setTimeout(() => setToast(null), 3500);
+    toastTimer.current = setTimeout(() => setToast(null), data.ms ?? 3500);
   }, []);
 
   const refresh = useCallback(async () => {
@@ -304,12 +316,13 @@ export function ExpensesApp({
       const sig = x + JSON.stringify(items) + JSON.stringify(store.arrivals ?? []);
       if (sig === lastServer.current || startedAt < localAt.current) return;
       lastServer.current = sig;
-      const got = JSON.parse(x) as { expenses: Expense[]; pending?: BankDebit[]; books?: BookLists; bills?: OpenBill[]; vendors?: string[] };
+      const got = JSON.parse(x) as { expenses: Expense[]; pending?: BankDebit[]; books?: BookLists; bills?: OpenBill[]; vendors?: string[]; tax?: SupplierTax | null };
       setExpenses(got.expenses);
       setPending(got.pending ?? []);
       if (got.books) setBooks(got.books);
       if (got.bills) setBills(got.bills);
       if (got.vendors) setVendors(got.vendors);
+      if (got.tax) setTax(got.tax);
       setItems(items);
       setArrivals(store.arrivals ?? []);
     } catch {
@@ -340,7 +353,8 @@ export function ExpensesApp({
     setEditing(x);
     setJustSaved(false);
     setFormKey((k) => k + 1);
-    showForm();
+    // After the redraw: during a search on a phone the form only comes back for the entry tapped.
+    setTimeout(showForm, 50);
   }, []);
 
   const onCancel = useCallback(() => {
@@ -382,12 +396,20 @@ export function ExpensesApp({
       setFormKey((k) => k + 1);
       const stockNote = expense.toStore && expense.qty ? ` · ${expense.qty} into the store` : "";
       const extraNote = extras.length ? ` + ${extras.map((e) => `${e.description} ${money(e.amount)}`).join(", ")}` : "";
-      showToast({ text: wasEdit ? `Changes saved · ${expense.ref ?? ""}` : `${isInflow(expense) ? "Money in saved" : "Expense saved"} · ${expense.ref ?? ""} · ${money(expense.amount)}${extraNote}${stockNote}` });
+      // A new payment of a supplier's bill: what's left on it now (all its payments, this one too), or that it's paid off.
+      const bill = !wasEdit && expense.billId ? bills.find((b) => b.id === expense.billId) : undefined;
+      let billNote = "";
+      if (bill) {
+        const before = expenses.filter((e) => e.id !== expense.id && e.kind === "expense" && e.billId === bill.id).reduce((n, e) => n + e.amount, 0);
+        const left = Math.round((bill.amount - before - expense.amount) * 100) / 100;
+        billNote = left > 0.004 ? ` · ${money(left)} left on ${bill.appRef ?? "the bill"}` : ` · ${bill.appRef ?? "the bill"} paid off`;
+      }
+      showToast({ text: wasEdit ? `Changes saved · ${expense.ref ?? ""}` : `${isInflow(expense) ? "Money in saved" : expense.billId ? "Payment saved" : "Expense saved"} · ${expense.ref ?? ""} · ${money(expense.amount)}${billNote}${extraNote}${stockNote}` });
       // The store's stock may have moved (a purchase into the store room, or one changed), a bank debit matched it, or a
       // supplier's bill has less left to pay.
       if (expense.toStore || wasEdit || expense.billId || pendingCount.current > 0) void refresh();
     },
-    [refresh, showToast]
+    [refresh, showToast, bills, expenses]
   );
 
   const onDeleted = useCallback(
@@ -399,6 +421,23 @@ export function ExpensesApp({
       setFormKey((k) => k + 1);
       showToast({ text: `Deleted ${expense.ref ?? ""}` });
       if (expense.toStore) void refresh();
+    },
+    [refresh, showToast]
+  );
+
+  // A money in became (or stopped being) a buyer's payment: the entry as it is now, still open in the form.
+  const onBuyerMoney = useCallback(
+    (expense: Expense | null, toast: BuyerToast) => {
+      setBuyerFor(null);
+      showToast({ ...toast, ms: 8000 });
+      if (!expense) {
+        void refresh();
+        return;
+      }
+      localAt.current = Date.now();
+      setExpenses((list) => sortExpenses(list.map((e) => (e.id === expense.id ? expense : e))));
+      setEditing((now) => (now && now.id === expense.id ? expense : now));
+      setFormKey((k) => k + 1);
     },
     [refresh, showToast]
   );
@@ -427,12 +466,14 @@ export function ExpensesApp({
     [expenses]
   );
 
-  // "Pay" on a supplier's bill: a new expense to that supplier for what's left, paying that bill.
+  // "Pay" on a supplier's bill: a new expense to that supplier for what's left, paying that bill. "Pay part": the
+  // amount is left to type, and what it doesn't pay stays on the bill.
   useEffect(() => {
     if (!payBill) return;
     const timer = setTimeout(() => {
       if (saving.current) return;
       const { payment } = payBill;
+      const bill = payment.bill.appRef ?? "the bill";
       // The bill may be newer than the bills this part read: add it, or the form can't keep it.
       setBills((bs) => (bs.some((b) => b.id === payment.bill.id) ? bs : [...bs, payment.bill]));
       setEditing(null);
@@ -440,11 +481,13 @@ export function ExpensesApp({
         billId: payment.billId,
         receipt: payment.receipt ?? null,
         date: todayISO(),
-        amount: payment.amount,
+        amount: payment.part ? 0 : payment.amount,
         method: null,
         supplier: payment.supplier,
         description: payment.description,
-        note: "Paying a supplier's bill: say how it was paid, add the receipt, and save. In QuickBooks it goes in as that bill's payment.",
+        note: payment.part
+          ? `Paying part of ${bill} (${money(payment.bill.left)} left): type what you paid now, say how it was paid, and save. The rest stays on the bill to pay later. In QuickBooks it goes in as a part payment of that bill.`
+          : `Paying ${bill}: say how it was paid, add the receipt, and save. In QuickBooks it goes in as that bill's payment. Paying only part of it? Change the amount: the rest stays on the bill.`,
       });
       setJustSaved(false);
       setFormKey((k) => k + 1);
@@ -528,7 +571,8 @@ export function ExpensesApp({
     for (const x of expenses) {
       if (!x.date.startsWith(thisMonth)) continue;
       if (isInflow(x)) inn += x.amount;
-      else out += x.amount;
+      // A payment of the company's own taxes isn't spending: that tax is in the prices and wages already.
+      else if (!x.taxPaid) out += x.amount;
     }
     return { out, inn };
   }, [expenses]);
@@ -560,7 +604,37 @@ export function ExpensesApp({
           <p className={styles.loading}>Loading the expenses…</p>
         ) : (
           <>
-            <div className={site.deskSplit}>
+            {/* Niko, 23 Nov 2026: "i need to be able to search through them so i can find things i've already paid quickly". */}
+            <div className={site.search} role="search">
+              <svg className={site.searchIcon} viewBox="0 0 24 24" aria-hidden="true">
+                <circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" strokeWidth="2.2" />
+                <path d="M15.5 15.5 21 21" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" />
+              </svg>
+              <input
+                type="search"
+                className={site.searchInput}
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") setQuery("");
+                  // A phone's Search key: the keyboard goes, the entries found stay.
+                  else if (e.key === "Enter") e.currentTarget.blur();
+                }}
+                placeholder="Search: who you paid, what for, amount, EXP-…"
+                aria-label="Search the expenses"
+                enterKeyHint="search"
+                autoComplete="off"
+                spellCheck={false}
+              />
+              {query && (
+                <button type="button" className={site.searchClear} onClick={() => setQuery("")} aria-label="Clear the search">
+                  ×
+                </button>
+              )}
+            </div>
+            {/* During a search a phone shows what it found straight under the box: the form only for an entry tapped (or one
+                being started from a bank text or a bill). A laptop keeps the form beside the list. */}
+            <div className={`${site.deskSplit} ${searching && !editing && !prefill ? site.searching : ""}`}>
             <div id="exp-side" className={site.deskSide}>
             <BankDebits pending={pending} completing={prefill?.debitId ?? null} onComplete={onComplete} onDismiss={(d) => void onDismiss(d)} />
             <ExpenseForm
@@ -570,6 +644,8 @@ export function ExpensesApp({
               books={books}
               bills={bills}
               vendors={vendors}
+              tax={tax}
+              onTax={setTax}
               expenses={expenses}
               items={items}
               arrivals={arrivals}
@@ -578,12 +654,15 @@ export function ExpensesApp({
               onCancel={onCancel}
               onBusy={onBusy}
               onOpenReceipt={onOpenReceipt}
-              focusAmount={justSaved}
+              focusAmount={justSaved || (!!prefill?.billId && !(prefill.amount > 0))}
+              buyersOk={buyersOk}
+              onFromBuyer={setBuyerFor}
+              onBuyerChanged={onBuyerMoney}
             />
             </div>
             <div>
-            <SteelCard expenses={expenses} items={items} onOpen={onSteel} />
-            <ExpenseBook expenses={expenses} editingId={editing?.id ?? null} onEdit={onEdit} onOpenReceipt={onOpenReceipt} />
+            {!searching && <SteelCard expenses={expenses} items={items} onOpen={onSteel} />}
+            <ExpenseBook expenses={expenses} editingId={editing?.id ?? null} onEdit={onEdit} onOpenReceipt={onOpenReceipt} query={search} />
             </div>
             </div>
           </>
@@ -597,6 +676,7 @@ export function ExpensesApp({
         </SiteMenu>
       )}
       {accessOpen && <AccessSheet onClose={() => setAccessOpen(false)} />}
+      {buyerFor && <BuyerMoneySheet entry={buyerFor} onClose={() => setBuyerFor(null)} onDone={onBuyerMoney} />}
 
       {lightbox && (
         <div className={styles.lightbox} onClick={() => setLightbox(null)} role="dialog" aria-label="Receipt">

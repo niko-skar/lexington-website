@@ -1,6 +1,7 @@
 import { after } from "next/server";
 
 import { debitFor, listPendingDebits, pendingDebit, settleDebit } from "@/lib/expenses/bankDebit";
+import { supplierTax } from "@/lib/filings/server";
 import { createWithExtras, listExpenses, totalWithExtras } from "@/lib/expenses/server";
 import { syncExpense } from "@/lib/expenses/sheet";
 import { cachedBookLists } from "@/lib/quickbooks/booksCache";
@@ -18,11 +19,12 @@ export const maxDuration = 60;
 export async function GET(): Promise<Response> {
   try {
     await requireTodoUser(true, "expenses");
-    const [expenses, pending, books, bills, vendors] = await Promise.all([listExpenses(), listPendingDebits(), cachedBookLists(), listBills(), cachedVendors()]);
+    const [expenses, pending, books, bills, vendors, tax] = await Promise.all([listExpenses(), listPendingDebits(), cachedBookLists(), listBills(), cachedVendors(), supplierTax().catch(() => null)]);
     // The QuickBooks classes and locations, read again when they're a few hours old (for next time).
     after(() => refreshBookLists());
-    // The suppliers' bills still to pay ("Pays a bill?") and QuickBooks' supplier names (the form's suggestions).
-    return Response.json({ expenses, pending, books, bills: openBillsOf(bills, expenses, ghanaDay()), vendors: vendors.vendors.map((v) => v.name) }, { headers: { "Cache-Control": "no-store" } });
+    // The suppliers' bills still to pay ("Pays a bill?") and QuickBooks' supplier names (the form's suggestions), and
+    // the switch-over with each supplier's tax kind and TIN (the form's "Tax to keep back").
+    return Response.json({ expenses, pending, books, bills: openBillsOf(bills, expenses, ghanaDay()), vendors: vendors.vendors.map((v) => v.name), tax }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     return errorResponse(error);
   }

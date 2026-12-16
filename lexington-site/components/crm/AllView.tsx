@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { useState } from "react";
 
 import { SOURCES, STAGES, dueLabel, dueState, paymentLabel } from "@/lib/crm";
@@ -9,8 +8,10 @@ import { phoneHref, whatsappUrl } from "@/lib/format";
 import type { Lead } from "@/lib/sanity/crmTypes";
 import { CopyNumber } from "./CopyNumber";
 import styles from "./Crm.module.css";
+import { LeadLink } from "./CrmHost";
 import { StageSelect } from "./StageSelect";
-import { nextTaskOf, unitLine } from "./data";
+import { OwnerTag, useTeam } from "./Team";
+import { nextTaskOf, ownerOf, unitLine } from "./data";
 
 const DUE_CLASS = {
   overdue: styles.dueOverdue,
@@ -34,6 +35,7 @@ export function AllView({
   stage: string;
   source: string;
 }) {
+  const team = useTeam();
   const [q, setQ] = useState(q0);
   const [stage, setStage] = useState(stage0);
   const [source, setSource] = useState(source0);
@@ -112,10 +114,11 @@ export function AllView({
               <div key={lead._id} className={styles.row}>
                 <div className={styles.rowMain}>
                   <div className={styles.rowTop}>
-                    <Link href={`/admin/crm/${lead._id}`} className={styles.leadLink}>
+                    <LeadLink id={lead._id} className={styles.leadLink}>
                       {lead.name}
-                    </Link>
+                    </LeadLink>
                     <StageSelect leadId={lead._id} stage={lead.stage} />
+                    <OwnerTag owner={ownerOf(lead, team)} />
                   </div>
                   <div className={styles.rowMeta}>
                     <span>{unitLine(lead)}</span>
@@ -145,9 +148,9 @@ export function AllView({
                       <CopyNumber phone={lead.phone} />
                     </>
                   )}
-                  <Link href={`/admin/crm/${lead._id}`} className={styles.btn}>
+                  <LeadLink id={lead._id} className={styles.btn}>
                     Open
-                  </Link>
+                  </LeadLink>
                 </div>
               </div>
             );

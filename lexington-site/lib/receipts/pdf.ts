@@ -49,6 +49,10 @@ export interface ReceiptData {
   };
   /** The payment in US dollars, when it can be worked out. */
   usdEquivalent: number | null;
+  /** From the switch-over: the company that received it (Tax & filings' company details). */
+  company?: { name: string; tin: string | null } | null;
+  /** The company's VAT in it (from the VAT date): the price before tax and each tax, and GRA's E-VAT invoice number once typed. */
+  vat?: { value: number; vat: number; nhil: number; getfund: number; tax: number; evat: string | null } | null;
   /** Where the account stands once this payment is counted; null if a Cedi payment has no rate. */
   account: { contractPriceUSD: number; paidToDateUSD: number; balanceUSD: number } | null;
   contact: { phone?: string; email?: string; address?: string };
@@ -57,7 +61,7 @@ export interface ReceiptData {
 export async function buildReceiptPdf(data: ReceiptData): Promise<Uint8Array> {
   const pdf = await PDFDocument.create();
   pdf.setTitle(`Payment receipt ${data.receiptNumber}`);
-  pdf.setAuthor("The Lexington");
+  pdf.setAuthor(data.company?.name || "The Lexington");
   pdf.setSubject(`Receipt for a payment towards ${unitsText(data.unitNumber)}`);
   pdf.setCreationDate(new Date());
 
@@ -115,6 +119,7 @@ export async function buildReceiptPdf(data: ReceiptData): Promise<Uint8Array> {
   page.drawRectangle({ x: 0, y: PAGE_H - 120, width: PAGE_W, height: 120, color: NAVY });
   draw("The Lexington", MARGIN, PAGE_H - 64, serifBold, 28, PAPER);
   draw("AN OLYMPIAN DEVELOPMENT", MARGIN, PAGE_H - 86, sansBold, 7.5, BRASS_LT);
+  if (data.company) draw(`${data.company.name}${data.company.tin ? `  ·  TIN ${data.company.tin}` : ""}`, MARGIN, PAGE_H - 104, sans, 8, PAPER_DIM);
   draw("PAYMENT RECEIPT", PAGE_W - MARGIN, PAGE_H - 58, sansBold, 9, BRASS_LT, "right");
   draw(data.receiptNumber, PAGE_W - MARGIN, PAGE_H - 84, serifBold, 20, PAPER, "right");
 
@@ -167,17 +172,25 @@ export async function buildReceiptPdf(data: ReceiptData): Promise<Uint8Array> {
 
   // ---- payment details ----
   y -= amountH + 36;
-  const rows: [string, string][] = [
-    ["Payment method", data.payment.methodLabel],
-    ["Payment date", longDate(data.payment.date)],
-    ["Received towards", `Purchase of ${unitsText(data.unitNumber)}, The Lexington`],
-  ];
+  const rows: [string, string][] = [["Payment method", data.payment.methodLabel]];
+  // With the tax shown, the payment date is left to the top of the page (it's there too): the page stays one page.
+  if (!data.vat) rows.push(["Payment date", longDate(data.payment.date)]);
+  rows.push(["Received towards", `Purchase of ${unitsText(data.unitNumber)}, The Lexington`]);
+  if (data.vat) {
+    const cur = isGhs ? "GHS" : "USD";
+    rows.push([
+      "Tax in this payment",
+      `${cur} ${money(data.vat.tax)}: VAT 15% ${money(data.vat.vat)}  ·  NHIL 2.5% ${money(data.vat.nhil)}  ·  GETFund 2.5% ${money(data.vat.getfund)} (${cur} ${money(data.vat.value)} before tax)`,
+    ]);
+    rows.push(["E-VAT invoice", data.vat.evat ? `No. ${data.vat.evat}, issued on GRA's E-VAT system` : "Issued separately on GRA's E-VAT system"]);
+  }
   if (data.payment.note?.trim()) rows.push(["Note", data.payment.note.trim().slice(0, 160)]);
+  const gap = rows.length > 4 ? 10 : 14;
   for (const [name, value] of rows) {
     label(name, MARGIN, y);
     const lines = wrap(value, sans, 11, CONTENT_W - 170);
     lines.forEach((line, i) => draw(line, MARGIN + 170, y - i * 14, sans, 11));
-    y -= 14 * Math.max(lines.length, 1) + 14;
+    y -= 14 * Math.max(lines.length, 1) + gap;
   }
 
   // ---- account position ----
@@ -216,7 +229,7 @@ export async function buildReceiptPdf(data: ReceiptData): Promise<Uint8Array> {
     color: BRASS,
   });
   const statement = wrap(
-    `This receipt confirms that the payment above was received towards the purchase of ${unitsText(data.unitNumber)} at The Lexington. It was issued electronically from the payment record on the buyer's account and is valid without a signature.`,
+    `This receipt confirms that the payment above was received${data.company ? ` by ${data.company.name}` : ""} towards the purchase of ${unitsText(data.unitNumber)} at The Lexington. It was issued electronically from the payment record on the buyer's account and is valid without a signature.`,
     sans,
     8.5,
     CONTENT_W
