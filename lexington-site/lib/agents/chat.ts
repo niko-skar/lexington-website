@@ -50,6 +50,7 @@ import {
   quietReason,
   tooChatty,
   visitInviteStage,
+  visitOffered,
   waitingForAnswer,
   wantsNoReplies,
   type ChatChannel,
@@ -1216,9 +1217,11 @@ export async function followUpQuietChats(nowMs = Date.now(), max = 5): Promise<{
     const free = await freeVisitSlots(nowMs, 8).catch(() => [] as SlotKey[]);
     const times = twoFreeTimes(free, nowMs).map((k) => slotLabel(k));
     for (const thread of due) {
-      const young = visitInviteStage(thread) === "not-yet";
+      // Its last message already offered a time: the follow-up asks about that one, never new ones (16 Dec 2026).
+      const offered = visitOffered(thread);
+      const young = !offered && visitInviteStage(thread) === "not-yet";
       const getToKnow = young ? (thread.messages.some((m) => m.cards?.length) ? "cards" : "plain") : null;
-      const text = followUpText({ first: followUpFirstName(thread), abroad: livesAbroad(thread), times, link: `${SITE_URL}/visit`, getToKnow });
+      const text = followUpText({ first: followUpFirstName(thread), abroad: livesAbroad(thread), times, link: `${SITE_URL}/visit`, getToKnow, offered });
       // Marked first, so no later run can send it again.
       let claimed = false;
       await updateThread(

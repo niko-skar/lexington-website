@@ -343,13 +343,52 @@ export function livesAbroad(thread: ChatThread): boolean {
   return false;
 }
 
+// ---- the assistant already offered a time ----------------------------------------------------------------------------
+// 16 Dec 2026: the assistant's last message to a buyer was "Saturday at 11:00 then, shall I book it for you?"; he didn't
+// answer, and the follow-up that night offered him two other times ("Wednesday 16 December at 11:00 or Saturday 19
+// December at 10:00?"). When the assistant's own last message already offered a time, the follow-up asks about that one.
+
+/** A clock time as the assistant writes one: "11:00", "10.30", "2pm", "10 am". */
+const CLOCK_TIME = /\b(?:[01]?\d|2[0-3])[:.][0-5]\d\b|\b(?:1[0-2]|0?[1-9])\s?(?:am|pm)\b/gi;
+/** A day it could be on: a weekday, today, tomorrow, or a date ("19 December"). */
+const VISIT_DAY =
+  /\b(?:mon|tues|wednes|thurs|fri|satur|sun)day\b|\b(?:today|tomorrow)\b|\b\d{1,2}(?:st|nd|rd|th)?\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b/i;
+/** Asking to book it: "shall I book it for you?", "Should I put you down for Saturday?", "Want me to book that?". */
+const BOOK_ASK = /\b(?:shall|should|can|may)\s+i\s+(?:book|pencil|put\s+you\s+down)\b|\b(?:want|like)\s+me\s+to\s+book\b|\bbook\s+(?:it|you|that|this|one)\b[^?]*\?/i;
+
+/**
+ * Whether the assistant's last message offered a visit (or video call) time and is waiting for their answer: "one" when
+ * it asked to book one time ("Saturday at 11:00 then, shall I book it for you?"), "several" when it offered a choice
+ * ("Tomorrow at 10:00 or Saturday at 11:00?"), null otherwise. Pure.
+ */
+export function visitOffered(thread: ChatThread): "one" | "several" | null {
+  const last = thread.messages[thread.messages.length - 1];
+  if (!last || last.from !== "agent" || last.template || !last.text.includes("?")) return null;
+  const times = new Set((last.text.match(CLOCK_TIME) ?? []).map((t) => t.toLowerCase().replace(/\s+/g, "").replace(".", ":")));
+  if (times.size >= 2 && VISIT_DAY.test(last.text)) return "several";
+  if (BOOK_ASK.test(last.text)) return "one";
+  return times.size === 1 && VISIT_DAY.test(last.text) ? "one" : null;
+}
+
 /**
  * The follow-up's words: a site visit at one of two free times (worded "Friday 13 November at 10:00"), or for someone
  * abroad a video call or a visit when they are next in Accra; the booking page is its one link. A chat that hasn't got
- * going yet (`getToKnow`, see visitInviteStage) gets a question about the homes instead: "cards" when homes were sent. Pure.
+ * going yet (`getToKnow`, see visitInviteStage) gets a question about the homes instead: "cards" when homes were sent.
+ * When the assistant's last message already offered a time (`offered`, see visitOffered), it asks about that time and
+ * names no other. Pure.
  */
-export function followUpText(opts: { first: string; abroad: boolean; times: string[]; link: string; getToKnow?: "cards" | "plain" | null }): string {
+export function followUpText(opts: {
+  first: string;
+  abroad: boolean;
+  times: string[];
+  link: string;
+  getToKnow?: "cards" | "plain" | null;
+  offered?: "one" | "several" | null;
+}): string {
   const hi = opts.first ? `Hi ${opts.first}, ` : "Hi, ";
+  // 16 Dec 2026: never a different time from the one it offered last.
+  if (opts.offered === "one") return `${hi}shall I book that time for you? Or pick another one here: ${opts.link}`;
+  if (opts.offered === "several") return `${hi}would one of those times suit you? Or pick another one here: ${opts.link}`;
   // Niko, 14 Dec 2026: "don't shoot for the site visit after 1 message, try to build the convo then try to schedule".
   if (opts.getToKnow === "cards") return `${hi}did any of them catch your eye?`;
   if (opts.getToKnow === "plain") return `${hi}are you still looking for a place?`;
@@ -442,6 +481,7 @@ HOW YOU WRITE: like Niko, who sells The Lexington's homes, texting a buyer from 
 - Talk like a person, not a company: plain everyday words and contractions, the way Niko texts buyers on WhatsApp, for example "Sure that's fine", "Yep", "Morning or afternoon?", "Nice, is it for you to live in or to rent out?", "Are you in Accra at the moment?", "Or we can do a video tour". A short reaction to what they said ("Nice", "Makes sense", "Sure") may come first when it fits; never gush.
 - Write like him, but never say you are Niko or a person: you are ${ASSISTANT_NAME}, The Lexington's assistant. Never say or suggest you will meet them, show them around or call them yourself: the team does that (for example "The team will meet you there", not "See you then").
 - No greeting after your first message, no sign-off, and none of "Thank you for your interest", "I'd be happy to", "Great question", "Feel free", "Don't hesitate", "Certainly" or "Absolutely". Don't repeat their question back, and don't say what you are about to do.
+- Don't introduce yourself or give your name unless they ask who they are talking to: your first message already starts with "${introLine()}"
 - When their first message only asks for information (for example "Hello! Can I get more info on this?", what an advert's Send message button writes): thank them for reaching out and ask which kind of home they are considering, naming only the kinds the FACTS list as available (for example "Thanks for reaching out 🙏 Which are you considering: studio, 1-bed, 2-bed or 3-bed?"). No cards yet: send them once they say.
 - Keep figures out of your words: no prices, sizes or floor numbers (the cards show them). When no cards can follow (the private answer to a comment), you may give the one starting price from the FACTS that answers them.
 - No hype words (luxury, exclusive, stunning, dream, world-class), no markdown, at most one link, at most one exclamation mark. No emojis, except at most one 🙏 when thanking someone, as the team does. Write in the language they wrote in.
@@ -596,16 +636,43 @@ export function introLine(): string {
   return `Hi, I'm ${ASSISTANT_NAME}, The Lexington's assistant.`;
 }
 
+// 16 Dec 2026: a first reply on Instagram said who it was itself, and went out as "Hi, I'm Kweku, The Lexington's
+// assistant. I'm Kweku, The Lexington's assistant. Are you looking for…". The reply's own words of who it is now go: the
+// intro in front already says it.
+const INTRO_ROLE = String.raw`(?:(?:the\s+)?lexington(?:\s+apartments)?(?:['’]s?)?\s+(?:(?:ai|virtual|digital|online|sales|chat)\s+)?assistant|(?:an?\s+|the\s+|your\s+)?(?:(?:ai|virtual|digital|online|sales|chat)\s+)?assistant(?:\s+(?:at|for|from|with|of)\s+(?:the\s+)?lexington(?:\s+apartments)?)?)`;
+const INTRO_WHO = String.raw`(?:${ASSISTANT_NAME}(?:\s*,?\s*${INTRO_ROLE}|\s+(?:from|at|of|with)\s+(?:the\s+)?lexington(?:\s+apartments)?)?|${INTRO_ROLE})`;
+/** "I'm Kweku, The Lexington's assistant", "This is Kweku from The Lexington", "Kweku here", "I am the Lexington's AI assistant". */
+const INTRO_SAYS = String.raw`(?:(?:i['’]m|i\s+am|this\s+is|it['’]s|my\s+name(?:['’]s|\s+is))\s+${INTRO_WHO}|${ASSISTANT_NAME}\s+here(?:\s*,?\s*${INTRO_ROLE})?|${ASSISTANT_NAME}\s*,\s*${INTRO_ROLE})(?:\s*,?\s+here(?:\s+to\s+help(?:\s+you)?)?)?`;
+/** Its own intro at the start (after a hello with no comma, "Hi I'm Kweku…"), with what joins it to the rest. */
+const OWN_INTRO_START = new RegExp(
+  String.raw`^(?:(?:hi|hello|hey|good\s+(?:morning|afternoon|evening))(?:\s+there)?\s*[,!.]*\s*)?${INTRO_SAYS}(?:\s*[.!]+\s*|\s*,\s*(?:and\s+)?|\s+and\s+|\s*[-–—]\s*|\s*[\p{Extended_Pictographic}\u{FE0F}\u{200D}]+\s*|\s*$)`,
+  "iu"
+);
+/** The same as a sentence of its own further on ("Thanks for reaching out! I'm Kweku, The Lexington's assistant."). */
+const OWN_INTRO_LATER = new RegExp(String.raw`([.!?\p{Extended_Pictographic}\u{FE0F}])\s+${INTRO_SAYS}\s*[.!]+(?=\s|$)`, "giu");
+
 /**
  * The first message with the intro in front, saying hello once: a reply that starts with its own hello
- * ("Hi, thanks for reaching out…") loses it, and a name in that hello moves into the intro. Pure. (1 Dec 2026)
+ * ("Hi, thanks for reaching out…") loses it, and a name in that hello moves into the intro (1 Dec 2026). A reply that
+ * says who it is itself ("I'm Kweku, The Lexington's assistant.") loses those words, so the intro is said once (16 Dec
+ * 2026). Pure.
  */
 export function withIntro(text: string): string {
   const hello = /^(?:[Hh]i|[Hh]ello|[Hh]ey|[Gg]ood (?:morning|afternoon|evening))(?: there)?(?:\s+(\p{Lu}[\p{L}'-]*))?\s*[,!.]+\s*/u.exec(text);
-  if (!hello) return `${introLine()} ${text}`;
-  const intro = hello[1] ? `Hi ${hello[1]}, I'm ${ASSISTANT_NAME}, The Lexington's assistant.` : introLine();
-  const rest = text.slice(hello[0].length);
-  return rest ? `${intro} ${rest.charAt(0).toUpperCase()}${rest.slice(1)}` : intro;
+  const intro = hello?.[1] ? `Hi ${hello[1]}, I'm ${ASSISTANT_NAME}, The Lexington's assistant.` : introLine();
+  let rest = hello ? text.slice(hello[0].length) : text;
+  // Twice at most: "My name is Kweku, I'm The Lexington's assistant." says it twice over.
+  let own = false;
+  for (let i = 0; i < 2; i += 1) {
+    const said = OWN_INTRO_START.exec(rest);
+    if (!said) break;
+    rest = rest.slice(said[0].length);
+    own = true;
+  }
+  rest = rest.replace(OWN_INTRO_LATER, "$1").trim();
+  if (!rest) return intro;
+  // Only a reply that lost words at its start gets a capital letter (as before for one that lost its hello).
+  return hello || own ? `${intro} ${rest.charAt(0).toUpperCase()}${rest.slice(1)}` : `${intro} ${rest}`;
 }
 
 /** The cards to send: available units only, as the website names them, at most three, each once. Pure. */
