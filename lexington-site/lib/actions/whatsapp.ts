@@ -36,5 +36,5 @@ export async function sendWhatsAppAction(_prev: WhatsAppFormState, formData: For
     revalidatePath("/admin/crm");
     revalidatePath(`/admin/crm/${id}`);
   }
-  return { status: "success", message: "Sent on WhatsApp. The assistant stays quiet in this chat for 12 hours." };
+  return { status: "success", message: "Sent on WhatsApp. The assistant stays out of this chat until someone hands it back on the WhatsApp page." };
 }

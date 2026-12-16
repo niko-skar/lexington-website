@@ -397,8 +397,10 @@ export function SiteApp({
   const onProspectsPath = useCallback((path: string) => {
     prospectsPath.current = path;
   }, []);
-  // The WhatsApp tab's own address (the list, or a chat), for coming back to it.
+  // The WhatsApp tab's own address (the list, or a chat), for coming back to it; and a chat asked for from outside (an
+  // alert's "Open the chat").
   const chatsPath = useRef("/todo/whatsapp");
+  const [chatAsk, setChatAsk] = useState<{ id: string | null; at: number } | null>(null);
   const onChatsPath = useCallback((path: string) => {
     chatsPath.current = path;
   }, []);
@@ -501,6 +503,16 @@ export function SiteApp({
       prospectsPath.current = prospectHref(id);
       setProspectAsk({ to: { id }, at: Date.now() });
       go("prospects");
+    },
+    [go]
+  );
+
+  // A WhatsApp chat, opened from an alert (an answer in a chat the team took over, 16 Dec 2026).
+  const openChat = useCallback(
+    (id: string) => {
+      chatsPath.current = `/todo/whatsapp?chat=${encodeURIComponent(id)}`;
+      setChatAsk({ id, at: Date.now() });
+      go("whatsapp");
     },
     [go]
   );
@@ -656,6 +668,7 @@ export function SiteApp({
               startedOffline={startedOffline && first === "whatsapp"}
               fresh={isFresh("whatsapp")}
               tabs={customerTabs("whatsapp")}
+              ask={chatAsk}
               onPath={onChatsPath}
               onProspect={me.sections.includes("prospects") ? openProspect : undefined}
             />
@@ -754,6 +767,7 @@ export function SiteApp({
               onUnread={setUnread}
               phone={phone}
               onProspect={me.sections.includes("prospects") ? openProspect : undefined}
+              onChat={me.sections.includes("whatsapp") ? openChat : undefined}
             />
           </PartBoundary>
         </div>

@@ -23,7 +23,8 @@ export interface WhatsAppData {
 
 const countsOf = (list: ChatListData) => {
   const talking = list.rows.filter((r) => r.replied).length;
-  const needs = list.rows.filter((r) => r.needsYou).length;
+  // Handed over by Kweku, or an answer in a chat the team took over (16 Dec 2026).
+  const needs = list.rows.filter((r) => r.needsYou || r.wroteBack).length;
   return `${needs ? `${needs} waiting for you · ` : ""}${talking} talking · ${list.rows.length} chats`;
 };
 

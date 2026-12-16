@@ -20,7 +20,11 @@ export default async function WhatsAppPage({ searchParams }: { searchParams: Pro
   const me = await getTodoUser();
   if (!me) return <TodoSignIn next="/todo/whatsapp" />;
   if (!me.sections.includes("whatsapp")) redirect("/todo");
-  const chat = one((await searchParams).chat);
+  const params = await searchParams;
+  const chat = one(params.chat);
+  // A tap on a phone alert about a chat: /todo/whatsapp?chat=<chat>&alert=<its alert> (16 Dec 2026).
+  const alert = one(params.alert);
+  const seenAlert = me.kind === "admin" && /^alert-(live|dev)-[a-f0-9]{12}$/.test(alert) ? alert : undefined;
   let whatsapp: WhatsAppData | null = null;
   try {
     const [list, page] = await Promise.all([whatsAppChatList(), isWhatsAppChatId(chat) ? whatsAppChatPage(chat) : null]);
@@ -28,5 +32,5 @@ export default async function WhatsAppPage({ searchParams }: { searchParams: Pro
   } catch (error) {
     console.error("[whatsapp] load failed:", error instanceof Error ? error.message : error);
   }
-  return <SiteApp me={me} section="whatsapp" initial={whatsapp ? { whatsapp } : {}} startedOffline={!whatsapp} />;
+  return <SiteApp me={me} section="whatsapp" initial={whatsapp ? { whatsapp } : {}} seenAlert={seenAlert} startedOffline={!whatsapp} />;
 }

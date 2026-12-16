@@ -28,6 +28,40 @@ function isHandoverStep(text: string | undefined, channel: ReplyChannel): boolea
 type ReplyLead = { stage?: string; replyWanted?: boolean; draft?: string | null; tasks?: LeadTask[] | null };
 
 /**
+ * The chat was handed back to the assistant (the WhatsApp page's button, 16 Dec 2026): what it had handed over to the
+ * team there is its job again, so those steps are ticked, and the record says who handed it back. `by`: "you" for the
+ * office, else the login's name. Never throws.
+ */
+export async function handedBackInChat(leadId: string | null | undefined, channel: ReplyChannel, by: string): Promise<void> {
+  if (!leadId) return;
+  try {
+    const buyers = getBuyersClient();
+    const lead = await buyers.fetch<{ tasks?: LeadTask[] | null } | null>(`*[_type == "lead" && _id == $id][0]{ tasks }`, { id: leadId });
+    if (!lead) return;
+    const steps = (lead.tasks ?? []).filter((t) => !t.done && isHandoverStep(t.text, channel));
+    const now = new Date().toISOString();
+    const ticked = steps.length ? ` Ticked: ${steps.map((s) => `"${s.text}"`).join(", ")}.` : "";
+    const tx = buyers.transaction().patch(leadId, (p) => p.setIfMissing({ notes: [] }));
+    if (steps.length) {
+      tx.patch(leadId, (p) => {
+        let next = p;
+        for (const s of steps) next = next.set({ [`tasks[_key=="${s._key}"].done`]: true, [`tasks[_key=="${s._key}"].doneAt`]: now });
+        return next;
+      });
+    }
+    // One append per patch: two on the same patch overwrite each other.
+    tx.patch(leadId, (p) =>
+      p.append("notes", [
+        { _key: newKey(), at: now, kind: "system", text: `Handed back to Kweku ${by === "you" ? "by you" : `by ${by}`} in their ${CHANNEL[channel]} chat: Kweku answers there again.${ticked}`.slice(0, 3000) },
+      ])
+    );
+    await tx.commit();
+  } catch (error) {
+    console.error("[crm] couldn't note the chat handed back:", error instanceof Error ? error.message : error);
+  }
+}
+
+/**
  * A reply went out in the prospect's chat: the assistant's (it closes the first-reply step) or Niko's own from the Page
  * (it closes the first-reply step and anything the assistant handed over in that chat). A suggested reply still waiting
  * is marked as sent there, a new prospect moves to Contacted, and the record says so once. Does nothing when there is

@@ -171,6 +171,8 @@ function toEnd(box: HTMLElement | null) {
 }
 
 const plainClick = (e: MouseEvent) => !(e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0);
+/** Who took a chat over, as the one reading sees it: a login of the app by its name, the office as "You" (or "The office"). */
+const takenBy = (by: string | null, office: boolean) => by ?? (office ? "You" : "The office");
 /** Side by side (from 1024 px wide: the app's bar is a rail down the left from there, components/todo/Todo.module.css). */
 const isWide = () => typeof window !== "undefined" && window.matchMedia("(min-width: 1024px)").matches;
 
@@ -375,7 +377,11 @@ export function WhatsAppChats({
   }, [active, page?.row.id, page?.row.lastTheirsAt]);
 
   const rows = useMemo(() => list?.rows ?? [], [list]);
-  const talking = useMemo(() => rows.filter((r) => r.replied).sort((a, b) => Number(Boolean(b.needsYou)) - Number(Boolean(a.needsYou))), [rows]);
+  // Waiting for the team first: handed over by Kweku, or an answer in a chat the team took over (16 Dec 2026).
+  const talking = useMemo(() => {
+    const waits = (r: ChatRow) => Number(Boolean(r.needsYou || r.wroteBack));
+    return rows.filter((r) => r.replied).sort((a, b) => waits(b) - waits(a));
+  }, [rows]);
   const waiting = useMemo(() => rows.filter((r) => !r.replied), [rows]);
   const q = query.trim().toLowerCase();
   const qDigits = q.replace(/\D/g, "");
@@ -458,6 +464,8 @@ export function WhatsAppChats({
                     )}
                     <span className={s.chips}>
                       {row.needsYou && <span className={`${s.chip} ${s.chipNeeds}`}>Needs you</span>}
+                      {row.wroteBack && <span className={`${s.chip} ${s.chipNeeds}`}>Wrote back</span>}
+                      {row.takenOver && !row.wroteBack && <span className={`${s.chip} ${s.chipMuted}`}>{takenBy(row.takenOver.by, office)} took over</span>}
                       {row.visit && <span className={`${s.chip} ${s.chipVisit}`}>{row.visit}</span>}
                       {row.closed && <span className={`${s.chip} ${s.chipMuted}`}>{row.closed.startsWith("Selling") ? "Seller" : "Stopped"}</span>}
                       <span className={`${s.chip} ${s.chipMuted}`}>{CAME[row.came]}</span>
@@ -489,10 +497,18 @@ export function WhatsAppChats({
             prospectBase={prospectBase}
             onProspect={onProspect}
             onBack={back}
-            onSent={(next) => {
+            onSent={(next, answering) => {
               if (next) setPages((all) => ({ ...all, [next.row.id]: next }));
               newest.current.page = Date.now();
               void readList();
+              // Handed back to Kweku with their words waiting: its answer shows here within seconds.
+              if (answering && next) {
+                for (const ms of [4_000, 10_000, 20_000, 40_000]) {
+                  setTimeout(() => {
+                    if (openRef.current === next.row.id) void refresh();
+                  }, ms);
+                }
+              }
             }}
           />
         ) : openId && missing === openId ? (
@@ -527,7 +543,8 @@ function Conversation({
   prospectBase: string;
   onProspect?: (leadId: string) => void;
   onBack: () => void;
-  onSent: (page: ChatPageData | null) => void;
+  /** After a message went, or the chat was handed back to Kweku (`answering`: what waited gets its answer now). */
+  onSent: (page: ChatPageData | null, answering?: boolean) => void;
 }) {
   const { row } = page;
   const scroller = useRef<HTMLDivElement>(null);
@@ -592,7 +609,13 @@ function Conversation({
 
   const ad = row.came === "ad" && page.adHeadline ? `: “${page.adHeadline}”` : "";
   const why = page.quiet?.wrote ? `${page.quiet.wrote.by ?? (office ? "you" : "the office")} wrote in this chat` : page.quiet?.why;
-  const quiet = page.quiet ? (page.quiet.until ? `Kweku is staying out of this chat until ${whenShort(page.quiet.until, page.now)}: ${why}.` : `Kweku won't answer here: ${why}.`) : null;
+  const quiet = !page.quiet
+    ? null
+    : page.quiet.taken
+      ? `${takenBy(page.quiet.wrote?.by ?? null, office)} took over this chat: Kweku stays out of it until it's handed back.`
+      : page.quiet.until
+        ? `Kweku is staying out of this chat until ${whenShort(page.quiet.until, page.now)}: ${why}.`
+        : `Kweku won't answer here: ${why}.`;
 
   return (
     <>
@@ -631,16 +654,18 @@ function Conversation({
           )}
         </div>
       </header>
-      {(row.needsYou || row.visit || quiet) && (
+      {(row.needsYou || row.wroteBack || row.visit || quiet) && (
         <div className={s.notes}>
           {row.needsYou && <p className={s.noteNeeds}>{row.needsYou}.</p>}
+          {row.wroteBack && <p className={s.noteBack}>They wrote back: answer them, or hand the chat back to Kweku.</p>}
           {row.visit && <p className={s.noteVisit}>{row.visit} is booked.</p>}
-          {quiet && <p className={s.noteQuiet}>{quiet}</p>}
+          {quiet && (page.quiet?.handBack ? <HandBack page={page} text={quiet} onBack={onSent} /> : <p className={s.noteQuiet}>{quiet}</p>)}
         </div>
       )}
       <div ref={scroller} className={s.messages}>
         <div ref={thread} className={s.thread}>
           {items.length ? items : <p className={s.pick}>No messages kept in this chat.</p>}
+          {page.writing && <p className={s.writing}>Kweku is writing…</p>}
         </div>
       </div>
       {page.open ? (
@@ -693,6 +718,48 @@ function Message({ m, who }: { m: ShownMessage; who: string | null }) {
   );
 }
 
+/**
+ * "Hand back to Kweku" (Niko, 16 Dec 2026: "put a button so the agent takes up the conversation again"), beside the note
+ * that says who has the chat: Kweku answers there again, and what waits for an answer gets it at once.
+ */
+function HandBack({ page, text, onBack }: { page: ChatPageData; text: string; onBack: (page: ChatPageData | null, answering?: boolean) => void }) {
+  const toast = useToast();
+  const id = page.row.id;
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  const handBack = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      const response = await fetch(API, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id, handBack: true }) });
+      const data = (await response.json().catch(() => ({}))) as { page?: ChatPageData | null; answering?: boolean; error?: string };
+      if (!response.ok) throw new Error(data.error || "That didn't work. Try again.");
+      onBack(data.page ?? null, Boolean(data.answering));
+      toast.show(data.answering ? "Kweku has the chat again and is answering their last message." : "Kweku has the chat again: it answers their next message.");
+    } catch (e) {
+      setError(e instanceof TypeError ? "No signal: try again when you have data." : e instanceof Error ? e.message : "That didn't work. Try again.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className={s.handBack}>
+      <p className={s.noteQuiet}>{text}</p>
+      <button type="button" className={`${s.action} ${s.handBackButton}`} onClick={() => void handBack()} disabled={busy}>
+        {busy ? "Handing back…" : "Hand back to Kweku"}
+      </button>
+      {error && (
+        <p className={s.error} role="alert">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
 // What was typed and not sent, per chat, while the page is open.
 const drafts = new Map<string, string>();
 
@@ -724,7 +791,7 @@ function Composer({ page, onSent }: { page: ChatPageData; onSent: (page: ChatPag
       drafts.delete(id);
       setText("");
       onSent(data.page ?? null);
-      toast.show("Sent on WhatsApp. Kweku stays out of this chat for 12 hours.");
+      toast.show("Sent on WhatsApp. Kweku stays out of this chat until you hand it back.");
     } catch (e) {
       setError(e instanceof TypeError ? "No signal: it didn't send. Try again when you have data." : e instanceof Error ? e.message : "That didn't send. Try again.");
     } finally {
@@ -775,7 +842,7 @@ function Composer({ page, onSent }: { page: ChatPageData; onSent: (page: ChatPag
         </p>
       )}
       <p className={s.hint}>
-        From The Lexington&apos;s number. Kweku then stays out of this chat for 12 hours.
+        From The Lexington&apos;s number. Kweku then stays out of this chat until you hand it back.
         {page.until && <> You can write until {whenShort(page.until, page.now)} GMT.</>}
       </p>
     </form>

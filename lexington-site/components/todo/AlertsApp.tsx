@@ -41,8 +41,32 @@ function Linked({ text }: { text: string }) {
 
 // A link to a prospect's record on the admin pages opens their page in the app's Customers part instead (19 Nov 2026).
 const ADMIN_PROSPECT_RE = /^\/admin\/crm\/([A-Za-z0-9_.-]{1,80})$/;
+// And a chat on the WhatsApp page opens in the app's WhatsApp tab (16 Dec 2026).
+const ADMIN_CHAT_RE = /^\/admin\/whatsapp\?chat=([A-Za-z0-9_.%-]{1,120})$/;
 
-function AlertCard({ alert, fresh, opened, onProspect }: { alert: OwnerAlert; fresh: boolean; opened: boolean; onProspect?: (id: string) => void }) {
+function chatOf(url: string): string | null {
+  const raw = ADMIN_CHAT_RE.exec(url)?.[1];
+  if (!raw) return null;
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return null;
+  }
+}
+
+function AlertCard({
+  alert,
+  fresh,
+  opened,
+  onProspect,
+  onChat,
+}: {
+  alert: OwnerAlert;
+  fresh: boolean;
+  opened: boolean;
+  onProspect?: (id: string) => void;
+  onChat?: (id: string) => void;
+}) {
   const tone =
     alert.kind === "enquiry" || alert.kind === "reservation" || alert.kind === "lead" || alert.kind === "chat" || alert.kind === "visit" || alert.kind === "buyer"
       ? alerts.kindPeople
@@ -76,15 +100,21 @@ function AlertCard({ alert, fresh, opened, onProspect }: { alert: OwnerAlert; fr
         <div className={alerts.links}>
           {alert.links.map((link) => {
             const prospect = ADMIN_PROSPECT_RE.exec(link.url)?.[1];
+            const chat = chatOf(link.url);
             return link.url.startsWith("/") ? (
               <a
                 key={link.url + link.label}
-                href={prospect ? prospectHref(prospect) : link.url}
+                href={prospect ? prospectHref(prospect) : chat ? `/todo/whatsapp?chat=${encodeURIComponent(chat)}` : link.url}
                 className={alerts.linkButton}
                 onClick={(e) => {
-                  if (!prospect || !onProspect || e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
-                  e.preventDefault();
-                  onProspect(prospect);
+                  if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+                  if (prospect && onProspect) {
+                    e.preventDefault();
+                    onProspect(prospect);
+                  } else if (chat && onChat) {
+                    e.preventDefault();
+                    onChat(chat);
+                  }
                 }}
               >
                 {link.label}
@@ -113,6 +143,7 @@ export function AlertsApp({
   onUnread,
   phone,
   onProspect,
+  onChat,
 }: {
   me: TodoMe;
   /** On screen: only then does it keep itself fresh and count alerts as read. */
@@ -127,6 +158,8 @@ export function AlertsApp({
   phone: PhoneAlerts;
   /** Opens a prospect's page in the app (a link to their record). */
   onProspect?: (id: string) => void;
+  /** Opens a chat in the app's WhatsApp tab (a link to it on the WhatsApp page). */
+  onChat?: (id: string) => void;
 }) {
   const [data, setData] = useState<AlertsData | null>(initial);
   const [offline, setOffline] = useState(startedOffline);
@@ -253,7 +286,7 @@ export function AlertsApp({
                 <section key={g.day} className={styles.group}>
                   <h2 className={styles.groupTitle}>{g.day}</h2>
                   {g.items.map((a) => (
-                    <AlertCard key={a.id} alert={a} fresh={isFresh(a)} opened={a.id === opened} onProspect={onProspect} />
+                    <AlertCard key={a.id} alert={a} fresh={isFresh(a)} opened={a.id === opened} onProspect={onProspect} onChat={onChat} />
                   ))}
                 </section>
               ))

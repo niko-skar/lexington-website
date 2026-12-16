@@ -59,7 +59,7 @@ export function WhatsAppPanel({
       )}
       <p className={styles.sectionHint} style={{ marginBottom: open ? 12 : 0 }}>
         {open
-          ? `They last wrote ${formatWhen(lastTheirsAt as string)} GMT. You can write to them here until ${formatWhen(new Date(until).toISOString())} GMT; the assistant then stays quiet in this chat for 12 hours. The chat is in their notes.`
+          ? `They last wrote ${formatWhen(lastTheirsAt as string)} GMT. You can write to them here until ${formatWhen(new Date(until).toISOString())} GMT; the assistant then stays out of this chat until someone hands it back on the WhatsApp page. The chat is in their notes.`
           : lastTheirsAt
             ? "It's more than 24 hours since they last wrote, and WhatsApp then lets The Lexington's number send only the approved first message. Call them or email them; when they write again, you can answer here."
             : "They haven't written back yet. When they do, the assistant answers them, and you can write to them here too. The chat is in their notes."}

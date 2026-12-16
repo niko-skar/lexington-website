@@ -12,6 +12,8 @@
  *   complains, asks for a person, or asks something the facts don't answer. Its reply then says the
  *   sales team will get back to them, and it goes quiet in that chat for 12 hours (sooner if he
  *   answers, and then 12 hours from his last message).
+ * - On The Lexington's WhatsApp number, a chat someone of the team writes in by hand is theirs until one of them hands it
+ *   back to Kweku (the WhatsApp page's button, 16 Dec 2026), and every answer they get there buzzes Niko's phone.
  * - Its first message in a chat says it is Kweku, The Lexington's assistant (its name since 14 Dec 2026), as
  *   Meta's and WhatsApp's rules for automated replies ask, and as is simply honest; asked directly whether
  *   they're talking to a person, it says plainly that it's an AI assistant and the team reads every message.
@@ -62,6 +64,13 @@ export interface ChatThread {
   handedOver?: { at: string; reason: string } | null;
   /** Niko answered himself: the agent stays quiet until then. */
   ownerActiveUntil?: string | null;
+  /**
+   * WhatsApp: someone of the team wrote in this chat by hand (the WhatsApp page, or the box on the prospect's page), and
+   * who (a login of the app; none: the office). The assistant then stays out of it, however long, until one of them hands
+   * it back (Niko, 16 Dec 2026: "alert me when it gets a response to a chat that i intervened with, and then put a button
+   * so the agent takes up the conversation again").
+   */
+  takenOver?: { at: string; by?: string | null } | null;
   optedOut?: boolean | null;
   /** One reply at a time per chat. */
   lockedUntil?: string | null;
@@ -128,6 +137,8 @@ export const SELLER_LOST_REASON = "Selling to us, not a buyer";
 export function quietReason(thread: ChatThread, nowMs: number): string | null {
   if (thread.seller) return `A seller or supplier: they were asked to email ${SALES_EMAIL}.`;
   if (thread.optedOut) return "They asked not to get replies.";
+  // However long ago: until someone hands it back to the assistant (the WhatsApp page, 16 Dec 2026).
+  if (thread.takenOver) return `${thread.takenOver.by ? `${thread.takenOver.by} took` : "You took"} over this chat: Kweku stays out of it until it's handed back.`;
   if (thread.ownerActiveUntil && Date.parse(thread.ownerActiveUntil) > nowMs) return "You are answering this chat yourself.";
   if (thread.handedOver && nowMs - Date.parse(thread.handedOver.at) < OWNER_QUIET_HOURS * 3_600_000) return "It was handed over to you.";
   return null;
@@ -136,6 +147,34 @@ export function quietReason(thread: ChatThread, nowMs: number): string | null {
 /** Too many replies in the last hour (a loop, or someone testing it): hand over instead. */
 export function tooChatty(thread: ChatThread, nowMs: number): boolean {
   return thread.messages.filter((m) => m.from === "agent" && nowMs - Date.parse(m.at) < 3_600_000).length >= MAX_REPLIES_PER_HOUR;
+}
+
+/** In a chat the team took over, a quick run of their messages buzzes Niko once: none within 2 minutes of the last. */
+export const REPLY_ALERT_GAP_MS = 2 * 60_000;
+
+/**
+ * Whether their new message in a chat that waits for the team alerts Niko again: at most one alert per `gapMs` (an hour
+ * for a chat handed over to him, two minutes in one the team took over), except that an answer to the team always gets
+ * through, when someone of the team wrote in the chat after the last alert. On 15 Dec 2026 eight answers to Niko in one
+ * chat brought a single alert: the hour since the alert before held the rest back. Pure.
+ */
+export function alertDue(thread: Pick<ChatThread, "notifiedAt" | "messages">, nowMs: number, gapMs = 3_600_000): boolean {
+  const last = Date.parse(thread.notifiedAt ?? "");
+  if (!Number.isFinite(last) || nowMs - last >= gapMs) return true;
+  return thread.messages.some((m) => m.from === "owner" && Date.parse(m.at) > last);
+}
+
+/**
+ * When a chat is handed back to the assistant: whether their newest words still wait for an answer, which it then gives
+ * at once. They wrote last, and it isn't only "ok", "thanks" or a sticker after a message of ours that asked nothing. Pure.
+ */
+export function waitingForAnswer(thread: Pick<ChatThread, "messages">): boolean {
+  const lastOurs = thread.messages.map((m) => m.from !== "them").lastIndexOf(true);
+  const since = thread.messages.slice(lastOurs + 1);
+  if (!since.length) return false;
+  const ours = thread.messages[lastOurs];
+  if (!ours || ours.text.includes("?")) return true;
+  return !since.every((m) => isPleasantry(m.text));
 }
 
 /** "Stop", "unsubscribe": no more replies in this chat. */
@@ -177,7 +216,8 @@ export const FOLLOW_UP_BEFORE_HOURS = 20;
  * is booked, Niko hasn't written in it, it wasn't handed over, and it hasn't had one yet. Pure.
  */
 export function followUpDue(thread: ChatThread, nowMs: number, visitBooked: boolean): boolean {
-  if (visitBooked || thread.followedUpAt || thread.optedOut || thread.handedOver || thread.seller) return false;
+  // A chat the team took over waits for them, however long ago (16 Dec 2026).
+  if (visitBooked || thread.followedUpAt || thread.optedOut || thread.handedOver || thread.takenOver || thread.seller) return false;
   // WhatsApp too since 14 Dec 2026 (The Lexington's number is on the API): its 24 hours work the same way.
   if (thread.ownerActiveUntil && Date.parse(thread.ownerActiveUntil) > nowMs) return false;
   if (thread.lockedUntil && Date.parse(thread.lockedUntil) > nowMs) return false;

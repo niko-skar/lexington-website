@@ -34,6 +34,8 @@ export interface ThreadSummary {
   leadId?: string | null;
   leadName?: string | null;
   handedOver?: { at: string; reason?: string | null } | null;
+  /** Someone of the team wrote in the chat: Kweku stays out until it's handed back (16 Dec 2026). */
+  takenOver?: { at: string; by?: string | null } | null;
   optedOut?: boolean | null;
   seller?: string | null;
   /** Their first message came from a click-to-WhatsApp advert (Meta's "referral"). */
@@ -73,6 +75,10 @@ export interface ChatRow {
   replied: boolean;
   /** Handed over to Niko and nobody has answered since: why. */
   needsYou: string | null;
+  /** Someone of the team took the chat over (who: a login's name; none: the office): Kweku stays out until it's handed back. */
+  takenOver: { by: string | null } | null;
+  /** In a chat the team took over, they wrote after the team's last message: it waits for an answer (16 Dec 2026). */
+  wroteBack: boolean;
   /** The assistant is out of this chat for good: they said stop, or they sell something. */
   closed: string | null;
   /** A site visit or video tour still to come ("Visit Tue 16 Dec at 10:00"). */
@@ -116,6 +122,8 @@ export interface ChatPageData {
   until: string | null;
   /** Why the assistant is staying out of this chat now, if it is. */
   quiet: Quiet | null;
+  /** Kweku is writing an answer in this chat right now (its one-at-a-time lock is on). */
+  writing: boolean;
   kweku: KwekuState;
   /** The advert's headline, when the chat came from one. */
   adHeadline: string | null;
@@ -196,6 +204,18 @@ export function needsYouOf(t: Pick<ThreadSummary, "handedOver" | "lastAgentAt" |
   return `Handed over to you: ${reason.length > 110 ? `${reason.slice(0, 109)}…` : reason}`;
 }
 
+/**
+ * In a chat the team took over, they wrote after the team's last message (and after Kweku's, the day-before visit
+ * reminder): their words wait for the team, who answer them or hand the chat back to Kweku. Pure.
+ */
+export function wroteBackOf(t: Pick<ThreadSummary, "takenOver" | "lastTheirsAt" | "lastOwnerAt" | "lastAgentAt" | "seller" | "optedOut">): boolean {
+  if (!t.takenOver || t.seller || t.optedOut) return false;
+  const theirs = Date.parse(t.lastTheirsAt ?? "");
+  if (!Number.isFinite(theirs)) return false;
+  const before = (iso: string | null | undefined) => !Number.isFinite(Date.parse(iso ?? "")) || Date.parse(iso as string) < theirs;
+  return before(t.lastOwnerAt) && before(t.lastAgentAt);
+}
+
 /** Out of the assistant's hands for good. Pure. */
 export function closedOf(t: Pick<ThreadSummary, "seller" | "optedOut">): string | null {
   if (t.seller) return "Selling something: asked to email sales";
@@ -227,6 +247,8 @@ export function rowOf(t: ThreadSummary, visits: readonly ComingVisit[]): ChatRow
     lastTheirsAt: t.lastTheirsAt ?? null,
     replied: (t.theirs ?? 0) > 0,
     needsYou: needsYouOf(t),
+    takenOver: t.takenOver && !t.seller && !t.optedOut ? { by: t.takenOver.by?.trim() || null } : null,
+    wroteBack: wroteBackOf(t),
     closed: closedOf(t),
     visit: visitOf(t, visits),
   };
@@ -266,12 +288,16 @@ export type ThreadDoc = ThreadSummary &
     adHeadline?: string | null;
   };
 
-/** Why the assistant stays out of a chat, and until when (none: for good, or until it's switched back on). */
+/** Why the assistant stays out of a chat, and until when (none: for good, until it's switched back on, or handed back). */
 export interface Quiet {
   why: string;
   until: string | null;
   /** Someone wrote in the chat by hand: who (a login of the app; none: the office). The screen says "you" to the office. */
   wrote?: { by: string | null };
+  /** The team took the chat over: Kweku stays out until someone hands it back (16 Dec 2026). */
+  taken?: boolean;
+  /** "Hand back to Kweku" shows: it is out of this chat only until someone lets it back in. */
+  handBack?: boolean;
 }
 
 /** Why the assistant stays out of the chat now: its own rule (lib/agents/chatCore.ts quietReason), said plainly. Pure. */
@@ -286,19 +312,22 @@ export function quietOf(t: ThreadDoc, kweku: KwekuState, nowMs: number): Quiet |
     messages: (t.messages ?? []).map((m) => ({ _key: m._key ?? "", from: m.from, text: m.text, at: m.at })),
     handedOver: t.handedOver?.at ? { at: t.handedOver.at, reason: t.handedOver.reason ?? "" } : null,
     ownerActiveUntil: t.ownerActiveUntil ?? null,
+    takenOver: t.takenOver?.at ? { at: t.takenOver.at, by: t.takenOver.by ?? null } : null,
     optedOut: t.optedOut ?? null,
     seller: t.seller ?? null,
   } satisfies ChatThread;
   if (!quietReason(thread, nowMs)) return null;
   if (t.seller) return { why: "they sell something, and were asked to email the sales address", until: null };
   if (t.optedOut) return { why: "they asked for no more messages", until: null };
+  // However long ago: until someone hands it back (16 Dec 2026).
+  if (thread.takenOver) return { why: "the team took over this chat", until: null, wrote: { by: thread.takenOver.by?.trim() || null }, taken: true, handBack: true };
   const owner = Date.parse(t.ownerActiveUntil ?? "");
   if (Number.isFinite(owner) && owner > nowMs) {
     const by = [...(t.messages ?? [])].reverse().find((m) => m.from === "owner")?.by?.trim() || null;
-    return { why: "you wrote in this chat", until: new Date(owner).toISOString(), wrote: { by } };
+    return { why: "you wrote in this chat", until: new Date(owner).toISOString(), wrote: { by }, handBack: true };
   }
   const handed = Date.parse(t.handedOver?.at ?? "");
-  if (Number.isFinite(handed)) return { why: "it handed this chat over to you", until: new Date(handed + OWNER_QUIET_HOURS * 3_600_000).toISOString() };
+  if (Number.isFinite(handed)) return { why: "it handed this chat over to you", until: new Date(handed + OWNER_QUIET_HOURS * 3_600_000).toISOString(), handBack: true };
   return null;
 }
 
@@ -322,6 +351,7 @@ export function chatPage(t: ThreadDoc, visits: readonly ComingVisit[], kweku: Kw
     open,
     until: open && lastTheirsAt ? new Date(Date.parse(lastTheirsAt) + 24 * 3_600_000).toISOString() : null,
     quiet: quietOf(t, kweku, nowMs),
+    writing: Number.isFinite(Date.parse(t.lockedUntil ?? "")) && Date.parse(t.lockedUntil as string) > nowMs,
     kweku,
     adHeadline: t.adHeadline?.trim() || null,
     now: new Date(nowMs).toISOString(),

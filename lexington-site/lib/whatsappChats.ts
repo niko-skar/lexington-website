@@ -1,6 +1,6 @@
 import "server-only";
 
-import { CHAT_SWITCH_ID, chatAgentOn, sendWhatsAppByHand } from "@/lib/agents/chat";
+import { CHAT_SWITCH_ID, chatAgentOn, handBackToAssistant, sendWhatsAppByHand } from "@/lib/agents/chat";
 import { getBuyersClient } from "@/lib/sanity/buyersClient";
 import { VISIT_PREFIX } from "@/lib/siteVisits/store";
 import {
@@ -40,7 +40,7 @@ export async function whatsAppChatList(nowMs = Date.now()): Promise<ChatListData
   const read = await getBuyersClient().fetch<{ threads: ThreadSummary[]; visits: ComingVisit[]; paused: unknown }>(
     `{
       "threads": *[_type == "chatThread" && channel == "whatsapp" && string::startsWith(_id, $prefix) && ${OURS}] | order(_updatedAt desc)[0...500]{
-        _id, senderId, name, leadId, handedOver, optedOut, seller,
+        _id, senderId, name, leadId, handedOver, takenOver, optedOut, seller,
         "fromAd": defined(adReferral),
         "first": messages[0]{ from, text, at, template },
         "last": messages[-1]{ from, text, at, cards, link, template },
@@ -64,7 +64,7 @@ export async function whatsAppChatPage(id: string, nowMs = Date.now()): Promise<
   const read = await getBuyersClient().fetch<{ thread: ThreadDoc | null; visits: ComingVisit[]; paused: unknown }>(
     `{
       "thread": *[_type == "chatThread" && _id == $id && channel == "whatsapp" && ${OURS}][0]{
-        _id, senderId, name, leadId, handedOver, ownerActiveUntil, optedOut, seller, lockedUntil, followedUpAt,
+        _id, senderId, name, leadId, handedOver, takenOver, ownerActiveUntil, optedOut, seller, lockedUntil, followedUpAt,
         "fromAd": defined(adReferral),
         "adHeadline": adReferral.headline,
         messages[]{ _key, from, text, at, cards, link, template, by },
@@ -90,4 +90,15 @@ export async function replyInWhatsAppChat(id: string, text: string, by: string):
   const sent = await sendWhatsAppByHand(id, text, by);
   if (!sent.ok) return sent;
   return { ok: true, page: await whatsAppChatPage(id) };
+}
+
+/**
+ * "Hand back to Kweku" (16 Dec 2026): the assistant answers this chat again. `answering`: their last words still wait,
+ * and the caller has the assistant answer them now (answerWaiting, after the page has its answer).
+ */
+export async function handBackWhatsAppChat(id: string, by: string): Promise<{ ok: true; answering: boolean; page: ChatPageData | null } | { ok: false; error: string }> {
+  if (!isWhatsAppChatId(id) || !(await isOurChat(id))) return { ok: false, error: "That chat isn't here." };
+  const back = await handBackToAssistant(id, by);
+  if (!back.ok) return back;
+  return { ok: true, answering: back.answering, page: await whatsAppChatPage(id) };
 }
