@@ -52,7 +52,10 @@ export function WhatsAppPanel({
         <h2 className={styles.panelTitle}>WhatsApp</h2>
       </div>
       {first?.status === "sent" && first.at && (
-        <p className={styles.replyWhy}>The first message went by itself from The Lexington&apos;s number, {formatWhen(first.at)} GMT.</p>
+        <p className={styles.replyWhy}>
+          The first message went by itself from The Lexington&apos;s number{first.picture ? ", with the picture of the building" : ""},{" "}
+          {formatWhen(first.at)} GMT.
+        </p>
       )}
       {first?.status === "failed" && (
         <p className={styles.replyWhy}>The first message could not be sent{first.error ? ` (${first.error})` : ""}. Call them or email them.</p>

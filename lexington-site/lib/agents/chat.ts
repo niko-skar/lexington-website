@@ -231,6 +231,26 @@ export async function startWhatsAppThread(opts: {
   return id;
 }
 
+/**
+ * The first WhatsApp went again without its picture (WhatsApp held the picture one back, lib/agents/whatsapp.ts): the
+ * chat's first message becomes the one they got (its new id and time, no picture). Nothing changes when it isn't there.
+ */
+export async function swapFirstWhatsApp(opts: { to: string; oldMid: string; mid: string; at: string }): Promise<void> {
+  const id = threadIdFor("whatsapp", opts.to);
+  await updateThread(
+    id,
+    (t) => {
+      const first = t.messages.find((m) => m.mid === opts.oldMid);
+      if (!first) return null;
+      first.mid = opts.mid;
+      first.at = opts.at;
+      delete first.image;
+      return t;
+    },
+    () => ({ _id: id, _type: "chatThread", channel: "whatsapp", senderId: opts.to, messages: [] })
+  );
+}
+
 /** A WhatsApp chat's state for the box on the prospect's page: when they last wrote, so whether typing is allowed. */
 export async function whatsAppChatState(threadId: string): Promise<{ lastTheirsAt: string | null; open: boolean } | null> {
   const thread = await readThread(threadId);

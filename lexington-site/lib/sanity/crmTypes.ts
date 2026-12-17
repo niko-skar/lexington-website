@@ -82,7 +82,7 @@ export interface Lead {
   /** Their chat with the assistant (a chatThread id). */
   chatThread?: string;
   /** The first WhatsApp from The Lexington's number after their lead form (lib/agents/whatsapp.ts, 26 Nov 2026). */
-  whatsappFirst?: { status?: string; at?: string; attempts?: number; mid?: string; to?: string; error?: string };
+  whatsappFirst?: { status?: string; at?: string; attempts?: number; mid?: string; to?: string; picture?: boolean; heldBack?: string; error?: string };
   /**
    * A lead form budget below every home ("$50,000 to $70,000"): emailed the price list and nothing else, no written reply,
    * no WhatsApp, no follow-ups (lib/agents/leadReply.ts, Niko 14 Dec 2026). Cleared when they fill a form in again.

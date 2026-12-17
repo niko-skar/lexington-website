@@ -298,8 +298,8 @@ export default async function ConnectPage() {
           write to people from the <strong>WhatsApp</strong> box on their record in Prospects. A few minutes after someone fills in a
           Facebook / Instagram lead form (once its email reply is decided), it sends them one WhatsApp, in their daytime: the
           message Meta approved: a picture of the building, then &ldquo;Hi Ama, we received your enquiry about The Lexington
-          Apartments, which unit are you looking at?&rdquo; (the same words without the picture when WhatsApp refuses that
-          one). WhatsApp lets the number write
+          Apartments, which unit are you looking at?&rdquo; Meta counts the one with the picture as an advert, so US numbers,
+          and anyone WhatsApp holds an advert back from, get the same words without the picture. WhatsApp lets the number write
           freely only within 24 hours of a person&rsquo;s last message.
         </p>
         <p style={{ marginTop: 8 }}>
@@ -324,9 +324,9 @@ export default async function ConnectPage() {
             the Messages part above, then Verify and save, and tick <Code>messages</Code>.
           </li>
           <li>
-            The message: the templates <Code>{PICTURE_TEMPLATE}</Code> (with the picture) and <Code>{PLAIN_TEMPLATE}</Code> (words
-            only, the fallback), approved in WhatsApp Manager, and a payment card there for the first messages (a few US cents
-            each).
+            The message: the templates <Code>{PICTURE_TEMPLATE}</Code> (with the picture, an advert to Meta) and{" "}
+            <Code>{PLAIN_TEMPLATE}</Code> (words only: US numbers, and the fallback), approved in WhatsApp Manager, and a payment
+            card there for the first messages (a few US cents each).
           </li>
           <li>
             Last: <Code>WHATSAPP_FIRST_MESSAGE</Code> = <Code>on</Code> in Vercel, and a redeploy.
