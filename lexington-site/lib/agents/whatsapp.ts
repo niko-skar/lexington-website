@@ -3,17 +3,22 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 
 import { getBuyersClient } from "@/lib/sanity/buyersClient";
+import { SITE_URL } from "@/lib/seo";
 
 import { graphBase, startWhatsAppThread, threadIdFor } from "./chat";
 import {
   DEFAULT_TEMPLATE,
   DEFAULT_TEMPLATE_LANG,
+  FIRST_PICTURE_PATH,
   MAX_ATTEMPTS,
+  PLAIN_TEMPLATE,
   daytimeFor,
   failureWords,
   firstWindowStart,
   greetingName,
+  hasPicture,
   mayWhatsAppFirst,
+  pictureTemplateRefused,
   templateRequest,
   templateWords,
   whatsAppModeOf,
@@ -27,13 +32,14 @@ import {
  * THE FIRST WHATSAPP (Niko, 26 Nov 2026: "we can do the api ourselves ... just have to go out an get a new sim"). The
  * Lexington's own number runs on Meta's WhatsApp Cloud API. Every ten minutes (/api/cron/agents), a Facebook / Instagram
  * lead form entry from the last three days whose email reply has been decided gets one WhatsApp, the template Meta
- * approved ("Hi Ama, we received your enquiry about The Lexington Apartments, ..."), in their daytime. When they answer, the chat
- * assistant takes over as on Messenger (lib/agents/chat.ts), and Niko or the team can type in the WhatsApp box on their
- * record. The rules are in whatsappCore.ts.
+ * approved (a picture of the building, then "Hi Ama, we received your enquiry about The Lexington Apartments, ..."), in
+ * their daytime. When they answer, the chat assistant takes over as on Messenger (lib/agents/chat.ts), and Niko or the
+ * team can type in the WhatsApp box on their record. The rules are in whatsappCore.ts.
  *
  * On with WHATSAPP_FIRST_MESSAGE=on, once WHATSAPP_PHONE_NUMBER_ID and WHATSAPP_TOKEN are set. WHATSAPP_TEMPLATE and
- * WHATSAPP_TEMPLATE_LANG name the template (default lexington_enquiry_reply, en). The words it says are kept in
- * templateWords(): they must stay the same as the template's in WhatsApp Manager.
+ * WHATSAPP_TEMPLATE_LANG name the template (default lexington_enquiry_photo, with the picture; lexington_enquiry_reply is
+ * the words-only one, and the fallback). The words they say are kept in templateWords(): they must stay the same as the
+ * templates' in WhatsApp Manager.
  */
 
 const newKey = () => randomUUID().replace(/-/g, "").slice(0, 12);
@@ -51,18 +57,34 @@ const templateLang = () => process.env.WHATSAPP_TEMPLATE_LANG?.trim() || DEFAULT
 
 type SendResult = { ok: true; mid: string } | { ok: false; error: string; passing: boolean };
 
-/** Sends the approved template to one number. A passing failure (Meta busy, no connection) may be tried again. */
-export async function sendFirstTemplate(to: string, name: string | null | undefined): Promise<SendResult & { words: string }> {
+/** The picture's full web address (WhatsApp fetches it from the live website). */
+export const firstPictureUrl = () => `${SITE_URL}${FIRST_PICTURE_PATH}`;
+
+/**
+ * Sends the approved template to one number: the one with the picture of the building at its top, or, when WhatsApp
+ * refuses that one (not approved yet, paused, the picture not fetched), the words-only one straight after. A passing
+ * failure (Meta busy, no connection) may be tried again. `picture` is the picture's address when it went with it.
+ */
+export async function sendFirstTemplate(to: string, name: string | null | undefined): Promise<SendResult & { words: string; picture: string | null }> {
+  const words = templateWords(greetingName(name));
+  const chosen = template();
+  const picture = hasPicture(chosen) ? firstPictureUrl() : null;
+  const sent = await sendTemplate(to, name, chosen, picture);
+  if (sent.ok || !picture || !pictureTemplateRefused(sent.error)) return { ...sent, words, picture: sent.ok ? picture : null };
+  console.error(`[whatsapp] the picture template was refused (${sent.error}): sending the words-only one`);
+  return { ...(await sendTemplate(to, name, PLAIN_TEMPLATE, null)), words, picture: null };
+}
+
+async function sendTemplate(to: string, name: string | null | undefined, chosen: string, picture: string | null): Promise<SendResult> {
   const first = greetingName(name);
-  const words = templateWords(first);
   const phoneId = process.env.WHATSAPP_PHONE_NUMBER_ID?.trim();
   const token = process.env.WHATSAPP_TOKEN?.trim();
-  if (!phoneId || !token) return { ok: false, error: "WhatsApp isn't connected yet (WHATSAPP_PHONE_NUMBER_ID and WHATSAPP_TOKEN).", passing: false, words };
+  if (!phoneId || !token) return { ok: false, error: "WhatsApp isn't connected yet (WHATSAPP_PHONE_NUMBER_ID and WHATSAPP_TOKEN).", passing: false };
   try {
     const response = await fetch(`${graphBase()}/${phoneId}/messages`, {
       method: "POST",
       headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-      body: JSON.stringify(templateRequest(to, template(), templateLang(), first)),
+      body: JSON.stringify(templateRequest(to, chosen, templateLang(), first, picture)),
       signal: AbortSignal.timeout(15_000),
       cache: "no-store",
     });
@@ -71,12 +93,12 @@ export async function sendFirstTemplate(to: string, name: string | null | undefi
       error?: { message?: string; code?: number; error_data?: { details?: string } };
     } | null;
     const mid = out?.messages?.[0]?.id;
-    if (response.ok && mid) return { ok: true, mid, words };
+    if (response.ok && mid) return { ok: true, mid };
     const e = out?.error;
     const error = [e?.code ? `(${e.code})` : "", e?.message ?? `Meta answered ${response.status}`, e?.error_data?.details ?? ""].filter(Boolean).join(" ");
-    return { ok: false, error, passing: response.status >= 500 || response.status === 429, words };
+    return { ok: false, error, passing: response.status >= 500 || response.status === 429 };
   } catch (error) {
-    return { ok: false, error: error instanceof Error ? error.message : "no connection", passing: true, words };
+    return { ok: false, error: error instanceof Error ? error.message : "no connection", passing: true };
   }
 }
 
@@ -228,13 +250,14 @@ export async function sendFirstWhatsApps(nowMs = Date.now(), max = 5, onlyIds: s
     }
     const result = await sendFirstTemplate(to, name);
     if (result.ok) {
-      const threadId = await startWhatsAppThread({ to, leadId: lead._id, name, text: result.words, mid: result.mid, at });
+      const threadId = await startWhatsAppThread({ to, leadId: lead._id, name, text: result.words, mid: result.mid, at, image: result.picture });
       await buyers
         .patch(lead._id)
         .set({ whatsappFirst: { status: "sent", at, attempts, mid: result.mid, to } })
         .setIfMissing({ chatThread: threadId })
         .commit();
-      await note(lead._id, `WhatsApp, first message (sent by itself from The Lexington's number): ${result.words}`);
+      const how = result.picture ? "sent by itself from The Lexington's number, with a picture of the building" : "sent by itself from The Lexington's number";
+      await note(lead._id, `WhatsApp, first message (${how}): ${result.words}`);
       run.sent.push({ id: lead._id, name });
     } else {
       const again = result.passing && attempts < MAX_ATTEMPTS;

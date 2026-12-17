@@ -67,7 +67,7 @@ export async function whatsAppChatPage(id: string, nowMs = Date.now()): Promise<
         _id, senderId, name, leadId, handedOver, takenOver, ownerActiveUntil, optedOut, seller, lockedUntil, followedUpAt,
         "fromAd": defined(adReferral),
         "adHeadline": adReferral.headline,
-        messages[]{ _key, from, text, at, cards, link, template, by },
+        messages[]{ _key, from, text, at, cards, link, template, image, by },
         "leadName": *[_type == "lead" && _id == ^.leadId][0].name
       },
       "visits": ${VISITS},

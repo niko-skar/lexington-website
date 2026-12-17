@@ -204,14 +204,24 @@ export async function remindInChat(threadId: string, text: string): Promise<"sen
  * The first WhatsApp after a lead form went (lib/agents/whatsapp.ts): the chat starts with it, tied to their record, so
  * when they answer, the assistant knows what they were sent and whose chat it is. Answers the chat's id.
  */
-export async function startWhatsAppThread(opts: { to: string; leadId: string; name?: string | null; text: string; mid: string; at: string }): Promise<string> {
+export async function startWhatsAppThread(opts: {
+  to: string;
+  leadId: string;
+  name?: string | null;
+  text: string;
+  mid: string;
+  at: string;
+  /** The picture at its top (its web address), when it went with one (17 Dec 2026). */
+  image?: string | null;
+}): Promise<string> {
   const id = threadIdFor("whatsapp", opts.to);
   const fresh = (): ChatThread => ({ _id: id, _type: "chatThread", channel: "whatsapp", senderId: opts.to, messages: [] });
   await updateThread(
     id,
     (t) => {
       if (t.messages.some((m) => m.mid === opts.mid)) return null;
-      t.messages = keepLast([...t.messages, { _key: newKey(), from: "agent", text: opts.text, at: opts.at, mid: opts.mid, template: true }]);
+      const first: ChatMessage = { _key: newKey(), from: "agent", text: opts.text, at: opts.at, mid: opts.mid, template: true, ...(opts.image && { image: opts.image }) };
+      t.messages = keepLast([...t.messages, first]);
       if (!t.leadId) t.leadId = opts.leadId;
       if (opts.name?.trim() && !t.name) t.name = opts.name.trim().slice(0, 120);
       return t;

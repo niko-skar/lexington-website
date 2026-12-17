@@ -691,7 +691,14 @@ function Message({ m, who }: { m: ShownMessage; who: string | null }) {
   return (
     <div className={`${s.msg} ${ours ? s.ours : s.theirs}`}>
       {who && <span className={s.who}>{m.template ? `${who} · the first message after their lead form` : who}</span>}
-      <div className={s.bubble}>
+      <div className={m.image ? `${s.bubble} ${s.withPicture}` : s.bubble}>
+        {m.image && (
+          <a className={s.picture} href={m.image} target="_blank" rel="noopener noreferrer">
+            {/* The picture that went at the top of the message, as WhatsApp shows it. */}
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={m.image} alt="The picture of the building sent with it (illustrative render)" loading="lazy" width={320} height={168} />
+          </a>
+        )}
         {m.media ? <span className={s.media}>{m.media}</span> : withLinks(m.text)}
         <time className={s.stamp} dateTime={m.at}>
           {clock(m.at)}

@@ -20,7 +20,7 @@ export async function testWhatsAppAction(_prev: WhatsAppTestState, formData: For
   if (!to) return { status: "error", message: "That doesn't look like a phone number. Type it with its country code, like +233 24 123 4567." };
   const result = await sendFirstTemplate(to, name);
   return result.ok
-    ? { status: "ok", message: `Sent to +${to}. It should arrive on WhatsApp in a few seconds.` }
+    ? { status: "ok", message: `Sent to +${to}, ${result.picture ? "with the picture of the building" : "words only"}. It should arrive on WhatsApp in a few seconds.` }
     : { status: "error", message: `Not sent: ${failureWords(result.error)}. (${result.error})` };
 }
 
