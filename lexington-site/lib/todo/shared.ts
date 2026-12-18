@@ -77,7 +77,7 @@ export interface TodoTask {
  * messages). To-do, Store, Expenses and Alerts are drawn in the one page; the roll call's three parts
  * (Today, Payday, Workers) are its own page, /todo/rollcall (lib/rollcall).
  */
-export const SECTIONS = ["todo", "store", "expenses", "alerts", "rollcall", "payday", "workers", "concrete", "buyers", "steel", "suppliers", "spending", "orders", "cashflow", "analysis", "filings", "asbuilt", "visits", "updates", "prospects", "whatsapp"] as const;
+export const SECTIONS = ["todo", "store", "expenses", "alerts", "rollcall", "payday", "workers", "concrete", "buyers", "steel", "suppliers", "spending", "orders", "cashflow", "analysis", "filings", "market", "asbuilt", "visits", "updates", "prospects", "whatsapp"] as const;
 export type Section = (typeof SECTIONS)[number];
 /**
  * Concrete (the trucks on pour days, lib/concrete, 30 Oct 2026), Buyers (their payments and receipts,
@@ -97,14 +97,15 @@ export type Section = (typeof SECTIONS)[number];
  * where Visits was (Niko: "add the CRM into the ERP app, change visits to customers and put the crm inside of that along
  * with the existing site visit stuff"), and a login can open Customers alone (Rahma's).
  */
-export const PAGE_SECTIONS = ["todo", "store", "prospects", "whatsapp", "visits", "expenses", "alerts", "concrete", "buyers", "steel", "asbuilt", "updates", "suppliers", "spending", "orders", "cashflow", "analysis", "filings"] as const;
+export const PAGE_SECTIONS = ["todo", "store", "prospects", "whatsapp", "visits", "expenses", "alerts", "concrete", "buyers", "steel", "asbuilt", "updates", "suppliers", "spending", "orders", "cashflow", "analysis", "filings", "market"] as const;
 export type PageSection = (typeof PAGE_SECTIONS)[number];
 export const isPageSection = (section: string): section is PageSection => (PAGE_SECTIONS as readonly string[]).includes(section);
 /**
  * Finance (Niko, 5 Nov 2026: "turn expenses into finance and house everything finance related in there"): one place
- * on the bar for the money parts, each a tab of it, in this order.
+ * on the bar for the money parts, each a tab of it, in this order. Market (The Lexington next to the other new buildings
+ * for sale in Accra, lib/market, 18 Dec 2026) is its last tab: the office only, like the rest of Finance.
  */
-export const FINANCE_SECTIONS = ["expenses", "orders", "suppliers", "cashflow", "spending", "analysis", "buyers", "filings"] as const;
+export const FINANCE_SECTIONS = ["expenses", "orders", "suppliers", "cashflow", "spending", "analysis", "buyers", "filings", "market"] as const;
 export type FinanceSection = (typeof FINANCE_SECTIONS)[number];
 export const isFinance = (section: string): section is FinanceSection => (FINANCE_SECTIONS as readonly string[]).includes(section);
 /**
@@ -115,7 +116,7 @@ export const isFinance = (section: string): section is FinanceSection => (FINANC
 export const CUSTOMER_SECTIONS = ["prospects", "whatsapp", "visits"] as const;
 export type CustomerSection = (typeof CUSTOMER_SECTIONS)[number];
 export const isCustomers = (section: string): section is CustomerSection => (CUSTOMER_SECTIONS as readonly string[]).includes(section);
-export type SiteSection = Exclude<Section, "expenses" | "alerts" | "buyers" | "steel" | "suppliers" | "spending" | "orders" | "cashflow" | "analysis" | "filings" | "asbuilt" | "updates">;
+export type SiteSection = Exclude<Section, "expenses" | "alerts" | "buyers" | "steel" | "suppliers" | "spending" | "orders" | "cashflow" | "analysis" | "filings" | "market" | "asbuilt" | "updates">;
 /**
  * What the office can tick for a login (the foreman, a storekeeper, the roll call clerk, someone in sales). Customers is
  * one tick that opens all of its parts (the prospects, the WhatsApp chats and the site visits): a login has all or none.
@@ -144,6 +145,7 @@ const HREF: Record<Section, string> = {
   cashflow: "/todo/cashflow",
   analysis: "/todo/analysis",
   filings: "/todo/filings",
+  market: "/todo/market",
   asbuilt: "/todo/asbuilt",
   visits: "/todo/visits",
   updates: "/todo/updates",
@@ -173,6 +175,7 @@ const SECTION_NAMES: Record<Section, string> = {
   cashflow: "Cash flow",
   analysis: "Analysis",
   filings: "Tax & filings",
+  market: "Market",
   asbuilt: "As-built",
   visits: "Site visits",
   updates: "Site updates",
@@ -197,6 +200,7 @@ export const APP_PAGES: readonly string[] = [
   "/todo/cashflow",
   "/todo/analysis",
   "/todo/filings",
+  "/todo/market",
   "/todo/asbuilt",
   "/todo/updates",
   "/todo/visits",

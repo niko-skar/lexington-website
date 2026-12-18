@@ -8,6 +8,7 @@ import type { AnalysisData } from "@/lib/analysis/shared";
 import type { BuyersData } from "@/lib/buyers/shared";
 import type { CashflowPage } from "@/lib/cashflow/server";
 import type { FilingsPage } from "@/lib/filings/server";
+import type { MarketData } from "@/lib/market/shared";
 import type { SupplierTax } from "@/lib/filings/shared";
 import type { ConcreteData } from "@/lib/concrete/shared";
 import type { BankDebit, Expense } from "@/lib/expenses/shared";
@@ -66,6 +67,7 @@ const CashflowApp = dynamic(() => import("./CashflowApp").then((m) => m.Cashflow
 const ConcreteApp = dynamic(() => import("./ConcreteApp").then((m) => m.ConcreteApp), { loading: () => <Opening /> });
 const ExpensesApp = dynamic(() => import("./ExpensesApp").then((m) => m.ExpensesApp), { loading: () => <Opening /> });
 const FilingsApp = dynamic(() => import("./FilingsApp").then((m) => m.FilingsApp), { loading: () => <Opening /> });
+const MarketApp = dynamic(() => import("./MarketApp").then((m) => m.MarketApp), { loading: () => <Opening /> });
 const OrdersApp = dynamic(() => import("./OrdersApp").then((m) => m.OrdersApp), { loading: () => <Opening /> });
 const ProspectsApp = dynamic(() => import("./ProspectsApp").then((m) => m.ProspectsApp), { loading: () => <Opening /> });
 const RollcallPart = dynamic(() => import("./RollcallPart").then((m) => m.RollcallPart), { loading: () => <Opening /> });
@@ -101,6 +103,7 @@ const PART_CODE: Partial<Record<View, () => Promise<unknown>>> = {
   cashflow: () => import("./CashflowApp"),
   analysis: () => import("./AnalysisApp"),
   filings: () => import("./FilingsApp"),
+  market: () => import("./MarketApp"),
   visits: () => import("./VisitsApp"),
   prospects: () => import("./ProspectsApp"),
   whatsapp: () => import("./WhatsAppApp"),
@@ -130,6 +133,7 @@ export type SiteData = {
   cashflow?: CashflowPage;
   analysis?: AnalysisData;
   filings?: FilingsPage;
+  market?: MarketData;
   asbuilt?: AsBuiltData;
   visits?: VisitsData;
   updates?: UpdatesData;
@@ -167,6 +171,8 @@ const sectionFrom = (path: string): View | null =>
             ? "analysis"
           : path.startsWith("/todo/filings")
             ? "filings"
+          : path.startsWith("/todo/market")
+            ? "market"
           : path.startsWith("/todo/asbuilt")
             ? "asbuilt"
           : path.startsWith("/todo/visits")
@@ -212,6 +218,7 @@ async function load(section: PageSection, get: Get = fromWebsite): Promise<SiteD
   if (section === "cashflow") return { cashflow: await get("/api/cashflow") };
   if (section === "analysis") return { analysis: await get("/api/analysis") };
   if (section === "filings") return { filings: await get("/api/filings") };
+  if (section === "market") return { market: await get("/api/market") };
   if (section === "asbuilt") return { asbuilt: await get("/api/asbuilt") };
   if (section === "visits") return { visits: await get("/api/site-visits") };
   if (section === "updates") return { updates: await get("/api/updates") };
@@ -868,6 +875,20 @@ export function SiteApp({
               fresh={isFresh("filings")}
               tabs={tabs("filings")}
               open={openFiling}
+            />
+          </PartBoundary>
+        </div>
+      )}
+      {show("market") && (
+        <div hidden={section !== "market"}>
+          <PartBoundary>
+            <MarketApp
+              me={me}
+              active={section === "market"}
+              initial={data.market ?? null}
+              startedOffline={startedOffline && first === "market"}
+              fresh={isFresh("market")}
+              tabs={tabs("market")}
             />
           </PartBoundary>
         </div>
