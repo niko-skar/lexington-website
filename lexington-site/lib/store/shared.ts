@@ -85,6 +85,8 @@ export interface StoreEntry {
   floor: string | null;
   /** Who took it out / brought it back. */
   person: string | null;
+  /** Them on the roll call's workers list (from 18 Dec 2026; typed before). */
+  workerId?: string | null;
   note: string;
   /** The photo taken with it (always one for stock going out). */
   photoUrl?: string | null;
@@ -193,6 +195,8 @@ export interface ToolOut {
   toolId: string;
   qty: number;
   person: string;
+  /** Them on the roll call's workers list (from 18 Dec 2026; typed before). */
+  workerId?: string | null;
   note: string;
   photoUrl: string | null;
   at: string;
@@ -293,3 +297,80 @@ export type StoreData = {
   expected?: ExpectedLine[];
   arrivals?: OpenArrival[];
 };
+
+/* ---------- who takes things out (Niko, 18 Dec 2026) ---------- */
+// "Names need to match store room and employees": whoever takes tools or stock out (or brings it back) is picked from
+// the roll call's workers still working there, never typed, so the store's names are the workers list's own (typed,
+// one worker had come out three or four ways). Records from before keep the name as it was typed.
+
+/** A worker on the roll call as the store sees them: the name, nickname and trade only (never phone, pay or ID). */
+export interface StoreWorker {
+  id: string;
+  name: string;
+  nick: string;
+  trade: string;
+}
+
+const ROLLCALL_TRADES: Record<string, string> = {
+  mforeman: "Foreman",
+  mason: "Mason",
+  labourer: "Labourer",
+  carpenter: "Carpenter",
+  foreman: "Carpentry sub-foreman",
+  steel: "Steel bender",
+};
+/** The trade as the roll call names it. */
+export const tradeName = (trade: string) => ROLLCALL_TRADES[trade] ?? "";
+
+/** The name as the roll call shows it: the name, then the nickname the site calls them by in quotes. */
+export const workerName = (w: Pick<StoreWorker, "name" | "nick">) => (w.nick ? `${w.name} “${w.nick}”` : w.name).slice(0, MAX_PERSON);
+
+/** A name to compare: small letters, no accents, words split by single spaces. */
+export const plainName = (s: string) =>
+  s
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+
+/** Letters to change, add or drop to turn one word into the other. */
+function edits(a: string, b: string): number {
+  if (a === b) return 0;
+  let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    for (let j = 1; j <= b.length; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    prev = cur;
+  }
+  return prev[b.length];
+}
+
+/**
+ * The workers a search finds: those with every word typed in their name, nickname or trade. With none, the names spelled a
+ * letter or two differently (one letter wrong, missing or doubled), closest first, and `near` says so.
+ */
+export function findWorkers(workers: StoreWorker[], typed: string): { found: StoreWorker[]; near: boolean } {
+  const words = plainName(typed).split(" ").filter(Boolean);
+  if (!words.length) return { found: [], near: false };
+  // The trade counts too (a first name and "carpenter").
+  const own = (w: StoreWorker) => plainName(`${w.name} ${w.nick} ${tradeName(w.trade)}`);
+  const found = workers.filter((w) => words.every((x) => own(w).includes(x)));
+  if (found.length) return { found, near: false };
+  const close: { w: StoreWorker; off: number }[] = [];
+  for (const w of workers) {
+    const parts = own(w).split(" ");
+    let off = 0;
+    for (const x of words) {
+      // Against the whole word, or (still typing) its first letters.
+      const best = Math.min(...parts.map((y) => Math.min(edits(x, y), edits(x, y.slice(0, x.length)))));
+      if (best > (x.length <= 3 ? 0 : x.length <= 5 ? 1 : 2)) {
+        off = -1;
+        break;
+      }
+      off += best;
+    }
+    if (off >= 0) close.push({ w, off });
+  }
+  return { found: close.sort((a, b) => a.off - b.off).map((c) => c.w), near: true };
+}

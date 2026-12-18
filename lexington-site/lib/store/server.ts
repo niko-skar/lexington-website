@@ -11,7 +11,6 @@ import { newReview } from "./doublesCheck";
 import {
   MAX_ITEM_NAME,
   MAX_MOVE_NOTE,
-  MAX_PERSON,
   MAX_UNIT,
   isTrade,
   UNDO_MINUTES,
@@ -26,6 +25,7 @@ import { expectedLines, openArrivals, untie } from "./deliveriesServer";
 import { GOT_DAYS } from "./shopping";
 import { BUY_FIELDS, toBuy, type RawBuy } from "./shoppingServer";
 import { OUT_FIELDS, REPAIR_FIELDS, REVIEW_FIELDS, TOOL_FIELDS, toOut, toRepair, type RawOut, type RawRepair } from "./tools";
+import { pickedWorker } from "./workers";
 
 // The stock is never stored: it is always added up from what moved, so correcting or deleting a
 // purchase (in the expenses) or a wrong take-out puts the number right by itself.
@@ -63,7 +63,7 @@ const ITEM_FIELDS = `{
   "lastCountAt": *[_type == "storeMove" && itemId == ^._id && kind == "count"] | order(at desc)[0].at
 }`;
 const MOVE_FIELDS = `{
-  "id": _id, kind, itemId, qty, "diff": diff, "opening": coalesce(opening, false), "floor": floor, "person": person,
+  "id": _id, kind, itemId, qty, "diff": diff, "opening": coalesce(opening, false), "floor": floor, "person": person, "workerId": workerId,
   "note": coalesce(note, ""), "photoUrl": photo.asset->url, at, "by": coalesce(by, ""), byId, "expected": expected, "ref": ref
 }`;
 const BOUGHT_FIELDS = `{
@@ -446,12 +446,13 @@ export async function addMove(me: TodoMe, body: Record<string, unknown>): Promis
   const qty = cleanQty(body.qty, kind === "count");
   const moving = kind === "out" || kind === "back";
   const floor = moving ? cleanFloor(body.floor) : null;
-  const person = moving ? cleanText(body.person, MAX_PERSON, "name") || null : null;
   const note = cleanText(body.note, MAX_MOVE_NOTE, "note");
   const photoId = cleanPhotoRef(body.photoId);
   // Niko, 23 Oct 2026: "any stock movements require a photo of the stock going out".
   if (kind === "out" && !photoId) throw new TodoError(400, "Take a photo of what's going out first.");
-  const item = await getItem(itemId);
+  // Niko, 18 Dec 2026: who took it or brought it back (when it's said) is picked from the workers list, never typed.
+  const ask = kind === "out" ? "Pick who took it from the workers list." : "Pick who brought it back from the workers list.";
+  const [item, who] = await Promise.all([getItem(itemId), moving ? pickedWorker(body, ask, false) : null]);
   if (!item) throw new TodoError(404, "That item isn't in the store any more.");
 
   const doc = {
@@ -462,7 +463,7 @@ export async function addMove(me: TodoMe, body: Record<string, unknown>): Promis
     qty,
     ...(kind === "count" ? { diff: round(qty - item.level) } : {}),
     ...(floor ? { floor } : {}),
-    ...(person ? { person } : {}),
+    ...(who ? { person: who.person, workerId: who.workerId } : {}),
     ...(photoId ? { photo: photoRef(photoId) } : {}),
     note,
     at: new Date().toISOString(),

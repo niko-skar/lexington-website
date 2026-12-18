@@ -1396,6 +1396,43 @@
   border-color: var(--x-accent);
   background: var(--x-accent);
 }
+/* Who takes things out (18 Dec 2026): a worker picked from the roll call's list (StoreWorkerPick.tsx). */
+.whoRow {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 56px;
+  padding: 7px 12px;
+  border: 0;
+  border-top: 1px solid var(--x-line);
+  background: none;
+  color: var(--x-ink);
+  font: inherit;
+  text-align: left;
+}
+.whoRow:first-child {
+  border-top: 0;
+}
+.whoPicked {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 58px;
+  padding: 7px 10px 7px 12px;
+  border: 1px solid var(--x-accent);
+  border-radius: 10px;
+  background: var(--x-accent-soft);
+}
+.whoAll {
+  justify-self: start;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--x-line);
+  border-radius: 8px;
+  background: var(--x-surface);
+  color: var(--x-accent);
+  font-weight: 600;
+}
 .stepper {
   flex: none;
   display: inline-grid;

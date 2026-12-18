@@ -8,7 +8,6 @@ import {
   fmtQty,
   MAX_ITEM_NAME,
   MAX_MOVE_NOTE,
-  MAX_PERSON,
   ghanaDay,
   qtyUnit,
   stillOut,
@@ -22,6 +21,7 @@ import {
   type StoreEntry,
   type StoreItem,
   type StoreTool,
+  type StoreWorker,
   type ToolOut,
   type ToolRepair,
   type Trade,
@@ -44,6 +44,7 @@ import { AddBuySheet, BuySheet, ShopButton, ShoppingTab } from "./StoreShopping"
 import { ToToolBox } from "./StoreSwitch";
 import { maybeDoubles, ToCheckSheet, toCheckOf } from "./StoreToCheck";
 import { EditToolSheet, isLate, NewToolSheet, outByTool, ReturnSheet, TakeOutSheet, ToolSheet, ToolsTab } from "./StoreTools";
+import { WorkerPick } from "./StoreWorkerPick";
 import styles from "./Todo.module.css";
 import { useUploadSlot } from "./useUploadSlot";
 
@@ -213,6 +214,12 @@ export function StoreApp({
   const [menuOpen, setMenuOpen] = useState(false);
   const [accessOpen, setAccessOpen] = useState(false);
   const [armed, setArmed] = useState<string | null>(null);
+  // The roll call's workers, to pick who takes things out (Niko, 18 Dec 2026: "Names need to match store room and
+  // employees"): asked for when the store is opened, and again before a pick when it's over 5 minutes old (someone
+  // added in the roll call this morning is there), never with the store's look every few seconds.
+  const [workers, setWorkers] = useState<StoreWorker[] | null>(null);
+  const [workersFailed, setWorkersFailed] = useState(false);
+  const workersAt = useRef(0);
   // An answer that left the server before this phone's last change would show the old number for
   // a moment: such answers are skipped (the next one is only seconds away).
   const localAt = useRef(0);
@@ -286,6 +293,33 @@ export function StoreApp({
     else if (Date.now() - lastLoadedAt.current > 4_000) void refresh();
     return startPolling(refresh, 10_000, 60_000);
   }, [active, refresh]);
+
+  const loadWorkers = useCallback(async (again = false) => {
+    if (!again && Date.now() - workersAt.current < 5 * 60_000) return;
+    workersAt.current = Date.now();
+    try {
+      const response = await fetch("/api/store/workers", { cache: "no-store" });
+      if (response.status === 401 || response.status === 403) {
+        setSignedOut(true);
+        return;
+      }
+      if (!response.ok) throw new Error("workers list failed");
+      const data = (await response.json()) as { workers: StoreWorker[] };
+      setWorkers(data.workers);
+      setWorkersFailed(false);
+    } catch {
+      workersAt.current = 0;
+      setWorkersFailed(true);
+    }
+  }, []);
+  const retryWorkers = () => {
+    setWorkersFailed(false);
+    void loadWorkers(true);
+  };
+  const asksWho = sheet?.kind === "takeOut" || (sheet?.kind === "move" && (sheet.move === "out" || sheet.move === "back"));
+  useEffect(() => {
+    if (active || asksWho) void loadWorkers();
+  }, [active, asksWho, loadWorkers]);
 
   // The shopping list: what's to buy (added, and the store's items at their reorder point), and what was got lately.
   const lines = useMemo(() => toBuyLines(items, tools, buys), [items, tools, buys]);
@@ -540,11 +574,10 @@ export function StoreApp({
   const shownGroups = useMemo(() => byCategory(shown).filter(([c]) => cat === "all" || c === cat), [shown, cat]);
   const chips = useMemo(() => byCategory(stocked).map(([c, l]) => [c, l.length] as const), [stocked]);
   const dismissed = useMemo(() => stocked.filter((i) => atReorderPoint(i) && i.reorderDismissed), [stocked]);
-  const people = useMemo(() => {
-    const seen = new Map<string, string>();
-    const names = [...history, ...toolOuts].map((e) => ({ at: e.at, person: e.person })).sort((a, b) => b.at.localeCompare(a.at));
-    for (const { person } of names) if (person && !seen.has(person.toLowerCase())) seen.set(person.toLowerCase(), person);
-    return [...seen.values()].slice(0, 8);
+  // The workers picked lately (newest first), offered as buttons when picking who takes something.
+  const recentWorkers = useMemo(() => {
+    const picks = [...history, ...toolOuts].filter((e) => e.workerId).sort((a, b) => b.at.localeCompare(a.at));
+    return [...new Set(picks.map((e) => e.workerId as string))].slice(0, 8);
   }, [history, toolOuts]);
   const toolById = useMemo(() => new Map(tools.map((t) => [t.id, t])), [tools]);
   const toolName = useCallback((id: string) => toolById.get(id)?.name ?? "A tool no longer on the list", [toolById]);
@@ -845,7 +878,10 @@ export function StoreApp({
           key={`${current.id}-${sheet.move}`}
           item={current}
           move={sheet.move}
-          people={people}
+          workers={workers}
+          workersFailed={workersFailed}
+          onRetryWorkers={retryWorkers}
+          recent={recentWorkers}
           onClose={() => setSheet({ kind: "item", id: current.id })}
           onSaved={(item, entry) => {
             applyItem(item, entry);
@@ -938,7 +974,10 @@ export function StoreApp({
           tools={tools}
           outs={toolOuts}
           repairs={repairs}
-          people={people}
+          workers={workers}
+          workersFailed={workersFailed}
+          onRetryWorkers={retryWorkers}
+          recent={recentWorkers}
           first={sheet.first}
           onClose={() => setSheet(sheet.back ? { kind: "tool", toolId: sheet.back } : null)}
           onSaved={(outs) => {
@@ -1452,14 +1491,22 @@ function ItemSheet({
 function MoveSheet({
   item,
   move,
-  people,
+  workers,
+  workersFailed,
+  onRetryWorkers,
+  recent,
   onClose,
   onSaved,
   onSignedOut,
 }: {
   item: StoreItem;
   move: MoveKind;
-  people: string[];
+  /** The roll call's workers, to pick who took it or brought it back (null while on its way). */
+  workers: StoreWorker[] | null;
+  workersFailed: boolean;
+  onRetryWorkers: () => void;
+  /** Workers picked lately (ids), offered as buttons. */
+  recent: string[];
   onClose: () => void;
   onSaved: (item: StoreItem, entry: StoreEntry) => void;
   onSignedOut: () => void;
@@ -1471,7 +1518,7 @@ function MoveSheet({
   const [qty, setQty] = useState(1);
   const [countText, setCountText] = useState("");
   const [floor, setFloor] = useState<string | null>(null);
-  const [person, setPerson] = useState("");
+  const [who, setWho] = useState<string | null>(null);
   const [note, setNote] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -1502,7 +1549,7 @@ function MoveSheet({
         itemId: item.id,
         qty: counting ? countValue : qty,
         floor,
-        person: person.trim(),
+        workerId: moving ? who : null,
         note: note.trim(),
         photoId: photo?.id ?? null,
       });
@@ -1574,28 +1621,17 @@ function MoveSheet({
                 </button>
               ))}
             </div>
-            <label className={styles.label} htmlFor="store-person">
-              {move === "out" ? "Who took it?" : "Who brought it back?"}
-            </label>
-            <input
+            <WorkerPick
               id="store-person"
-              className={styles.input}
-              value={person}
-              onChange={(e) => setPerson(e.target.value)}
-              maxLength={MAX_PERSON}
-              autoComplete="off"
-              autoCapitalize="words"
-              placeholder="e.g. Kofi (mason)"
+              label={move === "out" ? "Who took it?" : "Who brought it back?"}
+              workers={workers}
+              failed={workersFailed}
+              onRetry={onRetryWorkers}
+              value={who}
+              onChange={setWho}
+              recent={recent}
+              optional
             />
-            {people.length > 0 && (
-              <div className={styles.chips}>
-                {people.map((p) => (
-                  <button key={p} type="button" className={person === p ? styles.chipOn : styles.chip} onClick={() => setPerson(person === p ? "" : p)}>
-                    {p}
-                  </button>
-                ))}
-              </div>
-            )}
           </>
         )}
 
