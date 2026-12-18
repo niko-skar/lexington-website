@@ -171,6 +171,15 @@
   font-variant-numeric: tabular-nums;
   font-size: 16px;
 }
+/* A figure and "a m²" after it, the words in the page's own type. */
+.figure {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--m-muted);
+}
+.figure b {
+  color: var(--m-ink);
+}
 
 .bar {
   display: block;
@@ -302,9 +311,19 @@
 .table td {
   font-family: var(--m-num);
 }
-.table td:last-child {
+.table td:last-child,
+.table td.textCell {
   font-family: inherit;
   color: var(--m-muted);
+}
+.cellSub {
+  display: block;
+  font-size: 11px;
+  color: var(--m-muted);
+}
+.table td.cellWarn {
+  color: var(--m-warn);
+  font-weight: 700;
 }
 .table tbody tr:last-child th,
 .table tbody tr:last-child td {
@@ -379,4 +398,78 @@
   padding-left: 18px;
   font-size: 14px;
   line-height: 1.45;
+}
+
+/* The price per m²: ours in the middle, a building cheaper per m² reaching left, a dearer one right. */
+.axis {
+  display: flex;
+  justify-content: space-between;
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--m-muted);
+}
+.diverge {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  height: 8px;
+}
+.divLeft,
+.divRight {
+  display: flex;
+  height: 100%;
+  background: var(--m-bg);
+}
+.divLeft {
+  justify-content: flex-end;
+  border-right: 2px solid var(--m-accent);
+  border-radius: 4px 0 0 4px;
+}
+.divRight {
+  border-radius: 0 4px 4px 0;
+}
+.divCheaper,
+.divDearer {
+  display: block;
+  height: 100%;
+}
+.divCheaper {
+  background: var(--m-warn);
+  border-radius: 4px 0 0 4px;
+}
+.divDearer {
+  background: color-mix(in srgb, var(--m-muted) 40%, transparent);
+  border-radius: 0 4px 4px 0;
+}
+
+/* Where ours stand per m², type by type. */
+.places {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.places li {
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--m-surface);
+  font-size: 13px;
+}
+.placeTop {
+  box-shadow: inset 0 0 0 1px var(--m-accent);
+}
+
+/* An opened building's types and list of homes. */
+.typeList {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding-left: 18px;
+}
+.typeNote {
+  display: block;
+  font-size: 13px;
+  color: var(--m-muted);
 }
