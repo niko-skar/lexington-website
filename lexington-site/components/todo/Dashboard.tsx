@@ -149,14 +149,14 @@ function tiles(d: DashboardData, unread: number): Tile[] {
       out.push({ section: "concrete", name: "Concrete", big: "No pour booked", small: c.day ? `last pour ${shortDay(c.day)}: ${load}` : "book the next pour in Concrete" });
     }
   }
-  // What's spent is the Spending tile's (and Expenses is on the bar): this one only while the bank's payments wait to be
-  // completed there.
+  // What's spent is the Spending tile's (and Expenses is on the bar): this one only while the bank's texts wait there
+  // for him to say what they were (money out, and money in from 18 Dec 2026).
   if (d.expenses && d.expenses.fromBank > 0) {
     const x = d.expenses;
     out.push({
       section: "expenses",
       name: "Expenses",
-      big: `${x.fromBank} from the bank to complete`,
+      big: `${x.fromBank} from the bank waiting`,
       small: `${money(x.monthOut)} logged on site this month · ${x.monthCount} ${x.monthCount === 1 ? "entry" : "entries"}`,
       tone: "warn",
     });

@@ -194,10 +194,10 @@ export function CashflowApp({
                   <p className={f.now < 0 ? `${fin.moneyBig} ${fin.below}` : fin.moneyBig}>{money(f.now)}</p>
                   <p className={fin.moneyLine}>
                     You said {money(data.inputs.money.amount)} on {when(data.inputs.money.at)}
-                    {data.inputs.since.count || data.inputs.since.pending
+                    {data.inputs.since.count || data.inputs.since.pending || data.inputs.since.pendingIn
                       ? `. Since then ${money(data.inputs.since.out)} out (${data.inputs.since.count} ${data.inputs.since.count === 1 ? "entry" : "entries"})${data.inputs.since.in ? `, ${money(data.inputs.since.in)} in` : ""}${
                           data.inputs.since.pending ? `, ${money(data.inputs.since.pending)} the bank paid that's still to complete in Expenses` : ""
-                        }.`
+                        }${data.inputs.since.pendingIn ? `, ${money(data.inputs.since.pendingIn)} come in that's still to say who from in Expenses` : ""}.`
                       : ". Nothing logged since."}
                   </p>
                   <button type="button" className={fin.moneyButton} onClick={() => setSheet({ kind: "money" })}>

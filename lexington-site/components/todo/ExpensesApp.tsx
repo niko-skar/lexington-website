@@ -2,7 +2,7 @@
 
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 
-import { debitGuess, debitWords, isInflow, money, shopOf, todayISO, type BankDebit, type Expense } from "@/lib/expenses/shared";
+import { creditWords, debitGuess, debitWords, isInflow, money, shopOf, todayISO, type BankAccountLine, type Expense, type FromBank } from "@/lib/expenses/shared";
 import type { SupplierTax } from "@/lib/filings/shared";
 import type { BookLists } from "@/lib/quickbooks/books";
 import type { OpenArrival } from "@/lib/store/deliveries";
@@ -11,10 +11,10 @@ import { photoAt, type TodoMe } from "@/lib/todo/shared";
 import type { OpenBill } from "@/lib/suppliers/shared";
 import { AccessSheet } from "./AccessSheet";
 import { send, startPolling, when } from "./api";
-import { BankDebits } from "./BankDebits";
 import { BuyerMoneySheet, type BuyerToast } from "./BuyerMoney";
 import { ExpenseBook, receiptDownload, searchWords } from "./ExpenseBook";
 import { ExpenseForm, niceDate, type ExpensePrefill } from "./ExpenseForm";
+import { FromTheBank } from "./FromBank";
 import site from "./Site.module.css";
 import { SiteHeader, SiteMenu } from "./SiteChrome";
 import { SteelCard } from "./SteelCard";
@@ -31,7 +31,7 @@ function showForm() {
   if (side && getComputedStyle(side).position === "sticky") side.scrollTo({ top: 0, behavior: "smooth" });
   else document.getElementById("exp-form")?.scrollIntoView({ behavior: "smooth", block: "start" });
 }
-type ExpensesData = { expenses: Expense[]; items: StoreItem[]; arrivals?: OpenArrival[]; pending?: BankDebit[]; books?: BookLists; bills?: OpenBill[]; vendors?: string[]; tax?: SupplierTax | null };
+type ExpensesData = { expenses: Expense[]; items: StoreItem[]; arrivals?: OpenArrival[]; pending?: FromBank[]; accounts?: BankAccountLine[]; books?: BookLists; bills?: OpenBill[]; vendors?: string[]; tax?: SupplierTax | null };
 type SheetState = { configured: boolean; waiting: number; failed: number; lastSyncedAt: string | null; sheetUrl: string | null };
 
 const sortExpenses = (list: Expense[]) =>
@@ -89,7 +89,7 @@ function SheetStatus() {
   );
 }
 
-/* ---------- in the ☰ menu: the bank's credit texts, passed on by the iPhone ---------- */
+/* ---------- in the ☰ menu: the bank's texts, passed on by the iPhone ---------- */
 
 type BankLast = { receivedAt: string; result: string; ref: string | null; amount: number | null };
 type BankState = { link: string; accounts: string[]; last: BankLast | null };
@@ -102,7 +102,7 @@ function bankLine(last: BankLast | null) {
   if (last.result === "matched") return `last one ${at}: ${amount}matched ${last.ref ?? "an entry"} you typed.`;
   if (last.result === "other-account") return `last one ${at}: ${amount}on another account, not added.`;
   if (last.result === "buyer") return `last one ${at}: ${amount}a buyer's payment (${last.ref ?? "receipt"}), not added as Leo's.`;
-  if (last.result === "pending") return `last one ${at}: ${amount}out, waiting under From the bank.`;
+  if (last.result === "pending") return `last one ${at}: ${amount}waiting under From the bank.`;
   if (last.result === "fee") return `last one ${at}: a ${amount}bank fee, filed as ${last.ref ?? "an expense"}.`;
   if (last.result === "not-credit") return `your iPhone reached the app ${at} (not a credit text, so nothing was added).`;
   if (last.result === "unreadable") return `last one ${at} couldn't be read: see Alerts.`;
@@ -165,8 +165,8 @@ function BankTexts() {
       {open && (
         <>
           <p className={site.sheetLine}>
-            Each text from the bank then goes in by itself: money in as from Leo (and on to QuickBooks), money out under &ldquo;From the bank&rdquo; for you to
-            complete, and the bank&rsquo;s fees filed by themselves. Only the bank&rsquo;s texts are passed on, nothing else. Set up already with &ldquo;Credit
+            Each text from the bank then waits under &ldquo;From the bank&rdquo; for you to say what it was (money from Leo is one tap), and the bank&rsquo;s fees
+            are filed by themselves. Only the bank&rsquo;s texts are passed on, nothing else. Set up already with &ldquo;Credit
             Alert&rdquo;? Open that automation and change it to <b>Acct Num</b>, so the debit texts come too.
           </p>
           <ol className={site.bankSteps}>
@@ -247,8 +247,11 @@ export function ExpensesApp({
   const [items, setItems] = useState(initial?.items ?? []);
   // Goods checked in at the store and not paid for yet (the form asks "Already in the store?").
   const [arrivals, setArrivals] = useState<OpenArrival[]>(initial?.arrivals ?? []);
-  // The bank's debits waiting to be completed, and the one in the form now.
-  const [pending, setPending] = useState<BankDebit[]>(initial?.pending ?? []);
+  // The bank's texts waiting to be said what they were (the one in the form now is prefill.debitId), the one being
+  // filed by a tap, and each account's balance, the bank's and the app's.
+  const [pending, setPending] = useState<FromBank[]>(initial?.pending ?? []);
+  const [filing, setFiling] = useState<string | null>(null);
+  const [accounts, setAccounts] = useState<BankAccountLine[]>(initial?.accounts ?? []);
   // The QuickBooks classes and locations for the form (kept in the website, read again now and then).
   const [books, setBooks] = useState<BookLists | null>(initial?.books ?? null);
   // The suppliers' bills still to pay, and QuickBooks' supplier names (lib/suppliers).
@@ -316,9 +319,10 @@ export function ExpensesApp({
       const sig = x + JSON.stringify(items) + JSON.stringify(store.arrivals ?? []);
       if (sig === lastServer.current || startedAt < localAt.current) return;
       lastServer.current = sig;
-      const got = JSON.parse(x) as { expenses: Expense[]; pending?: BankDebit[]; books?: BookLists; bills?: OpenBill[]; vendors?: string[]; tax?: SupplierTax | null };
+      const got = JSON.parse(x) as { expenses: Expense[]; pending?: FromBank[]; accounts?: BankAccountLine[]; books?: BookLists; bills?: OpenBill[]; vendors?: string[]; tax?: SupplierTax | null };
       setExpenses(got.expenses);
       setPending(got.pending ?? []);
+      if (got.accounts) setAccounts(got.accounts);
       if (got.books) setBooks(got.books);
       if (got.bills) setBills(got.bills);
       if (got.vendors) setVendors(got.vendors);
@@ -387,7 +391,7 @@ export function ExpensesApp({
       localAt.current = Date.now();
       const made = new Set([expense.id, ...extras.map((e) => e.id)]);
       setExpenses((list) => sortExpenses([expense, ...extras, ...list.filter((x) => !made.has(x.id))]));
-      // Made from a bank debit: it's done. (One typed for the same day and amount is matched on the server.)
+      // Made from a bank text: it's done. (One typed for the same day and amount is matched on the server.)
       const done = prefillRef.current?.debitId;
       if (done) setPending((list) => list.filter((d) => d.id !== done));
       setPrefill(null);
@@ -442,11 +446,29 @@ export function ExpensesApp({
     [refresh, showToast]
   );
 
-  /* ---------- the bank's debits ---------- */
+  /* ---------- the bank's texts ---------- */
 
   const onComplete = useCallback(
-    (d: BankDebit) => {
+    (d: FromBank) => {
       if (saving.current) return;
+      if (d.direction === "credit") {
+        // "Someone else": a money in from the text, for him to say who it's from.
+        setEditing(null);
+        setPrefill({
+          debitId: d.id,
+          kind: "inflow",
+          date: d.date,
+          amount: d.amount,
+          method: "Bank transfer",
+          supplier: "",
+          description: `From the bank's text${d.time ? ` (${d.time})` : ""}: ${creditWords(d)}`,
+          note: `From the bank's text: ${money(d.amount)} in, ${niceDate(d.date)}${d.time ? ` ${d.time}` : ""}, ${creditWords(d).toLowerCase()}. Say who it's from, and save.`,
+        });
+        setJustSaved(false);
+        setFormKey((k) => k + 1);
+        setTimeout(showForm, 50);
+        return;
+      }
       const guess = debitGuess(d, [...new Set(expenses.filter((e) => !isInflow(e)).map((e) => e.supplier.trim()).filter(Boolean))]);
       const place = d.where ? shopOf(d.where).place : "";
       setEditing(null);
@@ -511,18 +533,18 @@ export function ExpensesApp({
   }, [payOrder]);
 
   const onDismiss = useCallback(
-    async (d: BankDebit) => {
+    async (d: FromBank) => {
       try {
-        await send("/api/expenses/bank-debit", "POST", { id: d.id, action: "dismiss" });
+        await send("/api/expenses/bank-waiting", "POST", { id: d.id, action: "dismiss" });
         localAt.current = Date.now();
         setPending((list) => list.filter((x) => x.id !== d.id));
         if (prefillRef.current?.debitId === d.id) onCancel();
         showToast({
-          text: `${money(d.amount)} put aside: not an expense`,
+          text: `${money(d.amount)} put aside: ${d.direction === "credit" ? "your own transfer" : "not an expense"}`,
           action: {
             label: "Undo",
             run: () =>
-              void send("/api/expenses/bank-debit", "POST", { id: d.id, action: "restore" }).then(
+              void send("/api/expenses/bank-waiting", "POST", { id: d.id, action: "restore" }).then(
                 () => {
                   localAt.current = 0;
                   void refresh();
@@ -531,6 +553,8 @@ export function ExpensesApp({
               ),
           },
         });
+        // The account's line counts it now.
+        void refresh();
       } catch (e) {
         showToast({ text: e instanceof Error ? e.message : "That didn't work.", tone: "error" });
       }
@@ -538,7 +562,46 @@ export function ExpensesApp({
     [onCancel, refresh, showToast]
   );
 
-  // Opened from a bank debit's phone alert: the form starts from it, and the address drops the alert's part.
+  // One tap on a money in: Leo's money, or the payment of the buyer the bank's text names. Into the books at once
+  // (and on to QuickBooks), like one typed.
+  const onAllocate = useCallback(
+    async (d: FromBank, as: "leo" | "buyer") => {
+      if (filing || saving.current) return;
+      setFiling(d.id);
+      try {
+        const { expense } = await send<{ expense: Expense }>("/api/expenses/bank-waiting", "POST", { id: d.id, action: as });
+        localAt.current = Date.now();
+        setPending((list) => list.filter((x) => x.id !== d.id));
+        setExpenses((list) => sortExpenses([expense, ...list.filter((x) => x.id !== expense.id)]));
+        if (prefillRef.current?.debitId === d.id) onCancel();
+        const who = as === "leo" ? "Leo's money" : `${d.suggest?.kind === "buyer" ? d.suggest.name : "The buyer"}'s payment`;
+        showToast({ text: `${who} saved · ${expense.ref ?? ""} · ${money(expense.amount)}` });
+      } catch (e) {
+        showToast({ text: e instanceof Error ? e.message : "That didn't work.", tone: "error" });
+      } finally {
+        setFiling(null);
+        void refresh();
+      }
+    },
+    [filing, onCancel, refresh, showToast]
+  );
+
+  // "Count again from the bank's balance now": an account with texts missing starts again from its latest balance.
+  const onRestart = useCallback(
+    async (a: BankAccountLine) => {
+      try {
+        await send("/api/expenses/bank-waiting", "POST", { action: "restart", account: a.account });
+        showToast({ text: `Account ending ${a.account.replace(/^.*x/i, "")} counted from ${a.bank ? money(a.bank.balance) : "its latest text"}` });
+        localAt.current = 0;
+        void refresh();
+      } catch (e) {
+        showToast({ text: e instanceof Error ? e.message : "That didn't work.", tone: "error" });
+      }
+    },
+    [refresh, showToast]
+  );
+
+  // Opened from a bank text's phone alert: money out starts the form, money in shows its card; the address drops the alert's part.
   const openedDebit = useRef(false);
   useEffect(() => {
     if (!openDebit || openedDebit.current || !loaded) return;
@@ -549,7 +612,9 @@ export function ExpensesApp({
       url.searchParams.delete("alert");
       window.history.replaceState(null, "", url.pathname + url.search);
       const d = pending.find((x) => x.id === openDebit);
-      if (d) onComplete(d);
+      // Money in: its buttons say who it's from (one tap for Leo). Money out: the form, to say what it was for.
+      if (d?.direction === "credit") document.getElementById(d.id)?.scrollIntoView({ block: "center", behavior: "smooth" });
+      else if (d) onComplete(d);
       else if (!offline) showToast({ text: "That bank text is done already." });
     }, 200);
     return () => clearTimeout(timer);
@@ -636,7 +701,16 @@ export function ExpensesApp({
                 being started from a bank text or a bill). A laptop keeps the form beside the list. */}
             <div className={`${site.deskSplit} ${searching && !editing && !prefill ? site.searching : ""}`}>
             <div id="exp-side" className={site.deskSide}>
-            <BankDebits pending={pending} completing={prefill?.debitId ?? null} onComplete={onComplete} onDismiss={(d) => void onDismiss(d)} />
+            <FromTheBank
+              pending={pending}
+              accounts={accounts}
+              completing={prefill?.debitId ?? null}
+              filing={filing}
+              onComplete={onComplete}
+              onAllocate={(d, as) => void onAllocate(d, as)}
+              onDismiss={(d) => void onDismiss(d)}
+              onRestart={(a) => void onRestart(a)}
+            />
             <ExpenseForm
               key={`${editing?.id ?? prefill?.debitId ?? prefill?.billId ?? prefill?.poId ?? "new"}-${formKey}`}
               editing={editing}

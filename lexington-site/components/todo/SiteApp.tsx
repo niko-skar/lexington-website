@@ -10,7 +10,7 @@ import type { CashflowPage } from "@/lib/cashflow/server";
 import type { FilingsPage } from "@/lib/filings/server";
 import type { SupplierTax } from "@/lib/filings/shared";
 import type { ConcreteData } from "@/lib/concrete/shared";
-import type { BankDebit, Expense } from "@/lib/expenses/shared";
+import type { BankAccountLine, Expense, FromBank } from "@/lib/expenses/shared";
 import type { SteelData } from "@/lib/expenses/steel";
 import type { OrdersPage } from "@/lib/orders/shared";
 import type { VisitsData } from "@/lib/siteVisits/shared";
@@ -115,7 +115,7 @@ const ON_OPENING: readonly PageSection[] = ["asbuilt", "updates"];
 // after the app opens, so the first tap on them is instant too. The address bar follows along.
 
 export type { StoreData };
-export type ExpensesData = { expenses: Expense[]; items: StoreItem[]; arrivals?: OpenArrival[]; pending?: BankDebit[]; books?: BookLists; bills?: OpenBill[]; vendors?: string[]; tax?: SupplierTax | null };
+export type ExpensesData = { expenses: Expense[]; items: StoreItem[]; arrivals?: OpenArrival[]; pending?: FromBank[]; accounts?: BankAccountLine[]; books?: BookLists; bills?: OpenBill[]; vendors?: string[]; tax?: SupplierTax | null };
 export type SiteData = {
   todo?: TodoTask[];
   store?: StoreData;
