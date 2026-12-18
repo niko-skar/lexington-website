@@ -1,0 +1,183 @@
+/* The bank's texts waiting at the top of the expenses: money out (30 Oct 2026), money in too (18 Dec 2026). Colours come from .app in Todo.module.css. */
+
+.box {
+  margin: 4px 0 16px;
+}
+.card {
+  display: grid;
+  gap: 4px;
+  margin-bottom: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--x-line);
+  border-radius: 10px;
+  background: var(--x-surface);
+  box-shadow: inset 4px 0 0 var(--x-amber);
+}
+.cardOn {
+  outline: 2px solid var(--x-accent);
+  outline-offset: 2px;
+}
+.top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+.amount {
+  font-family: var(--x-display);
+  font-size: 24px;
+  font-weight: 700;
+}
+.when {
+  font-size: 14px;
+  color: var(--x-muted);
+  white-space: nowrap;
+}
+.what {
+  margin: 0;
+  font-size: 16px;
+  overflow-wrap: anywhere;
+}
+.other,
+.fee,
+.now {
+  margin: 0;
+  font-size: 14px;
+  color: var(--x-muted);
+}
+.now {
+  color: var(--x-accent);
+  font-weight: 600;
+}
+.buttons {
+  display: grid;
+  grid-template-columns: 3fr 2fr;
+  gap: 8px;
+  margin-top: 6px;
+}
+.complete,
+.aside {
+  min-height: 48px;
+  padding: 0 12px;
+  border-radius: 8px;
+  font-weight: 600;
+  font-size: 16px;
+}
+.complete {
+  border: 0;
+  background: var(--x-accent);
+  color: var(--x-accent-ink);
+}
+.aside {
+  border: 1px solid var(--x-line);
+  background: var(--x-bg);
+  color: var(--x-ink);
+}
+
+/* Money in waits here too (18 Dec 2026): green where money out is amber, with its choices under it. */
+.cardIn {
+  box-shadow: inset 4px 0 0 var(--x-ok);
+}
+.tagIn,
+.tagOut {
+  display: inline-block;
+  margin-right: 4px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-family: var(--x-body);
+  font-size: 13px;
+  font-weight: 600;
+  vertical-align: 4px;
+}
+.tagIn {
+  background: var(--x-ok-soft);
+  color: var(--x-ok);
+}
+.tagOut {
+  background: var(--x-amber-soft);
+  color: var(--x-ink);
+}
+/* The likely one across the top, the others two to a row (the last alone across). */
+.choices {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 6px;
+}
+.choices > :first-child,
+.choices > :last-child:nth-child(even) {
+  grid-column: 1 / -1;
+}
+.choices .complete,
+.choices .aside {
+  font-size: 15px;
+}
+.complete:disabled,
+.aside:disabled {
+  opacity: 0.55;
+}
+
+/* Each account: the bank's balance from its latest text and the app's (lib/expenses/bankChain.ts). */
+.accounts {
+  display: grid;
+  gap: 8px;
+  margin: 0 0 12px;
+  padding: 0;
+  list-style: none;
+}
+.account {
+  display: grid;
+  gap: 4px;
+  padding: 10px 14px;
+  border: 1px solid var(--x-line);
+  border-radius: 10px;
+  background: var(--x-surface);
+}
+.accountTop {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 15px;
+}
+.balances {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  margin: 0;
+  font-size: 15px;
+  color: var(--x-muted);
+}
+.balances b {
+  font-family: var(--x-num);
+  color: var(--x-ink);
+}
+.ok,
+.note,
+.warn {
+  margin: 0;
+  font-size: 14px;
+}
+.ok {
+  color: var(--x-ok);
+  font-weight: 600;
+}
+.note {
+  color: var(--x-muted);
+}
+.warn {
+  color: var(--x-warn);
+  font-weight: 600;
+}
+.restart {
+  justify-self: start;
+  min-height: 40px;
+  margin-top: 4px;
+  padding: 0 12px;
+  border: 1px solid var(--x-line);
+  border-radius: 8px;
+  background: var(--x-bg);
+  color: var(--x-ink);
+  font-weight: 600;
+  font-size: 14px;
+}

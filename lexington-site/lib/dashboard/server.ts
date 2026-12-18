@@ -138,7 +138,7 @@ async function expensesPart(today: string) {
   // A payment of the company's own taxes isn't spending: that tax is in the prices and wages already.
   return getBuyersClient().fetch<{ monthOut: number | null; monthCount: number; fromBank: number }>(
     `{
-      "fromBank": count(*[_type == "bankText" && string::startsWith(_id, $bank) && direction == "debit" && result == "pending"]),
+      "fromBank": count(*[_type == "bankText" && string::startsWith(_id, $bank) && result == "pending"]),
       "monthOut": math::sum(*[_type == "siteExpense" && string::startsWith(_id, $prefix) && coalesce(kind, "expense") == "expense" && coalesce(forWho, "Site") == "Site" && !defined(taxPaid) && date >= $from].amount),
       "monthCount": count(*[_type == "siteExpense" && string::startsWith(_id, $prefix) && coalesce(kind, "expense") == "expense" && coalesce(forWho, "Site") == "Site" && !defined(taxPaid) && date >= $from])
     }`,

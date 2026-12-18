@@ -1,30 +1,33 @@
 import "server-only";
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import { after } from "next/server";
 
 import { notifyOwner } from "@/lib/alerts/notify";
 import { buyerNamedIn, buyerPaymentFor } from "@/lib/buyers/payments";
 import { BUYER_MARK } from "@/lib/buyers/shared";
 import { getBuyersClient } from "@/lib/sanity/buyersClient";
 import { BANK_TEXT_PREFIX, BANK_TEXT_SETTINGS_ID, EXPENSE_PREFIX } from "@/lib/site/ids";
+import { suggestCredit } from "./bankChain";
 import { receiveDebit } from "./bankDebit";
-import { accountEnd, BANK_ME, clip, readBankText, tidyAccount, whenText, type BankText } from "./bankParse";
+import { BANK_ME, clip, readBankText, tidyAccount, whenText, type BankText } from "./bankParse";
+import { tellAboutCredit } from "./bankWaiting";
 import { createExpense } from "./server";
 import { money, todayISO, type BankNote } from "./shared";
 
-// Money in from the bank's own text messages. Niko, 28 Oct 2026: "every Credit Alert text on my
-// account goes straight in as money from Leo and on to QuickBooks. Alert me so I can change any
-// that weren't from Leo." Leo pays the site's money into Niko's own account (the company has no
+// Money in from the bank's own text messages. Leo pays the site's money into Niko's own account (the company has no
 // bank account yet), and each transfer used to be typed by hand a few minutes after the bank's text.
 //
-// His iPhone passes on every text from the bank (a Shortcuts automation: Message contains "Acct Num"
-// -> Get Contents of URL, a POST to the private link below; it said "Credit Alert" until the debits
-// came in, 30 Oct 2026). The texts read as in lib/expenses/bankParse.ts.
-// A credit never says who sent the money, so a credit on his account is booked as money in from Leo, a
-// Site entry (every bank credit so far was Leo's): the Google Sheet and QuickBooks take it like a
-// typed one, and his phone buzzes with a way to change it. Typed already (same day, same amount):
-// the text only marks that entry as confirmed. A text counts once however often it arrives, and a
-// credit on another account is never added, only an alert. Money out (a "Debit Alert") waits in the
-// expenses for him to complete, and the bank's fees are filed by themselves (lib/expenses/bankDebit.ts).
+// His iPhone passes on every text from the bank (a Shortcuts automation: Message contains "Acct Num" -> Get Contents
+// of URL, a POST to the private link below; it said "Credit Alert" until the debits came in, 30 Oct 2026). The texts
+// read as in lib/expenses/bankParse.ts. A text counts once however often it arrives.
+//
+// From 28 Oct 2026 a credit on his account went straight into the books as money from Leo ("every Credit Alert text on
+// my account goes straight in as money from Leo and on to QuickBooks. Alert me so I can change any that weren't from
+// Leo"). From 18 Dec 2026 every text waits for him instead, money in like money out ("ultimately what I want is all bank
+// texts to come through the app and I can allocate them accordingly, that way soon I can start tracking individual
+// bank accounts and their exact balance and do reconciliations"): lib/expenses/bankWaiting.ts. Only what he said
+// already goes in by itself: a buyer's payment he logged, or an entry he typed (same day, same amount). Money out:
+// lib/expenses/bankDebit.ts (the bank's fees still file themselves). Each account's balance: bankAccounts.ts.
 
 export type BankTextResult = "added" | "matched" | "already" | "other-account" | "not-credit" | "unreadable" | "pending" | "fee" | "buyer";
 
@@ -38,7 +41,7 @@ interface LastText {
 interface Settings {
   /** Bumped by "Make a new link": the old link stops working. */
   keyVersion?: number;
-  /** The accounts whose credits are added (the one Leo pays into). */
+  /** The account Leo pays into: its texts buzz the phone and its fees file themselves (texts on any account wait in the app). */
   accounts?: string[];
   last?: LastText;
 }
@@ -182,57 +185,41 @@ export async function receiveBankText(raw: string, { dryRun = false } = {}): Pro
 
   if (dryRun) {
     if (await client.fetch<boolean>(`defined(*[_id == $id][0]._id)`, { id: textId })) return outcome("already");
-    if (!ours) return outcome("other-account");
     const twin = await typedTwin(c);
-    return twin ? outcome("matched", twin.ref, twin.id) : outcome("added");
+    return twin ? outcome("matched", twin.ref, twin.id) : outcome("pending");
   }
 
-  // Claim the text first: the same text sent twice (or two at once) is counted once.
+  // Claim the text first: the same text sent twice (or two at once) is counted once. "flow": it waits for him and
+  // counts in its account's balance (lib/expenses/bankWaiting.ts, bankAccounts.ts).
   try {
-    await client.create({ _id: textId, _type: "bankText", receivedAt, ...c, text: clip(text, 600), result: "working" });
+    await client.create({ _id: textId, _type: "bankText", receivedAt, ...c, text: clip(text, 600), result: "working", flow: "allocate" });
   } catch (error) {
     if ((error as { statusCode?: number }).statusCode === 409) return outcome("already");
     throw error;
   }
 
   try {
-    if (!ours) {
-      await client.patch(textId).set({ result: "other-account" }).commit();
-      await remember({ result: "other-account", ref: null, amount: c.amount });
-      await notifyOwner({
-        kind: "bank",
-        title: `${money(c.amount)} came into another account`,
-        lines: [
-          `Your bank's text of ${whenText(c)} is for the account ending ${accountEnd(c.account)}, not the one Leo pays into, so nothing was added.`,
-          "If it was money for the site, add it by hand.",
-        ],
-        links: [{ label: "Open the expenses", url: "/todo/expenses" }],
-      });
-      return outcome("other-account");
-    }
     if (accounts.length === 0) await saveSettings({ accounts: [c.account] });
 
     const note: BankNote = { at: `${c.date}${c.time ? ` ${c.time}` : ""}`, account: c.account, balance: c.balance, matched: false };
     const said = c.narration ? `: ${c.narration.charAt(0)}${c.narration.slice(1).toLowerCase()}` : "";
-    const moneyIn = (supplier: string, extra: Record<string, unknown> = {}) =>
-      createExpense(
-        BANK_ME,
-        { kind: "inflow", forWho: "Site", date: c.date, amount: c.amount, method: "Bank transfer", supplier, description: `From the bank's text${c.time ? ` (${c.time})` : ""}${said}` },
-        { bank: note, ...extra }
-      );
 
-    // A buyer's payment in cedis logged for this day and amount (lib/buyers): the text is that payment, not Leo's money,
-    // and it goes into the books as theirs (Customer Deposits, lib/quickbooks/feed.ts). The money in is that payment.
+    // A buyer's payment in cedis logged for this day and amount (lib/buyers): he said already what it is. The text is
+    // that payment, and it goes into the books as theirs (Customer Deposits, lib/quickbooks/feed.ts).
     const fromBuyer = await buyerPaymentFor(c.date, c.amount);
     if (fromBuyer) {
-      const expense = await moneyIn(`${fromBuyer.name} ${BUYER_MARK}`, { buyerPayment: { buyerId: fromBuyer.buyerId, key: fromBuyer.key } });
+      const expense = await createExpense(
+        BANK_ME,
+        { kind: "inflow", forWho: "Site", date: c.date, amount: c.amount, method: "Bank transfer", supplier: `${fromBuyer.name} ${BUYER_MARK}`, description: `From the bank's text${c.time ? ` (${c.time})` : ""}${said}` },
+        { bank: note, buyerPayment: { buyerId: fromBuyer.buyerId, key: fromBuyer.key } }
+      );
       await client.patch(textId).set({ result: "buyer", buyerId: fromBuyer.buyerId, buyerPaymentKey: fromBuyer.key, expenseId: expense.id }).commit();
       await remember({ result: "buyer", ref: fromBuyer.receipt, amount: c.amount });
       await notifyOwner({
         kind: "bank",
         title: `${money(c.amount)} in: ${fromBuyer.name}'s payment`,
         lines: [
-          `Your bank's text of ${whenText(c)} matches the payment you logged for ${fromBuyer.name}${fromBuyer.receipt ? ` (receipt ${fromBuyer.receipt})` : ""}, so ${expense.ref ?? "it"} went into the books as their payment (Customer Deposits), not as money from Leo.`,
+          `Your bank's text of ${whenText(c)} matches the payment you logged for ${fromBuyer.name}${fromBuyer.receipt ? ` (receipt ${fromBuyer.receipt})` : ""}, so ${expense.ref ?? "it"} went into the books as their payment (Customer Deposits).`,
         ],
         links: [{ label: "Open the buyers", url: "/todo/buyers" }],
       });
@@ -248,47 +235,15 @@ export async function receiveBankText(raw: string, { dryRun = false } = {}): Pro
       return outcome("matched", twin.ref, twin.id);
     }
 
-    // The bank's words name a buyer ("... BY MICHAEL EKUOBA-GYASI", Dr Gyasi's deposit of 4 Nov 2026): their payment,
-    // not logged on their page yet, so it goes into the books as theirs and Niko is asked to log it for the receipt:
-    // from the money in itself ("Log it as their payment", components/todo/BuyerMoney.tsx), or in Buyers (it ties).
+    // Everything else waits for him to say what it was (18 Dec 2026): nothing goes into the books or QuickBooks before.
+    // The likely one is offered first: the buyer the bank's words name ("... BY <the buyer's name>", as a buyer's deposit
+    // of 4 Nov 2026 came), Leo for his big transfers, a top-up from his own account for the small ones (bankChain.ts).
     const named = await buyerNamedIn(c.narration);
-    if (named) {
-      const expense = await moneyIn(`${named.name} ${BUYER_MARK}`);
-      await client.patch(textId).set({ result: "added", expenseId: expense.id, buyerId: named.buyerId }).commit();
-      await remember({ result: "added", ref: expense.ref, amount: c.amount });
-      const open = `/todo/expenses?open=${expense.id}`;
-      await notifyOwner({
-        kind: "bank",
-        title: `${money(c.amount)} in from ${named.name}`,
-        lines: [
-          `Your bank's text of ${whenText(c)} names ${named.name}, so ${expense.ref ?? "it"} went into the books as their payment (Customer Deposits), not as money from Leo.`,
-          `Open ${expense.ref ?? "it"} and tap “Log it as their payment” to put it on their buyer page and email them the receipt.`,
-        ],
-        links: [{ label: `Open ${expense.ref ?? "the entry"}`, url: open }],
-        urgent: true,
-        open,
-        tag: `bank-${expense.id}`,
-      });
-      return outcome("added", expense.ref, expense.id, [expense.id]);
-    }
-
-    const expense = await moneyIn("Leo");
-    await client.patch(textId).set({ result: "added", expenseId: expense.id }).commit();
-    await remember({ result: "added", ref: expense.ref, amount: c.amount });
-    const open = `/todo/expenses?open=${expense.id}`;
-    await notifyOwner({
-      kind: "bank",
-      title: `${money(c.amount)} from Leo added`,
-      lines: [
-        `From your bank's text of ${whenText(c)} (account ending ${accountEnd(c.account)}). ${expense.ref ?? "It"} goes to QuickBooks like the ones you type.`,
-        "Not from Leo? Tap to open it, then change who it's from or delete it. A buyer's payment: tap “From a buyer?” on it.",
-      ],
-      links: [{ label: `Open ${expense.ref ?? "the entry"}`, url: open }],
-      urgent: true,
-      open,
-      tag: `bank-${expense.id}`,
-    });
-    return outcome("added", expense.ref, expense.id, [expense.id]);
+    const suggest = suggestCredit(c, ours, named ? { buyerId: named.buyerId, name: named.name } : null);
+    await client.patch(textId).set({ result: "pending", ...(suggest ? { suggest } : {}) }).commit();
+    await remember({ result: "pending", ref: null, amount: c.amount });
+    after(() => tellAboutCredit(textId));
+    return outcome("pending");
   } catch (error) {
     // Let it come again (a resend counts), and tell him it's not in.
     await client.delete(textId).catch(() => {});
