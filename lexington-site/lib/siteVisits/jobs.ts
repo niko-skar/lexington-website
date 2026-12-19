@@ -1,6 +1,7 @@
 import "server-only";
 
 import { remindInChat } from "@/lib/agents/chat";
+import { callName } from "@/lib/agents/chatCore";
 import { notifyOwner } from "@/lib/alerts/notify";
 import { firstName } from "@/lib/crm";
 import { googleMapsUrl } from "@/lib/maps";
@@ -33,7 +34,9 @@ const visitLine = (v: JobVisit) =>
     .join(", ");
 
 export function chatReminderText(v: { name: string; slot: string }, address: string): string {
-  return `Hi ${firstName(v.name)}, a reminder of your visit to The Lexington tomorrow, ${slotLabel(v.slot)}. We are at ${address}: ${googleMapsUrl()}. If you need to change the time, just reply here.`;
+  // A visit booked in a chat may carry their WhatsApp name: only a real first name is used (19 Dec 2026: never a nickname like "Hi BOSS").
+  const first = callName(v.name);
+  return `Hi${first ? ` ${first}` : ""}, a reminder of your visit to The Lexington tomorrow, ${slotLabel(v.slot)}. We are at ${address}: ${googleMapsUrl()}. If you need to change the time, just reply here.`;
 }
 
 export interface VisitJobsRun {

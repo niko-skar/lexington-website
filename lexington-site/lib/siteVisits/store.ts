@@ -3,6 +3,7 @@ import "server-only";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { Resend } from "resend";
 
+import { callName } from "@/lib/agents/chatCore";
 import { notifyOwner } from "@/lib/alerts/notify";
 import { firstName } from "@/lib/crm";
 import { samePerson } from "@/lib/crmMatch";
@@ -369,7 +370,8 @@ async function putOnRecord(v: { name: string; email: string; phone: string; slot
 /** The WhatsApp message Niko can send in one tap when there is no email to confirm or remind by. */
 export function whatsappNote(v: { name: string; phone: string; slot: string; kind?: VisitKind }, kind: "booked" | "reminder" | "missed"): string {
   if (!v.phone) return "";
-  const first = firstName(v.name);
+  // Only a real first name (19 Dec 2026: a visit booked in a chat may carry a WhatsApp nickname like "BOSS").
+  const first = callName(v.name) || "there";
   const text = isVideoKind(v.kind)
     ? kind === "booked"
       ? `Hi ${first}, this is The Lexington. Your video tour is booked for ${slotLabel(v.slot)} (Accra time). We'll video call you on WhatsApp at this number then. Speak soon!`
@@ -602,7 +604,7 @@ export async function cancelVisit(id: string, by: "visitor" | "office", nowMs = 
       open: "/todo/visits",
     });
   }
-  const whatsapp = !emailed && v.phone ? whatsappUrl(v.phone, `Hi ${firstName(v.name)}, this is The Lexington. We are sorry, we can't ${isVideoKind(v.kind) ? "do your video tour" : "show you the site"} on ${slotLabel(v.slot)} after all. Could we find another time? You can pick one here: ${manageUrl(v._id)}`) : undefined;
+  const whatsapp = !emailed && v.phone ? whatsappUrl(v.phone, `Hi ${callName(v.name) || "there"}, this is The Lexington. We are sorry, we can't ${isVideoKind(v.kind) ? "do your video tour" : "show you the site"} on ${slotLabel(v.slot)} after all. Could we find another time? You can pick one here: ${manageUrl(v._id)}`) : undefined;
   return { ok: true, visit: rowOf(done), whatsapp };
 }
 

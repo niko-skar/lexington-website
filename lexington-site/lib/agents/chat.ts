@@ -30,6 +30,8 @@ import {
   SELLER_LOST_REASON,
   SELLER_REPLY,
   alertDue,
+  callName,
+  chatCallName,
   chatLeadId,
   chatProblems,
   chatPrompt,
@@ -605,17 +607,19 @@ interface Drafted {
    * not about the homes (the chat is then his for good); "unsure": no answer could be written.
    */
   leaveToNiko?: "personal" | "unsure";
+  /** The first name to call them by (chatCallName), "" when they have none that is a real name. */
+  callAs?: string;
 }
-
-// Problems another go can fix: too long, or prices in its words that belong on the cards.
-const STYLE_ONLY = /characters \(at most|quotes prices/;
 
 async function draft(thread: ChatThread, nowMs: number, opts: { ownNumber?: boolean } = {}): Promise<Drafted> {
   // The free site-visit hours of the next days: the assistant may offer and book only these.
   const free = await freeVisitSlots(nowMs, 8).catch(() => [] as SlotKey[]);
   const pack = { ...(await loadFactPack()), visits: { free, nowMs } };
-  // A chat that began with the first WhatsApp after a lead form: what they told the form, so it isn't asked again.
-  const formAnswers = thread.leadId && thread.messages.some((m) => m.template) ? await leadFormAnswers(thread.leadId) : null;
+  // Their record: the name they gave (19 Dec 2026: their name, never a WhatsApp nickname like "BOSS"), and for a chat that
+  // began with the first WhatsApp after a lead form, what they told the form, so it isn't asked again.
+  const lead = thread.leadId ? await leadForChat(thread.leadId) : null;
+  const formAnswers = thread.messages.some((m) => m.template) ? (lead?.formAnswers ?? null) : null;
+  const callAs = chatCallName(thread, lead?.name);
   // What they said since the last reply (theirs may be several messages in a row).
   const lastOurs = thread.messages.map((m) => m.from !== "them").lastIndexOf(true);
   const latest = thread.messages.slice(lastOurs + 1).map((m) => m.text).join("\n");
@@ -626,12 +630,14 @@ async function draft(thread: ChatThread, nowMs: number, opts: { ownNumber?: bool
   let text = "";
   let problems = ["No reply could be written."];
   if (claudeConfigured()) {
-    // A third go for a reply that is only too long (or quotes prices): short replies are the rule since 30 Nov 2026.
+    // Three goes for a reply that didn't pass a check (too long, prices in its words, a fact not in the FACTS, a claim
+    // about renting out): only a reply that passes is sent. Since 19 Dec 2026 every problem gets another go, not only
+    // the style ones: a failed check used to pass the chat to Niko at once ("stop passing it to me for useless things").
     for (let attempt = 0; attempt < 3; attempt += 1) {
       const again = attempt ? `\n\nYOUR LAST DRAFT: ${text}\nTO FIX: ${problems.join(" ")} Write it again: one short sentence or two, the figures left to the cards.` : "";
       const written = await writeWithClaude<ChatOut>({
         system: CHAT_SYSTEM(thread.channel, { ownNumber: opts.ownNumber }),
-        content: [{ type: "text", text: chatPrompt(factPackText(pack), thread, { formAnswers }) + again }],
+        content: [{ type: "text", text: chatPrompt(factPackText(pack), thread, { formAnswers, name: callAs }) + again }],
         schema: opts.ownNumber ? CHAT_SCHEMA_OWN_NUMBER : CHAT_SCHEMA,
         effort: "low",
         maxTokens: 3000,
@@ -641,7 +647,7 @@ async function draft(thread: ChatThread, nowMs: number, opts: { ownNumber?: bool
       out = written.value;
       text = out.reply.trim();
       problems = [...chatProblems(text), ...factCheck(text, pack, theirWords)];
-      if (!problems.length || !problems.every((p) => STYLE_ONLY.test(p))) break;
+      if (!problems.length) break;
     }
   }
   // On Niko's own number, before the assistant has said anything: a message for him, or no answer at all, is his.
@@ -654,7 +660,7 @@ async function draft(thread: ChatThread, nowMs: number, opts: { ownNumber?: bool
   const loop = tooChatty(thread, nowMs);
   const topic: HandoverTopic = forced !== "none" ? forced : out?.handover ? out.topic === "none" ? "unknown" : out.topic : problems.length || loop ? "unknown" : "none";
   const handover = topic !== "none";
-  if (problems.length || loop) text = holdingMessage(thread.name || out?.name);
+  if (problems.length || loop) text = holdingMessage(callAs || callName(out?.name));
   // A visit it booked must be one of the free hours it was given; otherwise it says which are free that day instead.
   let book: SlotKey | null = null;
   if (out?.visit_time?.trim() && !problems.length && !loop) {
@@ -678,13 +684,18 @@ async function draft(thread: ChatThread, nowMs: number, opts: { ownNumber?: bool
           .map((n) => pack.units.find((u) => u.unitNumber === n))
           .filter((u): u is UnitFact => Boolean(u))
       : [];
-  return { text, cards, handover, topic, reason, out, vat: pack.vat, book };
+  return { text, cards, handover, topic, reason, out, vat: pack.vat, book, callAs };
 }
 
-/** A prospect's lead form answers, for a chat that began with the first WhatsApp after the form. Never throws. */
-async function leadFormAnswers(leadId: string): Promise<Array<{ question?: string; answer?: string }> | null> {
+/**
+ * A chat's prospect: the name on the record (from their lead form, or what they told a chat) and their lead form's
+ * answers (for a chat that began with the first WhatsApp after the form). One read. Never throws.
+ */
+async function leadForChat(leadId: string): Promise<{ name?: string | null; formAnswers?: Array<{ question?: string; answer?: string }> | null } | null> {
   return getBuyersClient()
-    .fetch<Array<{ question?: string; answer?: string }> | null>(`*[_id == $id][0].formAnswers`, { id: leadId })
+    .fetch<{ name?: string | null; formAnswers?: Array<{ question?: string; answer?: string }> | null } | null>(`*[_id == $id][0]{ name, formAnswers }`, {
+      id: leadId,
+    })
     .catch(() => null);
 }
 
@@ -727,7 +738,7 @@ async function bookFromChat(thread: ChatThread, d: Drafted): Promise<{ text: str
       failed: false,
     };
   }
-  if (result.reason === "error") return { text: holdingMessage(name), failed: true };
+  if (result.reason === "error") return { text: holdingMessage(d.callAs ?? callName(name)), failed: true };
   const alts = result.alternatives;
   const day = alts.length ? slotDay(alts[0]) : "";
   return {
@@ -1202,10 +1213,15 @@ export async function followUpQuietChats(nowMs = Date.now(), max = 5): Promise<{
   try {
     // One read: the pause switch, the chats the assistant answered in the last 20 hours, and who has a visit.
     const since = new Date(nowMs - FOLLOW_UP_BEFORE_HOURS * 3_600_000).toISOString();
-    const data = await getBuyersClient().fetch<{ paused: boolean | null; threads: ChatThread[]; visits: Array<{ threadId?: string; leadId?: string }> }>(
+    const data = await getBuyersClient().fetch<{
+      paused: boolean | null;
+      threads: Array<ChatThread & { leadName?: string | null }>;
+      visits: Array<{ threadId?: string; leadId?: string }>;
+    }>(
+      // leadName: the name on their record, so the follow-up says their name, never a WhatsApp nickname (19 Dec 2026).
       `{
         "paused": *[_id == $switchId][0].paused,
-        "threads": *[_type == "chatThread" && string::startsWith(_id, $prefix) && !defined(followedUpAt) && optedOut != true && messages[-1].from == "agent" && messages[-1].at > $since],
+        "threads": *[_type == "chatThread" && string::startsWith(_id, $prefix) && !defined(followedUpAt) && optedOut != true && messages[-1].from == "agent" && messages[-1].at > $since]{ ..., "leadName": *[_id == ^.leadId][0].name },
         "visits": *[_type == "siteVisit" && string::startsWith(_id, $vp)]{ threadId, leadId }
       }`,
       { switchId: SWITCH_ID, prefix: `${PROD ? "chat" : "chat-dev"}.`, since, vp: VISIT_PREFIX }
@@ -1216,12 +1232,14 @@ export async function followUpQuietChats(nowMs = Date.now(), max = 5): Promise<{
     if (!due.length) return done;
     const free = await freeVisitSlots(nowMs, 8).catch(() => [] as SlotKey[]);
     const times = twoFreeTimes(free, nowMs).map((k) => slotLabel(k));
-    for (const thread of due) {
+    for (const row of due) {
+      // The record's name is only read here, never saved into the chat.
+      const { leadName, ...thread } = row;
       // Its last message already offered a time: the follow-up asks about that one, never new ones (16 Dec 2026).
       const offered = visitOffered(thread);
       const young = !offered && visitInviteStage(thread) === "not-yet";
       const getToKnow = young ? (thread.messages.some((m) => m.cards?.length) ? "cards" : "plain") : null;
-      const text = followUpText({ first: followUpFirstName(thread), abroad: livesAbroad(thread), times, link: `${SITE_URL}/visit`, getToKnow, offered });
+      const text = followUpText({ first: followUpFirstName(thread, leadName), abroad: livesAbroad(thread), times, link: `${SITE_URL}/visit`, getToKnow, offered });
       // Marked first, so no later run can send it again.
       let claimed = false;
       await updateThread(

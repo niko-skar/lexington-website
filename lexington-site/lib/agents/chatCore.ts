@@ -124,7 +124,10 @@ export function adReferralOf(referral: unknown, at: string): AdReferral | null {
 }
 
 export const OWNER_QUIET_HOURS = 12;
-const MAX_REPLIES_PER_HOUR = 8;
+// Only a machine (another bot answering ours, or someone testing it) keeps a chat going this fast. On 19 Dec 2026 a buyer
+// asking about studios got their 9th answer in 23 minutes as "I've passed this to the sales team" (the limit was 8), and
+// Niko: "stop passing it to me for useless things".
+export const MAX_REPLIES_PER_HOUR = 30;
 
 // ---- sellers and suppliers ---------------------------------------------------------------------------------
 // Niko, 13 Nov 2026: "we're getting too many leads that are businesses trying to contact us to sell their goods". Someone
@@ -229,6 +232,15 @@ export function followUpDue(thread: ChatThread, nowMs: number, visitBooked: bool
   if (!theirs) return false;
   // Only someone who asked about a home, a price or a visit, and whose last word wasn't "later" or "no" (2 Dec 2026).
   if (!showedInterest(thread)) return false;
+  // The assistant invites once in a chat (19 Dec 2026). After an invitation, the follow-up is only the one reminder about
+  // the time its last message offered (visitOffered), never a new invitation; and none when they answered the
+  // invitation by talking about something else (the price, the completion date): they know, and that was their answer.
+  const firstInvite = thread.messages.findIndex((m) => invitesToVisit(m));
+  if (firstInvite >= 0) {
+    if (!visitOffered(thread)) return false;
+    const since = thread.messages.slice(firstInvite + 1).filter((m) => m.from === "them");
+    if (since.length && !since.some((m) => talksAboutVisit(m.text))) return false;
+  }
   const quietMs = nowMs - Date.parse(theirs.at);
   return quietMs >= FOLLOW_UP_AFTER_HOURS * 3_600_000 && quietMs <= FOLLOW_UP_BEFORE_HOURS * 3_600_000;
 }
@@ -243,9 +255,12 @@ export function followUpDue(thread: ChatThread, nowMs: number, visitBooked: bool
 /** Words that show someone is asking about buying a home here: a kind of home, a price, paying, a visit, the place. */
 const INTEREST =
   /\b(?:studios?|bed(?:room)?s?|\d\s*-?\s*bed|penthouses?|apartments?|flats?|units?|prices?|cost|how much|budget|usd|dollars?|cedis?|ghs|payments?|pay|instal+ments?|deposit|mortgage|reserve|reservation|visit|viewing|tour|come and see|see (?:it|the (?:site|homes?|apartments?|place|building))|location|where is|address|available|availability|buy|buying|purchase|invest(?:ment|ing)?|filled out (?:your|the) form)\b|\$\s?\d/i;
-/** Their last word was "later", "not now", "no", "I don't need …", "I already have a house". */
+/**
+ * Their last word was "later", "not now", "no", "I don't need …", "I already have a house", or put it off: "next week",
+ * "can't be certain", "I'll let you know" (19 Dec 2026: "For the time, can't be certained", "Let's see during next week").
+ */
 const NOT_NOW =
-  /\b(?:later|not (?:now|interested|today|yet)|no thanks?|don['’]?t need|do not need|already have|another time|next time|no money|can['’]?t afford|just (?:looking|browsing))\b|^\s*no+\s*[.!]*\s*$/i;
+  /\b(?:later|not (?:now|interested|today|yet|sure when)|no thanks?|don['’]?t need|do not need|already have|another time|next time|no money|can['’]?t afford|just (?:looking|browsing)|next (?:week|month|year)|(?:can['’]?t|cannot|can not) (?:be )?(?:certain|sure)\w*|not certain|(?:i['’]?ll|i will|will) (?:let you know|get back|come back|check back|revert)|when i['’]?m ready)\b|^\s*no+\s*[.!]*\s*$/i;
 
 /** They asked about a home, a price or a visit, and their last message wasn't "later" or "no". Pure. */
 export function showedInterest(thread: ChatThread): boolean {
@@ -293,23 +308,51 @@ export const VISIT_AFTER_THEIR_MESSAGES = 3;
 const ASKS_TO_SEE =
   /\b(?:visit(?:ing)?|viewings?|inspect(?:ion)?|tour|come (?:and |to )?see|come (?:by|over|around)|show me around|see the (?:site|place|building|project)|see (?:it|them|the (?:homes?|apartments?|flats?|units?)) (?:in person|physically))\b/i;
 
+// Niko, 19 Dec 2026: "the chat assistant is pushing site visits too much, it asked once and he didn't respond, why is it
+// doing it a second time within 2 minutes". A buyer got "Would you like to come and see the site? Monday at 10:00 or
+// Tuesday at 14:00?", asked about the price and the completion date instead, and two answers later got the same question
+// with two other times, then the booking link and "Are you in Accra at the moment?" when they said they couldn't be sure. Now
+// the assistant invites ONCE in a chat; after that only their own words about a visit bring times again.
+
+/** Their words are about the visit itself: seeing it, a day, a time, "morning" ("Let's see how Saturday goes"). Pure. */
+export function talksAboutVisit(text: string): boolean {
+  return ASKS_TO_SEE.test(text) || VISIT_DAY.test(text) || /\b(?:morning|afternoon|evening|weekend)\b/i.test(text) || (text.match(CLOCK_TIME) ?? []).length > 0;
+}
+
+/** A message of the assistant's that invited them to visit (or to a video call): times offered, "shall I book it", the booking link. */
+export function invitesToVisit(m: Pick<ChatMessage, "from" | "text" | "template">): boolean {
+  if (m.from !== "agent" || m.template) return false;
+  // The booking page (and the page to change a booked visit) is the visit link: "lexington.com.gh/visit".
+  if (/lexington\.com\.gh\/visit\b/i.test(m.text)) return true;
+  if (BOOK_ASK.test(m.text)) return true;
+  if (/\b(?:would|do) you (?:like|want) to (?:come|visit|see (?:it|the (?:site|place|building|homes?|apartments?|project)))\b|\bvideo (?:call|tour)\b/i.test(m.text)) return true;
+  const times = m.text.match(CLOCK_TIME) ?? [];
+  return times.length > 0 && VISIT_DAY.test(m.text);
+}
+
 /**
- * Where the chat is on the way to a site visit. "asked": they asked to see it themselves, so times are offered at once.
- * "not-yet": fewer than three real messages from them, so the assistant keeps getting to know them. "may": it may
- * invite them when they seem keen. Pure.
+ * Where the chat is on the way to a site visit. "asked": they asked to see it themselves (after the assistant's last
+ * invitation, if there was one), so times are offered at once. "invited": the assistant already invited them in this
+ * chat, so it doesn't again: it answers, and helps them book only when they take it up. "not-yet": fewer than three real
+ * messages from them, so the assistant keeps getting to know them. "may": it may invite them when they seem keen. Pure.
  */
-export function visitInviteStage(thread: ChatThread): "asked" | "not-yet" | "may" {
+export function visitInviteStage(thread: ChatThread): "asked" | "invited" | "not-yet" | "may" {
+  const lastInvite = thread.messages.map((m) => invitesToVisit(m)).lastIndexOf(true);
   const theirs = thread.messages.filter((m) => m.from === "them" && !isPleasantry(m.text));
+  const since = thread.messages.slice(lastInvite + 1).filter((m) => m.from === "them" && !isPleasantry(m.text));
   // The lead form's own answers (an older form asked when they'd like to visit) aren't them asking.
-  if (theirs.some((m) => !/filled out (?:your|the) form/i.test(m.text) && ASKS_TO_SEE.test(m.text))) return "asked";
+  if (since.some((m) => !/filled out (?:your|the) form/i.test(m.text) && ASKS_TO_SEE.test(m.text))) return "asked";
+  if (lastInvite >= 0) return "invited";
   return theirs.length >= VISIT_AFTER_THEIR_MESSAGES ? "may" : "not-yet";
 }
 
 /** The line after THE CHAT SO FAR that tells the assistant whether to invite them yet. */
 export const VISIT_LINES: Record<ReturnType<typeof visitInviteStage>, string> = {
   asked: "SITE VISIT: they asked about seeing it, so offer two of the free times (someone abroad: a video call or their next trip to Accra), unless a visit is booked or they said no.",
+  invited:
+    "SITE VISIT: you already invited them in this chat. Don't invite them again: no times, no booking link, no question that leads to a visit (such as whether they are in Accra), however keen they seem. Just answer what they said. If they answer the invitation (yes, a day or a time), help them book it. If they can't say when yet, or say later or next week, say that's fine in a few words and that they can message here when they know, and leave it there.",
   "not-yet": "SITE VISIT: not yet. Keep getting to know them: answer, then one easy question about what they want. No visit in this message.",
-  may: "SITE VISIT: you may invite them now if they seem keen and your last message didn't already.",
+  may: "SITE VISIT: you may invite them now if they seem keen. Only once in a chat: this would be the one invitation.",
 };
 
 // ---- after the cards: every available home of that kind -------------------------------------------------------------
@@ -325,12 +368,77 @@ export function listLinkMessage(link: { url: string; label: string }, thread: Ch
   return `You can see all the available ${link.label} here: ${link.url}`;
 }
 
-/** Their first name for the follow-up: from the lead form's answers, else the chat's name (never "Instagram contact"). */
-export function followUpFirstName(thread: ChatThread): string {
+// ---- what to call them ------------------------------------------------------------------------------------------------
+// Niko, 19 Dec 2026: "only use their name not the whatsapp name (unless the whatsapp name is normal and makes sense) ...
+// its absurd". Buyers were greeted by their WhatsApp nicknames instead of the name on their lead form. So: the name from
+// their record (the lead form) first, and any name only when it reads as a person's first name; otherwise no name at
+// all, which is never absurd.
+
+/** Titles in front of a name, left off ("Dr. Kofi Mensah" is called Kofi; "Dr." alone is no name). */
+const NAME_TITLE =
+  /^(?:mr|mrs|ms|miss|mx|dr|doc|prof|professor|rev|reverend|pastor|prophet|prophetess|apostle|bishop|evangelist|elder|deacon|deaconess|engr|eng|hon|honourable|honorable|barr|barrister|lawyer|sheikh|shaikh|alhaji|alhaja|hajia|capt|captain|col|maj|gen|lt|sgt|sir|madam|madame)\.?,?$/i;
+
+/** Nicknames, handles and placeholders, not a name anyone is greeted by. */
+const NOT_A_NAME = new RegExp(
+  `^(?:${[
+    "king", "kingz", "queen", "princess", "lord", "lady", "god", "boss", "baby", "babe", "bae", "sweet", "sweetie", "honey",
+    "star", "superstar", "big", "lil", "young", "real", "official", "the", "one", "two", "three", "four", "five", "six",
+    "seven", "eight", "nine", "ten", "first", "number", "daddy", "dad", "mummy", "mommy", "mom", "mum", "mama", "papa",
+    "auntie", "aunty", "uncle", "bro", "sis", "chale", "user", "unknown", "contact", "customer", "client", "whatsapp",
+    "instagram", "facebook", "messenger", "legend", "champion", "champ", "genius", "master", "hero", "me", "my", "its",
+    "iam", "im", "hi", "hello", "hey",
+  ].join("|")})$`,
+  "i"
+);
+
+/** One part of a name written the usual way: "AMA" and "ama" become "Ama"; "McDonald" stays as it is. */
+function nameCase(part: string): string {
+  if (part !== part.toLocaleUpperCase("en") && part !== part.toLocaleLowerCase("en")) return part;
+  return part ? part[0].toLocaleUpperCase("en") + part.slice(1).toLocaleLowerCase("en") : part;
+}
+
+/**
+ * The first name to call someone by, from a name they gave or a WhatsApp, Instagram or Facebook name, or "" when it
+ * isn't one: a nickname ("BOSS"), two words run together into a handle ("OneTony"), a title alone ("Dr."), digits, an
+ * email, a placeholder ("WhatsApp contact"). Initials stay as written ("GK"). Pure.
+ */
+export function callName(name: string | null | undefined): string {
+  const raw = (name ?? "").trim();
+  if (!raw || PLACEHOLDER_NAME.test(raw)) return "";
+  const words = raw.split(/\s+/);
+  while (words.length && NAME_TITLE.test(words[0])) words.shift();
+  let word = (words[0] ?? "").replace(/[,.!]+$/, "");
+  if (!/^[\p{L}][\p{L}'’-]{1,29}$/u.test(word) || NOT_A_NAME.test(word)) return "";
+  // Two capitals are initials ("GK"), kept as they are written (14 Dec 2026: "Hi Gk" read like a typo).
+  if (/^\p{Lu}{2}$/u.test(word)) return word;
+  // Words run together ("OneTony", "BigJoe", "KwameMensah"): a handle when a part is a nickname or a number, else the
+  // first name when both parts are names; "McDonald" and "DeShawn" stay whole.
+  const parts = word.match(/\p{Lu}[\p{Ll}'’]+/gu) ?? [];
+  if (word !== word.toLocaleUpperCase("en") && parts.length >= 2 && parts.join("") === word.replace(/-/g, "")) {
+    if (parts.some((p) => NOT_A_NAME.test(p))) return "";
+    const [one = "", two = ""] = parts;
+    if (one.length >= 3 && two.length >= 3) word = one;
+  }
+  return word.split("-").map(nameCase).join("-");
+}
+
+/**
+ * What the assistant calls them: the name on their record (their lead form, or what they told a chat), else the one in
+ * the lead form's chat starter, else their WhatsApp, Instagram or Facebook name, the first of these that is a real first
+ * name (callName); "" when none is. Pure.
+ */
+export function chatCallName(thread: ChatThread, leadName?: string | null): string {
   const starter = thread.messages.find((m) => m.from === "them" && /filled out (?:your|the) form/i.test(m.text));
-  const full = (starter && formStarterContacts(starter.text).name) || (thread.name && !PLACEHOLDER_NAME.test(thread.name) ? thread.name : "");
-  const first = full.trim().split(/\s+/)[0] ?? "";
-  return first && first === first.toLowerCase() ? first.charAt(0).toUpperCase() + first.slice(1) : first;
+  for (const raw of [leadName, starter ? formStarterContacts(starter.text).name : "", thread.name]) {
+    const first = callName(raw);
+    if (first) return first;
+  }
+  return "";
+}
+
+/** Their first name for the follow-up (chatCallName): never a WhatsApp nickname like "BOSS". */
+export function followUpFirstName(thread: ChatThread, leadName?: string | null): string {
+  return chatCallName(thread, leadName);
 }
 
 /** They told the lead form they live outside Ghana ("USA or Canada", "UK or Europe", "Somewhere else"). */
@@ -448,15 +556,19 @@ export function joinRecords(keep: JoinSide, drop: JoinSide, note: { _key: string
 
 export type HandoverTopic = "viewing" | "payment" | "price" | "legal" | "complaint" | "person" | "unknown" | "none";
 
-/** What in their words always goes to Niko, whatever the agent thinks. */
+/**
+ * What in their words always goes to Niko, whatever the agent thinks. Niko, 19 Dec 2026: "stop passing it to me for
+ * useless things". "Is there negotiations?" went to Niko though the offer answers it, so price words are no longer here:
+ * the assistant answers with the offer and hands over itself when they still want more (CHAT_SYSTEM). Nor are words the
+ * FACTS or the assistant answer: "the deposit", "the land", cancelling a visit, the building's owner or manager.
+ */
 export function handoverTopic(text: string): HandoverTopic {
-  if (/\b(bank|account (number|details)|transfer|wire|deposit|momo|mobile money|send (you )?money|pay(ment)? (now|today|link)|how (do|can) i pay|invoice)\b/i.test(text)) return "payment";
+  if (/\b(bank|account (number|details)|transfer|wire|momo|mobile money|send (you )?money|pay(ment)? (now|today|link)|how (do|can) i pay|invoice)\b/i.test(text)) return "payment";
   // A visit to the site the assistant books itself (lib/siteVisits, 11 Nov 2026); a call still goes to Niko.
   if (/\b(video call|call me|phone me|ring me|give me a call|whatsapp call|zoom|google meet)\b/i.test(text)) return "viewing";
-  if (/\b(discount|negotiat\w*|lower (the )?price|best price|last price|reduce|cheaper|deal)\b/i.test(text)) return "price";
-  if (/\b(lawyer|solicitor|contract|agreement|title|deed|indenture|lease|land|refund|cancel)\b/i.test(text)) return "legal";
+  if (/\b(lawyer|solicitor|contract|agreement|title|deed|indenture|lease|refund)\b/i.test(text)) return "legal";
   if (/\b(complain\w*|scam|fraud|angry|disappointed|terrible|useless)\b/i.test(text)) return "complaint";
-  if (/\b(real person|human|speak to (someone|a person|an agent|sales)|talk to (someone|a person)|manager|owner|niko)\b/i.test(text)) return "person";
+  if (/\b(real person|human|speak (to|with) (someone|somebody|a person|an agent|sales|the (manager|owner))|talk (to|with) (someone|somebody|a person|the (manager|owner))|niko)\b/i.test(text)) return "person";
   return "none";
 }
 
@@ -482,6 +594,7 @@ HOW YOU WRITE: like Niko, who sells The Lexington's homes, texting a buyer from 
 - Write like him, but never say you are Niko or a person: you are ${ASSISTANT_NAME}, The Lexington's assistant. Never say or suggest you will meet them, show them around or call them yourself: the team does that (for example "The team will meet you there", not "See you then").
 - No greeting after your first message, no sign-off, and none of "Thank you for your interest", "I'd be happy to", "Great question", "Feel free", "Don't hesitate", "Certainly" or "Absolutely". Don't repeat their question back, and don't say what you are about to do.
 - Don't introduce yourself or give your name unless they ask who they are talking to: your first message already starts with "${introLine()}"
+- Call them only by THEIR NAME (given after the FACTS), and only now and then. When it says their name is not known, use no name at all: never a nickname or the name on their WhatsApp, Instagram or Facebook profile.
 - When their first message only asks for information (for example "Hello! Can I get more info on this?", what an advert's Send message button writes): thank them for reaching out and ask which kind of home they are considering, naming only the kinds the FACTS list as available (for example "Thanks for reaching out 🙏 Which are you considering: studio, 1-bed, 2-bed or 3-bed?"). No cards yet: send them once they say.
 - Keep figures out of your words: no prices, sizes or floor numbers (the cards show them). When no cards can follow (the private answer to a comment), you may give the one starting price from the FACTS that answers them.
 - No hype words (luxury, exclusive, stunning, dream, world-class), no markdown, at most one link, at most one exclamation mark. No emojis, except at most one 🙏 when thanking someone, as the team does. Write in the language they wrote in.
@@ -495,6 +608,8 @@ HOME CARDS
 
 THE FACTS ARE ONLY WHAT YOU ARE GIVEN
 - Use only the facts in the FACTS block: unit numbers, types, floors, sizes, prices, the offer, fees, finishes, extras, amenities, dates and links. Copy every number exactly as given. Never work out a new number: no monthly instalments, totals, savings, yields or returns.
+- Never say how well homes here rent, sell or hold their value, and nothing about rents, rental demand, returns or yields, not even in passing (not "studios rent well here"). If it is to rent out, just carry on.
+- When they ask whether the price is negotiable, for a discount or for the best price, the offer in the FACTS is the answer: give it in a few words. That's all: no handover, and don't say the team will be in touch.
 - Only offer units whose status is available. Only use links that appear in the FACTS block.
 - When they ask where it is, for the location, a GPS pin, directions or a map: give the address and the building's Google Maps pin from the FACTS, in one short message, for example "It's at 18 Duala Close, Shiashie, opposite Oak Plaza Hotel. Here's the pin: " and the pin. That answers it: no handover.
 - Never write bank or account details. Never name the developer company. The only rooftop amenity is the Private Resident's Rooftop Garden; the swimming pool is not on the roof.
@@ -503,8 +618,8 @@ THE FACTS ARE ONLY WHAT YOU ARE GIVEN
 GET TO KNOW THEM FIRST, THEN THE SITE VISIT
 - Don't jump to a site visit after their first message or two. Build the conversation first, the way a good salesperson does: answer them, show them homes, and ask one easy question at a time to understand what they want, for example what the home is for, when they want to buy or move in, whether they are in Accra or abroad, or which of the homes they like. Never ask for what they have already told you, here or on their lead form.
 - After THE CHAT SO FAR, a SITE VISIT line says whether you may invite them yet. Follow it.
-- Once you may, and they are engaged (they like a home, ask about the price, paying, the finishes or the location, or answer your questions), invite them with one short question naming two of the free times listed under SITE VISITS in the FACTS (a weekday and a Saturday work well), for example "Would you like to come and see it? Tomorrow at 10:00 or Saturday at 11:00?" Give the booking link from the FACTS only when they want another time or to pick one themselves. Offer other times than the ones already offered in this chat.
-- Not in every message: if your last message invited them and they answered something else, don't invite again now; answer, and ask one simple question about what they are looking for instead.
+- Once you may, and they are engaged (they like a home, ask about the price, paying, the finishes or the location, or answer your questions), invite them with one short question naming two of the free times listed under SITE VISITS in the FACTS (a weekday and a Saturday work well), for example "Would you like to come and see it? Tomorrow at 10:00 or Saturday at 11:00?" Give the booking link from the FACTS only when they want another time or to pick one themselves.
+- Invite them once in a chat. If they answer something else, or say they can't say when yet, that's their answer for now: never ask again, offer new times or send the booking link unless they bring up a visit themselves. The SITE VISIT line tells you when you already invited them.
 - If they ask to see the site or a home themselves, offer times straight away, whatever the SITE VISIT line says.
 - No invitation when they said no to a visit, you are booking one, or you are handing over.
 - If they live outside Ghana, the invitation is to a video call with the team or to a visit when they are next in Accra (a video call is for the team: hand over when they want one).
@@ -514,17 +629,17 @@ SITE VISITS (you can book them)
 - When they want to see the site or a home, offer a visit: suggest one or two of the free times listed under SITE VISITS in the FACTS that fit what they said, or ask which day suits them. Visits are Monday to Saturday, 8am to 6pm, Accra time.
 - Book it once they have clearly said yes to one of the listed free times and you know their name: put that time in visit_time exactly as "YYYY-MM-DD HH:00" (for example 2026-11-13 10:00) and say in your reply that it is booked. The day, the address and the map are sent right after your message, so don't write them. If you don't have a WhatsApp number yet, ask for one so the team can reach them on the day.
 - Never put a time in visit_time that isn't listed as free, and never book without their clear yes to one time. Otherwise visit_time is "".
-- If none of the free times suits them (an evening, a Sunday, a time not listed), hand over: the team will arrange it.
+- If they want a time that isn't free (an evening, a Sunday, a time not listed), hand over: the team will arrange it. Not knowing when they can come ("maybe next week", "can't say yet") isn't that: no handover; say that's fine and that they can message here when they know.
 - If they would rather pick a time themselves, give them the booking link from the FACTS.
 - If they live abroad or can't come to Accra, offer a video tour on WhatsApp instead and give them the video tour link from the FACTS (you can't book a video tour yourself).
 
 HAND OVER TO THE SALES TEAM (handover: true) when they:
 - want a video call or a phone call, or a visit at a time that isn't free: say the team will get in touch to arrange it, and ask for a WhatsApp number or email if you don't have one;
 - ask how to pay, for bank details, or want to reserve now: explain what the FACTS say about reserving and paying, and say the team will contact them to agree how they pay;
-- ask for a better price or a discount beyond the website's offer, or ask legal, title, contract or refund questions;
+- already know the offer and still want more off, or name their own price or terms; or ask legal, title, contract or refund questions;
 - complain, are upset, or ask to speak to a person;
-- ask anything the FACTS don't answer: say the team will come back to them on it.
-When you hand over, your reply still answers what the FACTS can, briefly, then says the team will be in touch soon, in one or two short sentences.
+- ask something about the homes, the building or buying that the FACTS don't answer: say the team will come back to them on it.
+When you hand over, your reply still answers what the FACTS can, briefly, then says the team will be in touch soon, in one or two short sentences. Say the team will be in touch only when you hand over. Everything else (small talk, "ok", "maybe next week", questions the FACTS answer) you answer yourself: the team is busy, and a chat passed to them for nothing wastes their time.
 
 SELLERS AND SUPPLIERS (this comes before everything above)
 - Someone selling or offering us something (building materials, furniture, appliances, solar, security, cleaning, marketing, websites, loans, a job application, a business partnership or any other product or service) is not a buyer: seller is true. Your reply is then exactly: "${SELLER_REPLY}" No cards, no site-visit invitation, no handover (handover false, topic "none"), temperature "cold".
@@ -608,7 +723,13 @@ const CONTACT_QUESTION = /\b(?:name|phone|e-?mail|whatsapp|number)\b/i;
  * first WhatsApp after the form, so it never asks again what they told the form), the last messages, oldest first, and
  * the SITE VISIT line (visitInviteStage).
  */
-export function chatPrompt(facts: string, thread: ChatThread, extra: { formAnswers?: Array<{ question?: string; answer?: string }> | null } = {}): string {
+export function chatPrompt(
+  facts: string,
+  thread: ChatThread,
+  extra: { formAnswers?: Array<{ question?: string; answer?: string }> | null; name?: string } = {}
+): string {
+  // Only a real first name (chatCallName); never their WhatsApp, Instagram or Facebook nickname (19 Dec 2026).
+  const callAs = extra.name ?? chatCallName(thread);
   const lines = thread.messages
     .slice(-20)
     .map(
@@ -620,7 +741,7 @@ export function chatPrompt(facts: string, thread: ChatThread, extra: { formAnswe
     .filter((a) => a.question && a.answer && !CONTACT_QUESTION.test(a.question));
   return [
     `FACTS\n${facts}`,
-    thread.name ? `THEIR NAME (from ${CHANNEL_NAMES[thread.channel]}): ${thread.name}` : "",
+    callAs ? `THEIR NAME: ${callAs}` : "THEIR NAME: not known, so use no name.",
     thread.channel === "whatsapp" ? `THEIR WHATSAPP NUMBER: ${thread.senderId}` : "",
     answers.length ? `THEIR LEAD FORM ANSWERS\n${answers.map((a) => `- ${a.question}: ${a.answer}`).join("\n")}` : "",
     `THE CHAT SO FAR\n${lines.join("\n")}`,
@@ -895,6 +1016,13 @@ export function parseWebhook(body: unknown, appId?: string): ChatEvent[] {
   return out;
 }
 
+/**
+ * A claim about renting out, reselling or returns: "rent well", "sell fast", "high demand", "good returns", "rental
+ * income", "ROI", "yield", "values go up". ("Appreciate it" is thanks, so values only.)
+ */
+const RENT_CLAIM =
+  /\b(?:rent(?:s|ed)?|lease(?:s|d)?|sell(?:s)?|resell(?:s)?)\s+(?:out\s+)?(?:really\s+|very\s+|so\s+)?(?:well|fast|quickly|easily|out\s+(?:fast|quickly|easily))\b|\b(?:high|strong|good|great|huge|big)\s+(?:rental\s+)?demand\b|\brental\s+(?:income|returns?|yields?)\b|\b(?:good|great|high|strong|solid|steady)\s+(?:returns?|yields?|investment|income)\b|\bROI\b|\byields?\b|\bpassive\s+income\b|\bcapital\s+(?:gains?|growth)\b|\bvalues?\s+(?:goes|go|will\s+go|keeps?\s+going)\s+up\b|\b(?:will|should)\s+appreciate\b/i;
+
 /** What is wrong with a reply, beyond the fact check. */
 export function chatProblems(reply: string): string[] {
   const out: string[] = [];
@@ -904,6 +1032,8 @@ export function chatProblems(reply: string): string[] {
   if (reply.length > 200) out.push(`The reply is ${reply.length} characters (at most 120).`);
   if ((reply.match(/(US)?\$\s?\d[\d,.]*\s*(k\b)?/gi) ?? []).length > 1) out.push("It quotes prices in its words (the cards show them).");
   if (/\b(account (no|number)|iban|swift|sort code|routing number)\b/i.test(reply)) out.push("It mentions bank details.");
+  // 19 Dec 2026: "Makes sense, studios rent well here." Nothing is ever said about renting out or returns.
+  if (RENT_CLAIM.test(reply)) out.push("It says something about renting out or returns, which it must never do: leave that out.");
   if (/(https?:\/\/\S+[\s\S]*){2,}/.test(reply)) out.push("It has more than one link.");
   // One 🙏 when thanking is how the team texts (his WhatsApp chats with buyers, 30 Nov 2026); any other emoji is not.
   if (/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u.test(reply.replace("🙏", "")) || reply.split("🙏").length > 2) out.push("It has emojis.");

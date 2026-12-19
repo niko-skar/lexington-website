@@ -6,6 +6,8 @@
 
 import { internationalDigits } from "@/lib/format";
 
+import { callName } from "./chatCore";
+
 export type WhatsAppMode = "off" | "on";
 
 /** WHATSAPP_FIRST_MESSAGE=on switches the first message on; anything else leaves it off. */
@@ -83,17 +85,12 @@ export function templateWords(first: string): string {
 
 /**
  * The name to greet them by: the first word of what they typed, written the usual way ("REDEEMER" and "redeemer" become
- * "Redeemer"), or "there" when nothing usable was typed (an initial, digits, an email address).
+ * "Redeemer"), or "there" when nothing usable was typed (an initial, digits, an email address, a nickname like "BOSS",
+ * a title alone like "Dr.").
  */
 export function greetingName(name: string | null | undefined): string {
-  const word = (name ?? "").trim().split(/\s+/)[0] ?? "";
-  if (!/^[\p{L}][\p{L}'’-]{1,29}$/u.test(word)) return "there";
-  // Two capitals are initials ("GK"), kept as they are written (14 Dec 2026: "Hi Gk" read like a typo).
-  if (/^\p{Lu}{2}$/u.test(word)) return word;
-  return word
-    .split("-")
-    .map((part) => (part ? part[0].toLocaleUpperCase("en") + part.slice(1).toLocaleLowerCase("en") : part))
-    .join("-");
+  // Only a real first name (19 Dec 2026: never a nickname like "Hi BOSS"; callName in chatCore), else "Hi there".
+  return callName(name) || "there";
 }
 
 /** Their number as WhatsApp wants it (country code, no "+"), or "" when it can't be one. */
