@@ -4,11 +4,11 @@ import { after } from "next/server";
 
 import { notifyOwner } from "@/lib/alerts/notify";
 import { getBuyersClient } from "@/lib/sanity/buyersClient";
-import { BANK_TEXT_PREFIX, BANK_TEXT_SETTINGS_ID, EXPENSE_PREFIX } from "@/lib/site/ids";
-import { TodoError } from "@/lib/todo/server";
+import { BANK_TEXT_PREFIX, EXPENSE_PREFIX } from "@/lib/site/ids";
 import { accountEnd, BANK_ME, clip, whenText, type BankText } from "./bankParse";
+import { listWaiting } from "./bankWaiting";
 import { createExpense } from "./server";
-import { debitWords, money, shopOf, type BankDebit, type BankNote } from "./shared";
+import { debitWords, money, shopOf, type BankNote } from "./shared";
 
 // Money out from the bank's own texts. Niko, 30 Oct 2026: "each fidelity alert I receive goes into the app as a
 // pending expense that I can add additional information for and / or photos of receipts. then bank transfer or
@@ -97,7 +97,8 @@ export async function receiveDebit(c: BankText, text: string, { siteAccount, dry
 
   // Claim the text first: the same text sent twice (or two at once) is counted once.
   try {
-    await client.create({ _id: textId, _type: "bankText", receivedAt: new Date().toISOString(), ...c, text: clip(text, 600), result: "working" });
+    // "flow": every text from here on waits for him (lib/expenses/bankWaiting.ts) and counts in its account's balance (bankAccounts.ts).
+    await client.create({ _id: textId, _type: "bankText", receivedAt: new Date().toISOString(), ...c, text: clip(text, 600), result: "working", flow: "allocate" });
   } catch (error) {
     if ((error as { statusCode?: number }).statusCode === 409) return out("already");
     throw error;
@@ -146,7 +147,7 @@ export async function receiveDebit(c: BankText, text: string, { siteAccount, dry
 async function tellAboutDebit(id: string, siteAccount: boolean): Promise<void> {
   try {
     await new Promise((r) => setTimeout(r, ALERT_AFTER_MS));
-    const [d] = await loadDebits([id]);
+    const [d] = await listWaiting([id]);
     if (!d) return;
     const open = `/todo/expenses?debit=${id}`;
     const title = d.where ? `${money(d.amount)} at ${shopOf(d.where).shop}` : `${money(d.amount)} paid out: ${debitWords(d)}`;
@@ -169,75 +170,4 @@ async function tellAboutDebit(id: string, siteAccount: boolean): Promise<void> {
   }
 }
 
-/* ---------- the list in the app ---------- */
-
-type DebitRow = Omit<BankDebit, "siteAccount" | "fees" | "where"> & { location: string | null };
-
-/** Debits waiting in the app (or the ones asked for, while still waiting), newest first, with their fees. */
-async function loadDebits(ids: string[] | null): Promise<BankDebit[]> {
-  const client = getBuyersClient();
-  const rows = await client.fetch<DebitRow[]>(
-    `*[_type == "bankText" && string::startsWith(_id, $prefix) && direction == "debit" && result == "pending" && (!$some || _id in $ids)] | order(date desc, stamp desc)[0...300]{ "id": _id, amount, date, time, account, narration, location, balance, receivedAt }`,
-    { prefix: BANK_TEXT_PREFIX, some: ids !== null, ids: ids ?? [] }
-  );
-  if (!rows.length) return [];
-  const [fees, settings] = await Promise.all([
-    client.fetch<Array<{ feeOf: string; amount: number; ref: string | null }>>(`*[_type == "bankText" && feeOf in $ids]{ feeOf, amount, "ref": *[_id == ^.expenseId][0].ref }`, { ids: rows.map((r) => r.id) }),
-    client.fetch<{ accounts?: string[] } | null>(`*[_id == $id][0]{ accounts }`, { id: BANK_TEXT_SETTINGS_ID }),
-  ]);
-  const accounts = settings?.accounts ?? [];
-  return rows.map((r) => ({
-    id: r.id,
-    amount: r.amount,
-    date: r.date,
-    time: r.time ?? "",
-    account: r.account,
-    siteAccount: accounts.length === 0 || accounts.includes(r.account),
-    narration: r.narration ?? "",
-    where: r.location ?? "",
-    balance: r.balance ?? null,
-    receivedAt: r.receivedAt,
-    fees: fees.filter((f) => f.feeOf === r.id).map((f) => ({ amount: f.amount, ref: f.ref })),
-  }));
-}
-
-export const listPendingDebits = () => loadDebits(null);
-
-const ID_RE = new RegExp(`^${BANK_TEXT_PREFIX}[a-f0-9]{12}$`);
-
-/** A waiting debit, as the bank's note for the expense made from it (null when it isn't waiting any more). */
-export async function pendingDebit(id: unknown): Promise<{ id: string; note: BankNote; rev: string } | null> {
-  if (typeof id !== "string" || !ID_RE.test(id)) return null;
-  const d = await getBuyersClient().fetch<(BankText & { _rev: string }) | null>(`*[_id == $id && _type == "bankText" && direction == "debit" && result == "pending"][0]`, { id });
-  return d ? { id, note: noteOf(d, false), rev: d._rev } : null;
-}
-
-/** A waiting debit for the same day and amount as an expense being typed (so it isn't left waiting). */
-export async function debitFor(date: unknown, amount: unknown): Promise<{ id: string; note: BankNote; rev: string } | null> {
-  const value = typeof amount === "number" ? amount : Number(String(amount ?? "").replace(/,/g, ""));
-  if (typeof date !== "string" || !(value > 0)) return null;
-  const d = await getBuyersClient().fetch<(BankText & { _id: string; _rev: string }) | null>(
-    `*[_type == "bankText" && string::startsWith(_id, $prefix) && direction == "debit" && result == "pending" && date == $date && amount > $low && amount < $high] | order(stamp asc)[0]`,
-    { prefix: BANK_TEXT_PREFIX, date, low: value - 0.005, high: value + 0.005 }
-  );
-  return d ? { id: d._id, note: noteOf(d, true), rev: d._rev } : null;
-}
-
-/** The debit is an expense now (made from it, or typed and matched to it). */
-export async function settleDebit(debit: { id: string; rev: string }, expenseId: string, how: "completed" | "matched"): Promise<void> {
-  await getBuyersClient().patch(debit.id).ifRevisionId(debit.rev).set({ result: how, expenseId }).commit();
-}
-
-/** "Not an expense" (a transfer between his own accounts, cash taken out), and back again. */
-export async function dismissDebit(id: unknown, back: boolean): Promise<void> {
-  if (typeof id !== "string" || !ID_RE.test(id)) throw new TodoError(404, "That bank text isn't there any more.");
-  const client = getBuyersClient();
-  const d = await client.fetch<{ result: string; _rev: string } | null>(`*[_id == $id && _type == "bankText" && direction == "debit"][0]{ result, _rev }`, { id });
-  if (!d) throw new TodoError(404, "That bank text isn't there any more.");
-  if (back ? d.result !== "dismissed" : d.result !== "pending") throw new TodoError(409, back ? "That one is back already." : "That one isn't waiting any more.");
-  await client
-    .patch(id)
-    .ifRevisionId(d._rev)
-    .set({ result: back ? "pending" : "dismissed", ...(back ? {} : { dismissedAt: new Date().toISOString() }) })
-    .commit();
-}
+// The list in the app, the form's "made from this text", and "Not an expense" are in lib/expenses/bankWaiting.ts (money in waits there too).

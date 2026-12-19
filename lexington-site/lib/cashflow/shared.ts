@@ -110,8 +110,8 @@ export interface CashflowInputs {
   /** Today in Ghana, YYYY-MM-DD. */
   today: string;
   money: MoneyNow | null;
-  /** The company's entries logged since the money was typed, and the bank's payments not completed yet. */
-  since: { out: number; in: number; count: number; pending: number };
+  /** The company's entries logged since the money was typed, and the bank's texts not said yet: paid out, come in. */
+  since: { out: number; in: number; count: number; pending: number; pendingIn?: number };
   /** The paydays so far, what this week has paid already, and the weekly figure typed (null: the average). */
   wages: { weeks: WageWeek[]; thisWeek: number; typed: number | null };
   /**
@@ -224,7 +224,7 @@ export const leoDayOf = (monday: string, day: number) => addDays(monday, (day + 
 /** The money now: as typed, less what went out since, plus what came in. */
 export function moneyNow(input: Pick<CashflowInputs, "money" | "since">): number | null {
   if (!input.money) return null;
-  return round(input.money.amount - input.since.out - input.since.pending + input.since.in);
+  return round(input.money.amount - input.since.out - input.since.pending + input.since.in + (input.since.pendingIn ?? 0));
 }
 
 /** The days a plan falls on from `from` to `to` (a monthly one on the same date, or the month's last day). */

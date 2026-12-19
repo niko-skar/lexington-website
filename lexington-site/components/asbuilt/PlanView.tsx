@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { mm } from "@/lib/asbuilt/format";
+import { canMove, columnMove } from "@/lib/asbuilt/move";
 import { applyChanges, pathOf } from "@/lib/asbuilt/paths";
 import {
   allBoxes,
@@ -16,6 +17,7 @@ import {
   openingNeighbours,
   edgeSegment,
   extentsOf,
+  findBox,
   gapsOf,
   gridFit,
   gridLines,
@@ -27,6 +29,7 @@ import {
   type Box,
   type Point,
   type Status,
+  type TapeList,
 } from "@/lib/asbuilt/geometry";
 import type {
   BoxEl,
@@ -68,6 +71,8 @@ interface Props {
   onMoveOpening: (key: string, dx: number, dy: number) => void;
   /** A selected void was resized by a corner: its new faces. */
   onResizeOpening: (key: string, faces: Faces) => void;
+  /** A selected column, wall or lift core was dragged about this far (mm) and let go: `step` is how finely it snaps. */
+  onMoveColumn: (list: TapeList, key: string, dx: number, dy: number, step: number) => void;
 }
 
 type Corner = "tl" | "tr" | "bl" | "br";
@@ -77,6 +82,9 @@ interface Drag {
   dy: number;
   /** Set when a corner is being dragged (resizing); otherwise the whole void moves. */
   corner?: Corner;
+  /** Set when a column, wall or lift core is being dragged (moved on its own), with how finely it snaps. */
+  col?: TapeList;
+  step?: number;
 }
 
 /** A void's faces after a move or a corner drag (never smaller than 50 mm). */
@@ -170,17 +178,23 @@ export function PlanView({
   floorNav,
   onMoveOpening,
   onResizeOpening,
+  onMoveColumn,
 }: Props) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
   // Null until the person moves the plan: until then it simply fits the floor.
   const [userView, setUserView] = useState<View | null>(null);
   const [showBelow, setShowBelow] = useState(false);
-  // A void being dragged: shown moved while the finger is down, saved when it lifts.
+  // A void or column being dragged: shown moved while the finger is down, saved when it lifts.
   const [drag, setDrag] = useState<Drag | null>(null);
   const dragRef = useRef<Drag | null>(null);
   const floor = useMemo(() => {
     if (!drag) return baseFloor;
+    if (drag.col) {
+      // Exactly what letting go will save, so the plan shows where everything ends up.
+      const m = columnMove(baseFloor, drag.col, drag.key, drag.dx, drag.dy, drag.step ?? 5, new Date().toISOString());
+      return m ? applyChanges(baseFloor, m.changes) : baseFloor;
+    }
     const el = baseFloor.openings.find((o) => o._key === drag.key);
     const cur = el ? (el.actual ?? el.design) : null;
     if (!el || !cur) return baseFloor;
@@ -996,8 +1010,8 @@ export function PlanView({
     moved: boolean;
     start: View;
     pinch?: { d: number; mx: number; my: number };
-    /** Dragging the selected void (or one of its corners) instead of moving the plan. */
-    move?: { key: string; corner?: Corner };
+    /** Dragging the selected void (or one of its corners), or the selected column, instead of moving the plan. */
+    move?: { key: string; corner?: Corner; col?: TapeList };
   } | null>(null);
 
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -1031,6 +1045,24 @@ export function PlanView({
           else if (mx >= b.x0 - pad && mx <= b.x1 + pad && my >= b.y0 - pad && my <= b.y1 + pad) {
             gesture.current.move = { key: selection.key };
           }
+        }
+      }
+      // ...and one on the selected column, wall or lift core moves it on its own (never the fixed point).
+      if (
+        selection?.kind === "box" &&
+        (selection.list === "columns" || selection.list === "cores") &&
+        !placing &&
+        canMove(baseFloor, selection.list, selection.key)
+      ) {
+        const el = findBox(baseFloor, selection.list, selection.key);
+        const b = el ? boxOf(baseFloor, el, "actual") : null;
+        if (b) {
+          const r = e.currentTarget.getBoundingClientRect();
+          const mx = v.x + (e.clientX - r.left) / v.k;
+          const my = v.y + (e.clientY - r.top) / v.k;
+          const pad = 12 / v.k;
+          if (mx >= b.x0 - pad && mx <= b.x1 + pad && my >= b.y0 - pad && my <= b.y1 + pad)
+            gesture.current.move = { key: selection.key, col: selection.list };
         }
       }
     } else if (pts.length === 2) {
@@ -1072,6 +1104,17 @@ export function PlanView({
     const dy = e.clientY - g.y;
     if (!g.moved && Math.hypot(dx, dy) < TAP_MOVE_PX) return;
     g.moved = true;
+    if (g.move?.col) {
+      const step = dragSnap(g.start.k);
+      const m = columnMove(baseFloor, g.move.col, g.move.key, dx / g.start.k, dy / g.start.k, step, "");
+      const next: Drag = { key: g.move.key, col: g.move.col, step, dx: m?.dx ?? 0, dy: m?.dy ?? 0 };
+      const prev = dragRef.current;
+      if (!prev || prev.dx !== next.dx || prev.dy !== next.dy) {
+        dragRef.current = next;
+        setDrag(next);
+      }
+      return;
+    }
     if (g.move) {
       const step = dragSnap(g.start.k);
       const next: Drag = {
@@ -1101,7 +1144,8 @@ export function PlanView({
       dragRef.current = null;
       // Saving updates the floor in this same moment, so the preview can go straight away.
       if (d && (d.dx || d.dy)) {
-        if (d.corner) {
+        if (d.col) onMoveColumn(d.col, d.key, d.dx, d.dy, d.step ?? 5);
+        else if (d.corner) {
           const el = baseFloor.openings.find((o) => o._key === d.key);
           const cur = el ? (el.actual ?? el.design) : null;
           if (cur) onResizeOpening(d.key, draggedFaces(cur, d));

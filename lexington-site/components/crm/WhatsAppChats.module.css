@@ -474,6 +474,28 @@
   font-style: italic;
 }
 
+/* The picture at the top of the first message after a lead form, as WhatsApp shows it (1.91:1): the bubble is as wide
+   as the picture, and the words wrap under it. */
+.withPicture {
+  width: 326px;
+  max-width: 100%;
+}
+
+.picture {
+  display: block;
+  margin: -4px -7px 6px;
+}
+
+.picture img {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 1.91;
+  object-fit: cover;
+  border-radius: 7px;
+  background: var(--wa-line);
+}
+
 .stamp {
   display: block;
   margin-top: 2px;

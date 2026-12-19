@@ -1,0 +1,475 @@
+/* Market (18 Dec 2026). In the app the colours come from .app in components/todo/Todo.module.css; on the admin pages
+   the fallbacks below stand in for them. */
+
+.root {
+  --m-ink: var(--x-ink, #15181a);
+  --m-muted: var(--x-muted, #5e6266);
+  --m-line: var(--x-line, #ddd8cc);
+  --m-surface: var(--x-surface, #ffffff);
+  --m-bg: var(--x-bg, #f7f4ec);
+  --m-accent: var(--x-accent, #1f5c4a);
+  --m-accent-soft: var(--x-accent-soft, #e3efe9);
+  --m-ok: var(--x-ok, #2c6e49);
+  --m-ok-soft: var(--x-ok-soft, #e4f1e8);
+  --m-warn: var(--x-warn, #9a5b00);
+  --m-warn-soft: var(--x-warn-soft, #fbf0dc);
+  --m-num: var(--x-font-num, ui-monospace, "SFMono-Regular", Menlo, monospace);
+  display: grid;
+  gap: 14px;
+  color: var(--m-ink);
+  max-width: 920px;
+}
+
+.lead,
+.small {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--m-muted);
+}
+.small a {
+  color: var(--m-accent);
+  font-weight: 600;
+}
+
+/* The type of home: one row that slides sideways on a phone. */
+.chips {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+  scrollbar-width: none;
+}
+.chips::-webkit-scrollbar {
+  display: none;
+}
+.chip,
+.chipOn {
+  flex: none;
+  min-height: 40px;
+  padding: 0 16px;
+  border-radius: 999px;
+  border: 1px solid var(--m-line);
+  background: var(--m-surface);
+  color: var(--m-ink);
+  font: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.chipOn {
+  background: var(--m-ink);
+  border-color: var(--m-ink);
+  color: var(--m-bg);
+}
+.chip:focus-visible,
+.chipOn:focus-visible,
+.rowButton:focus-visible,
+.linkButton:focus-visible {
+  outline: 3px solid var(--m-accent);
+  outline-offset: 2px;
+}
+
+/* Ours, in a line or two, above the ranking. */
+.summary {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: var(--m-accent-soft);
+  font-size: 15px;
+  line-height: 1.45;
+}
+.summaryBig {
+  margin: 0;
+  font-size: 17px;
+}
+.summaryBig b {
+  font-family: var(--m-num);
+  font-variant-numeric: tabular-nums;
+}
+.summaryBig small {
+  color: var(--m-muted);
+  font-size: 14px;
+}
+.summaryLine {
+  margin: 0;
+}
+
+.empty {
+  margin: 0;
+  color: var(--m-muted);
+}
+
+/* The ranking: one card per building, cheapest first. */
+.rows {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.row {
+  border: 1px solid var(--m-line);
+  border-radius: 12px;
+  background: var(--m-surface);
+  overflow: hidden;
+}
+.ours {
+  border-color: var(--m-accent);
+  box-shadow: inset 4px 0 0 var(--m-accent);
+  padding: 12px 14px;
+  display: grid;
+  gap: 8px;
+}
+.rowButton {
+  display: grid;
+  gap: 8px;
+  width: 100%;
+  padding: 12px 14px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.rowMain {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: start;
+  gap: 10px;
+}
+.rank {
+  min-width: 22px;
+  font-family: var(--m-num);
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--m-muted);
+  padding-top: 2px;
+}
+.who,
+.price {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.who b {
+  font-size: 16px;
+}
+.who small,
+.price small {
+  font-size: 13px;
+  color: var(--m-muted);
+}
+.price {
+  text-align: right;
+}
+.price b {
+  font-family: var(--m-num);
+  font-variant-numeric: tabular-nums;
+  font-size: 16px;
+}
+/* A figure and "a m²" after it, the words in the page's own type. */
+.figure {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--m-muted);
+}
+.figure b {
+  color: var(--m-ink);
+}
+
+.bar {
+  display: block;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--m-bg);
+  overflow: hidden;
+}
+.barFill,
+.barOurs {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--m-muted) 40%, transparent);
+}
+.barOurs {
+  background: var(--m-accent);
+}
+
+.tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.tag,
+.tagOk,
+.tagWarn {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  background: var(--m-bg);
+  color: var(--m-muted);
+}
+.tagOk {
+  background: var(--m-ok-soft);
+  color: var(--m-ok);
+}
+.tagWarn {
+  background: var(--m-warn-soft);
+  color: var(--m-warn);
+}
+
+/* A building opened: its plan, notes, and where the price was read. */
+.details {
+  display: grid;
+  gap: 6px;
+  padding: 0 14px 14px;
+  font-size: 14px;
+  line-height: 1.45;
+  font-weight: 400;
+  text-align: left;
+}
+.details p {
+  margin: 0;
+}
+.details b {
+  font-family: var(--m-num);
+  font-variant-numeric: tabular-nums;
+}
+.label {
+  font-weight: 700;
+  margin-right: 4px;
+}
+
+.group {
+  display: grid;
+  gap: 8px;
+}
+.groupTitle {
+  margin: 6px 0 0;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+/* Every building at once: a table that slides sideways on a phone, the names kept in view. */
+.tableWrap {
+  overflow-x: auto;
+  border: 1px solid var(--m-line);
+  border-radius: 12px;
+  background: var(--m-surface);
+}
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+.table th,
+.table td {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--m-line);
+  text-align: right;
+  vertical-align: top;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.table thead th {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--m-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  background: var(--m-bg);
+}
+.table th[scope="row"],
+.table thead th:first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  text-align: left;
+  background: var(--m-surface);
+  white-space: normal;
+  min-width: 170px;
+  max-width: 260px;
+  font-weight: 400;
+}
+.table thead th:first-child {
+  background: var(--m-bg);
+}
+.table th[scope="row"] b {
+  display: block;
+  font-weight: 700;
+}
+.table th[scope="row"] small {
+  display: block;
+  font-size: 12px;
+  color: var(--m-muted);
+}
+.table td {
+  font-family: var(--m-num);
+}
+.table td:last-child,
+.table td.textCell {
+  font-family: inherit;
+  color: var(--m-muted);
+}
+.cellSub {
+  display: block;
+  font-size: 11px;
+  color: var(--m-muted);
+}
+.table td.cellWarn {
+  color: var(--m-warn);
+  font-weight: 700;
+}
+.table tbody tr:last-child th,
+.table tbody tr:last-child td {
+  border-bottom: 0;
+}
+.oursRow th[scope="row"],
+.oursRow td {
+  background: var(--m-accent-soft);
+}
+.oursRow th[scope="row"] {
+  box-shadow: inset 4px 0 0 var(--m-accent);
+}
+/* A building opened in the table: its row and the line under it, kept in view when the table slides sideways. */
+.openRow th[scope="row"],
+.openRow td {
+  background: var(--m-bg);
+}
+.table tr.openRow:not(:last-child) > * {
+  border-bottom-color: transparent;
+}
+.table td.detailsCell {
+  padding: 0;
+  text-align: left;
+  white-space: normal;
+  font-family: inherit;
+  color: var(--m-ink);
+  background: var(--m-bg);
+}
+.detailsSticky {
+  position: sticky;
+  left: 0;
+  width: min(560px, calc(100vw - 48px));
+}
+.none {
+  color: var(--m-line);
+}
+.linkButton {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--m-accent);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.plain {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.plain li {
+  display: grid;
+  gap: 2px;
+  font-size: 14px;
+}
+
+.notes {
+  padding: 14px 16px;
+  border: 1px solid var(--m-line);
+  border-radius: 12px;
+  background: var(--m-surface);
+}
+.notes ul {
+  display: grid;
+  gap: 8px;
+  margin: 8px 0 0;
+  padding-left: 18px;
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+/* The price per m²: ours in the middle, a building cheaper per m² reaching left, a dearer one right. */
+.axis {
+  display: flex;
+  justify-content: space-between;
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--m-muted);
+}
+.diverge {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  height: 8px;
+}
+.divLeft,
+.divRight {
+  display: flex;
+  height: 100%;
+  background: var(--m-bg);
+}
+.divLeft {
+  justify-content: flex-end;
+  border-right: 2px solid var(--m-accent);
+  border-radius: 4px 0 0 4px;
+}
+.divRight {
+  border-radius: 0 4px 4px 0;
+}
+.divCheaper,
+.divDearer {
+  display: block;
+  height: 100%;
+}
+.divCheaper {
+  background: var(--m-warn);
+  border-radius: 4px 0 0 4px;
+}
+.divDearer {
+  background: color-mix(in srgb, var(--m-muted) 40%, transparent);
+  border-radius: 0 4px 4px 0;
+}
+
+/* Where ours stand per m², type by type. */
+.places {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.places li {
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--m-surface);
+  font-size: 13px;
+}
+.placeTop {
+  box-shadow: inset 0 0 0 1px var(--m-accent);
+}
+
+/* An opened building's types and list of homes. */
+.typeList {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding-left: 18px;
+}
+.typeNote {
+  display: block;
+  font-size: 13px;
+  color: var(--m-muted);
+}

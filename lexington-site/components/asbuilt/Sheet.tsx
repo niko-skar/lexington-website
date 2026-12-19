@@ -26,6 +26,7 @@ import {
   edgeReaches,
   edgeSegment,
   findBox,
+  freeOn,
   gapFit,
   gapsAround,
   gapsOf,
@@ -50,6 +51,7 @@ import {
   type TapeItem,
   type TapeList,
 } from "@/lib/asbuilt/geometry";
+import { canMove, linesHeld, panelChanges } from "@/lib/asbuilt/move";
 import { pathOf } from "@/lib/asbuilt/paths";
 import { joinPlan, splitChanges, splitLines, splitPlan, splitText } from "@/lib/asbuilt/split";
 import type {
@@ -334,10 +336,12 @@ function BoxBody({
       {tape && isFixedColumn(floor, el) && (
         <p className={s.fixedNote}>
           <b>Fixed point.</b> Everything on this floor is measured from this column: it stays where the drawing has it,
-          and every grid line runs straight from it.
+          and every grid line runs straight from it. It can&rsquo;t be moved; a gap typed here moves the one at the other
+          end.
         </p>
       )}
       {tape && !isFixedColumn(floor, el) && <LinesText floor={floor} el={el as TapeEl} />}
+      {tape && canMove(floor, tape, el._key) && <MoveNote list={tape} el={el as TapeEl} />}
       {tape && <TapeBlock floor={floor} list={tape} el={el as TapeEl} tol={tol} busy={busy} onSave={onSave} />}
       {tape && itemFigures(floor, el as TapeEl).length > 0 && (
         <FigureRows
@@ -441,6 +445,7 @@ function TapeBlock({
   const [error, setError] = useState("");
   if (!size) return null;
   const title = boxTitle(list, el);
+  const fixedHere = !canMove(floor, list, el._key);
 
   const switchMode = (next: boolean) => {
     setCentres(next);
@@ -503,6 +508,8 @@ function TapeBlock({
         parts.push(`gap to ${itemRef(other)} cleared`);
       }
     }
+    // So that they move only this one (or for the fixed point, the one at the other end), never a grid line.
+    changes.push(...panelChanges(floor, list, el._key, changes));
     return { changes, parts };
   };
 
@@ -530,6 +537,7 @@ function TapeBlock({
       const g = gapAt(axis, "before");
       if (g) changes.push({ path: pathOf(list, el._key, axis === "x" ? "gx" : "gy"), value: g.design });
     }
+    changes.push(...panelChanges(floor, list, el._key, changes));
     changes.push({ path: pathOf(list, el._key, "at"), value: nowIso() });
     await onSave(changes, `${title}: checked, size and gaps as drawn`, el._key);
   };
@@ -654,8 +662,10 @@ function TapeBlock({
         )}
       </div>
       <p className={s.hint} style={{ marginTop: 8 }}>
-        Every figure is kept as you type it. The grid lines stay straight from the fixed point; a gap that doesn&rsquo;t
-        fit your other figures shows how far out it is, and never moves the other columns.
+        {fixedHere
+          ? "Every figure is kept as you type it. This is the fixed point, so a gap saved here moves the one at the other end, not the grid lines."
+          : `Every figure is kept as you type it. Saving moves this ${boxKindWord(list, el).toLowerCase()} (and any taped from it), not the grid lines.`}
+        {linesHeld(floor) && <OlderFigures />}
       </p>
     </div>
   );
@@ -694,6 +704,11 @@ function ColGapBody({
   const typed = parseMm(text);
   const value = typed === null ? null : centres ? clearFromCentres(typed, along(ps), along(ns)) : typed;
   const line = axis === "x" ? `along grid ${lineId}` : `down grid ${lineId}`;
+  // The end it moves: one already moving on its own that way, else the later one (the gap is its figure), else
+  // the one before when the later one is the fixed point.
+  const mover =
+    [gap.next, gap.prev].find((it) => freeOn(it.el, axis) && canMove(floor, it.list, it.el._key)) ??
+    (canMove(floor, gap.next.list, gap.next.el._key) ? gap.next : gap.prev);
 
   const switchMode = (c: boolean) => {
     setCentres(c);
@@ -702,11 +717,11 @@ function ColGapBody({
 
   const save = async () => {
     if (value === null || value < 0) return;
+    const changes: Change[] = [{ path: pathOf(gap.next.list, nextKey, field), value }];
+    changes.push(...panelChanges(floor, mover.list, mover.el._key, changes));
+    changes.push({ path: pathOf(gap.next.list, nextKey, "at"), value: nowIso() });
     await onSave(
-      [
-        { path: pathOf(gap.next.list, nextKey, field), value },
-        { path: pathOf(gap.next.list, nextKey, "at"), value: nowIso() },
-      ],
+      changes,
       `Gap ${itemRef(gap.prev)} to ${itemRef(gap.next)} ${line}: ${mm(value)} face to face${
         Math.round(value) !== Math.round(gap.design) ? ` (drawing ${mm(gap.design)})` : ""
       }`,
@@ -784,8 +799,8 @@ function ColGapBody({
         )}
       </div>
       <p className={s.hint}>
-        Kept exactly as you type it. It helps place the grid lines with your other figures; if it doesn&rsquo;t fit them,
-        it shows how far out it is. It never moves a run of columns.
+        Kept exactly as you type it. Saving moves {itemName(mover)} (and any taped from it), not the grid lines.
+        {linesHeld(floor) && <OlderFigures />}
       </p>
     </>
   );
@@ -1650,6 +1665,27 @@ function FitExplain({ floor, fit, tol }: { floor: Floor; fit: FigureFit; tol: To
         </p>
       )}
     </div>
+  );
+}
+
+/** How to move a column on its own (Niko, 19 Dec 2026). */
+function MoveNote({ list, el }: { list: TapeList; el: TapeEl }) {
+  return (
+    <p className={s.hint}>
+      To move this {boxKindWord(list, el).toLowerCase()}, drag it on the plan while it&rsquo;s picked. Only it moves: the
+      grid lines stay where they are.
+    </p>
+  );
+}
+
+/** On the ground and 1st floors, figures typed before 19 Dec 2026 still hold the grid lines. */
+function OlderFigures() {
+  return (
+    <>
+      {" "}
+      On this floor your older figures still set the grid lines, so where they don&rsquo;t add up a line can shift a few
+      mm.
+    </>
   );
 }
 

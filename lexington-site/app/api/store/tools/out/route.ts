@@ -3,7 +3,7 @@ import { errorResponse, readJson, requireTodoUser } from "@/lib/todo/server";
 
 export const dynamic = "force-dynamic";
 
-/** POST /api/store/tools/out { person, photoId, note?, lines: [{ toolId, qty }] }: tools going out with someone. */
+/** POST /api/store/tools/out { workerId, photoId, note?, lines: [{ toolId, qty }] }: tools going out with a worker. */
 export async function POST(request: Request): Promise<Response> {
   try {
     const me = await requireTodoUser(false, "store");

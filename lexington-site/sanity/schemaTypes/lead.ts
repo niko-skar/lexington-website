@@ -149,6 +149,8 @@ export const lead = defineType({
         defineField({ name: "attempts", title: "Attempts", type: "number" }),
         defineField({ name: "to", title: "To", type: "string" }),
         defineField({ name: "mid", title: "WhatsApp message id", type: "string" }),
+        defineField({ name: "picture", title: "With the picture of the building", type: "boolean" }),
+        defineField({ name: "heldBack", title: "Why WhatsApp held back the one with the picture", type: "string" }),
         defineField({ name: "error", title: "Why it failed", type: "string" }),
       ],
     }),

@@ -10,7 +10,8 @@ import { getBuyersClient } from "@/lib/sanity/buyersClient";
 import { client } from "@/lib/sanity/client";
 import { urlFor } from "@/lib/sanity/image";
 import { MetaError, metaEnv, postFacebook, postInstagram } from "@/lib/social/meta";
-import type { PlatformResult } from "@/lib/social/types";
+import { listQueue } from "@/lib/social/queue";
+import type { PlatformResult, QueuePost } from "@/lib/social/types";
 
 import {
   PROGRESS_SCHEMA,
@@ -279,10 +280,19 @@ export interface ReporterData {
   aiOn: boolean;
   /** Facebook and Instagram are connected on this copy of the site. */
   socialOn: boolean;
+  /** The posts waiting for Niko's OK, and the last week's (16 Dec 2026, lib/social/queue). */
+  posts?: QueuePost[];
 }
 
 /** All the form needs, for the site app's Site updates part (11 Nov 2026; the admin page reads the same itself). */
 export async function reporterData(): Promise<ReporterData> {
-  const [stages, recent] = await Promise.all([knownStages(), recentUpdates()]);
-  return { stages, recent, aiOn: claudeConfigured(), socialOn: Boolean(process.env.META_PAGE_ID && process.env.META_PAGE_TOKEN) };
+  const [stages, recent, posts] = await Promise.all([
+    knownStages(),
+    recentUpdates(),
+    listQueue(todayISO()).catch((e) => {
+      console.error("[updates] posts not read:", e instanceof Error ? e.message : e);
+      return undefined;
+    }),
+  ]);
+  return { stages, recent, aiOn: claudeConfigured(), socialOn: Boolean(process.env.META_PAGE_ID && process.env.META_PAGE_TOKEN), posts };
 }

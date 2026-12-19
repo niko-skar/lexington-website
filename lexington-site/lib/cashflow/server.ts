@@ -121,13 +121,18 @@ async function cashInputs(me: TodoMe | null): Promise<{ inputs: CashflowInputs; 
   ]);
   const money = settings?.money ?? null;
   const accounts = bankSettings?.accounts ?? [];
-  const [pending, bank, debits] = await Promise.all([
+  // The bank's texts still waiting in Expenses since the money was typed: money out it paid, and money in (18 Dec 2026:
+  // every credit waits for Niko to say who it was from, where it used to go in by itself as Leo's).
+  const [waiting, bank, debits] = await Promise.all([
     money
-      ? client.fetch<number | null>(
-          `math::sum(*[_type == "bankText" && string::startsWith(_id, $prefix) && direction == "debit" && result == "pending" && receivedAt > $at && (count($accounts) == 0 || account in $accounts)].amount)`,
+      ? client.fetch<{ out: number | null; in: number | null }>(
+          `{
+            "out": math::sum(*[_type == "bankText" && string::startsWith(_id, $prefix) && direction == "debit" && result == "pending" && receivedAt > $at && (count($accounts) == 0 || account in $accounts)].amount),
+            "in": math::sum(*[_type == "bankText" && string::startsWith(_id, $prefix) && coalesce(direction, "credit") == "credit" && result == "pending" && receivedAt > $at && (count($accounts) == 0 || account in $accounts)].amount)
+          }`,
           { prefix: BANK_TEXT_PREFIX, at: money.at, accounts }
         )
-      : Promise.resolve(0),
+      : Promise.resolve({ out: 0, in: 0 }),
     client.fetch<{ balance: number; date: string; time: string | null } | null>(
       `*[_type == "bankText" && string::startsWith(_id, $prefix) && defined(balance) && (count($accounts) == 0 || account in $accounts)] | order(date desc, coalesce(stamp, time) desc)[0]{ balance, date, time }`,
       { prefix: BANK_TEXT_PREFIX, accounts }
@@ -145,7 +150,7 @@ async function cashInputs(me: TodoMe | null): Promise<{ inputs: CashflowInputs; 
   const inputs: CashflowInputs = {
     today,
     money,
-    since: { ...(money ? sinceTyped(expenses, money.at) : { out: 0, in: 0, count: 0 }), pending: Math.round((pending ?? 0) * 100) / 100 },
+    since: { ...(money ? sinceTyped(expenses, money.at) : { out: 0, in: 0, count: 0 }), pending: Math.round((waiting.out ?? 0) * 100) / 100, pendingIn: Math.round((waiting.in ?? 0) * 100) / 100 },
     wages: { weeks: paid.filter((w) => w.week !== thisWeek), thisWeek: paid.find((w) => w.week === thisWeek)?.paid ?? 0, typed: settings?.wagesWeekly ?? null },
     bills: owed.map((b) => ({ id: b.id, vendorId: b.vendorId, appRef: b.appRef, supplier: b.supplier, description: b.description, due: b.due, left: b.left })),
     orders: open.map((o) => ({ id: o.id, number: o.number, supplier: o.supplier, what: linesText(o.lines) || o.note, neededBy: o.neededBy, payBy: o.payBy, left: o.left, status: o.status as "planned" | "ordered" })),

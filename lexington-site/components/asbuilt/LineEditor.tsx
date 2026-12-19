@@ -13,6 +13,7 @@ import {
   tapeGaps,
   type TapeItem,
 } from "@/lib/asbuilt/geometry";
+import { lineChanges } from "@/lib/asbuilt/move";
 import { pathOf } from "@/lib/asbuilt/paths";
 import type { Axis, Change, Floor, Selection, Tolerance } from "@/lib/asbuilt/types";
 
@@ -205,6 +206,8 @@ function LineEditor({
     }
     if (!changes.length) return setError("Nothing new to save on this line.");
     setError("");
+    // Each column moves to its figures, not the grid lines (Niko, 19 Dec 2026).
+    changes.push(...lineChanges(floor, chain, changes));
     const now = new Date().toISOString();
     for (const t of touched) {
       const [list, key] = t.split(":") as ["columns" | "cores", string];

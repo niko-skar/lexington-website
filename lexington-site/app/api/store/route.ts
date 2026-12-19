@@ -20,7 +20,7 @@ export async function GET(): Promise<Response> {
   }
 }
 
-/** POST /api/store { kind: out | back | count | in, itemId, qty, floor?, person?, note? }. */
+/** POST /api/store { kind: out | back | count | in, itemId, qty, floor?, workerId?, note? }. */
 export async function POST(request: Request): Promise<Response> {
   try {
     const me = await requireTodoUser(false, "store");

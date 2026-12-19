@@ -11,7 +11,20 @@ import type { Change, Floor, SlabEdge } from "./types";
 
 export type ListName = "grid" | "columns" | "cores" | "openings" | "slab.edges";
 export type FieldName =
-  "shift" | "measured" | "actual" | "at" | "note" | "removed" | "name" | "kind" | "w" | "h" | "gx" | "gy" | "edges";
+  | "shift"
+  | "measured"
+  | "actual"
+  | "at"
+  | "note"
+  | "removed"
+  | "name"
+  | "kind"
+  | "w"
+  | "h"
+  | "gx"
+  | "gy"
+  | "edges"
+  | "free";
 
 export interface ParsedPath {
   list: ListName;
@@ -26,13 +39,13 @@ export interface ParsedPath {
 export const EDGES_PATH = "slab.edges";
 
 const PATH_RE =
-  /^(grid|columns|cores|openings|slab\.edges)\[_key=="([A-Za-z0-9_-]{1,40})"\](?:\.(shift|measured|actual|at|note|removed|name|kind|w|h|gx|gy|edges))?$/;
+  /^(grid|columns|cores|openings|slab\.edges)\[_key=="([A-Za-z0-9_-]{1,40})"\](?:\.(shift|measured|actual|at|note|removed|name|kind|w|h|gx|gy|edges|free))?$/;
 
 const FIELDS_BY_LIST: Record<ListName, FieldName[]> = {
   grid: ["shift", "measured"],
   "slab.edges": ["actual", "at"],
-  columns: ["actual", "at", "note", "w", "h", "gx", "gy", "edges"],
-  cores: ["actual", "at", "note", "w", "h", "gx", "gy", "edges"],
+  columns: ["actual", "at", "note", "w", "h", "gx", "gy", "edges", "free"],
+  cores: ["actual", "at", "note", "w", "h", "gx", "gy", "edges", "free"],
   openings: ["actual", "at", "note", "removed", "name", "kind"],
 };
 

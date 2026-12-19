@@ -10,7 +10,8 @@
     "seed": "tsx --env-file=.env.local scripts/seed.ts",
     "meta:setup": "tsx --env-file=.env.local scripts/meta-setup.ts",
     "meta:post": "tsx --env-file=.env.local scripts/post-to-meta.ts",
-    "social:post": "tsx --env-file=.env.local scripts/social-post.ts"
+    "social:post": "tsx --env-file=.env.local scripts/social-post.ts",
+    "social:queue": "tsx --env-file=.env.local scripts/social-queue.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.1.0",

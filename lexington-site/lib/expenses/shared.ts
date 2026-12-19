@@ -197,14 +197,20 @@ export interface BuyerLink {
 
 export const isInflow = (x: Pick<Expense, "kind">) => x.kind === "inflow";
 
+/** What a money in from the bank most likely was, offered as its first button (lib/expenses/bankChain.ts). */
+export type BankSuggest = { kind: "leo" } | { kind: "own" } | { kind: "buyer"; buyerId: string; name: string };
+
 /**
- * Money out from the bank's own "Debit Alert" text, waiting to be made an expense (lib/expenses/bankDebit.ts).
- * Niko, 30 Oct 2026: "each fidelity alert I receive goes into the app as a pending expense that I can add
- * additional information for and / or photos of receipts. then bank transfer or momo fees are automatically
- * filed in quickbooks."
+ * A bank text waiting in the app for Niko to say what it was (lib/expenses/bankWaiting.ts). Money out first, Niko,
+ * 30 Oct 2026: "each fidelity alert I receive goes into the app as a pending expense that I can add additional
+ * information for and / or photos of receipts. then bank transfer or momo fees are automatically filed in
+ * quickbooks." Then money in too, 18 Dec 2026: "ultimately what I want is all bank texts to come through the app and
+ * I can allocate them accordingly".
  */
-export interface BankDebit {
+export interface FromBank {
   id: string;
+  /** Money in (a "Credit Alert") or out (a "Debit Alert"). */
+  direction: "credit" | "debit";
   amount: number;
   /** The bank's day and time, YYYY-MM-DD and HH:MM. */
   date: string;
@@ -219,8 +225,10 @@ export interface BankDebit {
   where: string;
   balance: number | null;
   receivedAt: string;
-  /** The bank's fees on it, filed by themselves as their own entries. */
+  /** The bank's fees on it, filed by themselves as their own entries (money out only). */
   fees: { amount: number; ref: string | null }[];
+  /** Money in: what it most likely was, offered first. */
+  suggest: BankSuggest | null;
 }
 
 /** "YAZBECK PRO TRADERS LIMEast Legon 288" -> the shop "Yazbeck Pro Traders Ltd" and the place "East Legon 288". */
@@ -240,7 +248,7 @@ export function shopOf(where: string): { shop: string; place: string } {
 const WALLET = /^\s*account\s+to\s+wallet\s*,?\s*(.*)$/i;
 
 /** What a debit says, to start the expense form with: how it was paid, who to, what for. */
-export function debitGuess(d: Pick<BankDebit, "narration" | "where">, knownSuppliers: readonly string[] = []) {
+export function debitGuess(d: Pick<FromBank, "narration" | "where">, knownSuppliers: readonly string[] = []) {
   // A shop already in the expenses keeps the spelling used there.
   const known = (name: string) => {
     const k = name.toLowerCase().replace(/[^a-z0-9]/g, "");
@@ -259,11 +267,44 @@ export function debitGuess(d: Pick<BankDebit, "narration" | "where">, knownSuppl
 }
 
 /** A debit in a few words: "card at Yazbeck Pro Traders Ltd", "to a MoMo wallet (Cement)". */
-export function debitWords(d: Pick<BankDebit, "narration" | "where">): string {
+export function debitWords(d: Pick<FromBank, "narration" | "where">): string {
   if (d.where) return `card at ${shopOf(d.where).shop}`;
   const wallet = WALLET.exec(d.narration);
   if (wallet) return `to a MoMo wallet${wallet[1].trim() ? ` (${wallet[1].trim()})` : ""}`;
   return d.narration.trim() || "paid out";
+}
+
+/** A credit in a few words, as a sentence: "ACCOUNT TO ACCOUNT TRANSFER" -> "Account to account transfer". */
+export function creditWords(d: Pick<FromBank, "narration">): string {
+  const said = d.narration.replace(/\s+/g, " ").trim();
+  return said ? said.charAt(0).toUpperCase() + said.slice(1).toLowerCase() : "Money in";
+}
+
+/** A moment the bank gave, as the app shows it. */
+export type BankMoment = { date: string; time: string };
+
+/**
+ * One bank account as its texts show it (lib/expenses/bankChain.ts; Niko, 18 Dec 2026: "that way soon I can start
+ * tracking individual bank accounts and their exact balance and do reconciliations"). Each text gives the balance
+ * after it: the bank's balance is the latest one, the app's is where the texts said so far that Niko has said what
+ * they were. They match when nothing waits and no text is missing.
+ */
+export interface BankAccountLine {
+  /** As the texts show it: "1060xxxxxxx13". */
+  account: string;
+  /** The account Leo pays into (its texts buzz the phone, its fees file themselves). */
+  siteAccount: boolean;
+  /** Counted from: the first text counted, or the balance he started again from. */
+  from: (BankMoment & { restarted: boolean }) | null;
+  opening: number | null;
+  bank: (BankMoment & { balance: number }) | null;
+  app: number | null;
+  /** Texts not said what they were yet: how many, and what they come to (in less out). */
+  waiting: { count: number; net: number };
+  /** Where the balances don't follow on: texts that never came, and what they came to (+ in, - out). */
+  missing: { after: BankMoment; before: BankMoment; amount: number }[];
+  /** Texts counted. */
+  texts: number;
 }
 
 /**

@@ -66,14 +66,16 @@ import styles from "./Todo.module.css";
 // and the list below it.
 
 export type Receipt = { id: string; url: string; type: string };
-/** A new expense started from the bank's debit text (lib/expenses/bankDebit.ts): what the text gives, and a line saying so. */
 /**
- * A new one started for the user: from a bank debit waiting in the app (debitId), paying a supplier's bill (billId,
+ * A new one started for the user: from a bank text waiting in the app (debitId: money out as an expense, money in as a
+ * money in, lib/expenses/bankWaiting.ts; what the text gives, and a line saying so), paying a supplier's bill (billId,
  * with the bill's photo as its receipt), or paying a purchase order there and then (poId, with its lines, floor and
  * cost type, lib/orders).
  */
 export type ExpensePrefill = {
   debitId?: string;
+  /** A money in (from the bank's credit text); an expense otherwise. */
+  kind?: "expense" | "inflow";
   billId?: string;
   poId?: string;
   receipt?: Receipt | null;
@@ -520,7 +522,7 @@ export function ExpenseForm({
 }) {
   const x = editing;
   const p = x ? null : (prefill ?? null);
-  const [kind, setKind] = useState<"expense" | "inflow">(x?.kind ?? "expense");
+  const [kind, setKind] = useState<"expense" | "inflow">(x?.kind ?? p?.kind ?? "expense");
   const [forWho, setForWho] = useState<ForWho>(x?.forWho ?? "Site");
   const [date, setDate] = useState(() => x?.date ?? p?.date ?? todayISO());
   const [dateTouched, setDateTouched] = useState(!!x || !!p);
@@ -1050,6 +1052,8 @@ export function ExpenseForm({
     <form id="exp-form" className={`${site.card} ${x ? site.cardEditing : inflow ? site.cardInflow : ""}`} onSubmit={save} noValidate autoComplete="off">
       {/* Nothing can change while a save is on its way: when it lands the form clears for the next one. */}
       <fieldset className={site.formFields} disabled={saving}>
+        {/* From a bank text, the text says which it is: money in or out. */}
+        {!p?.debitId && (
         <div className={site.kind} role="group" aria-label="Entry type">
           <button
             type="button"
@@ -1073,6 +1077,7 @@ export function ExpenseForm({
             Money in
           </button>
         </div>
+        )}
         {!billPay && (
           <div className={site.chipsEven} role="group" aria-label="Who it's for">
             {FOR_WHO.map((f) => (

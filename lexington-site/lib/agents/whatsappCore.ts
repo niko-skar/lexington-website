@@ -13,9 +13,68 @@ export function whatsAppModeOf(setting: string | undefined): WhatsAppMode {
   return (setting ?? "").trim().toLowerCase() === "on" ? "on" : "off";
 }
 
-/** The template Meta approved (WhatsApp Manager), its language, and the words it says (kept with the chat). */
-export const DEFAULT_TEMPLATE = "lexington_enquiry_reply";
+/**
+ * The templates Meta approved (WhatsApp Manager), their language, and the words they say (kept with the chat). Niko, 17 Dec
+ * 2026: "these first chats are a bit dry, maybe add a photo of the building": the first message now opens with a picture
+ * of the building (PICTURE_TEMPLATE, the same words under it). Meta approved that one as an advert (MARKETING), so it goes
+ * only where WhatsApp delivers adverts (pictureAllowedFor). The words-only template (a plain reply, UTILITY) goes to US
+ * numbers, and to anyone WhatsApp refuses or holds back the picture one from, so a lead never goes without the message.
+ */
+export const PICTURE_TEMPLATE = "lexington_enquiry_photo";
+export const PLAIN_TEMPLATE = "lexington_enquiry_reply";
+export const DEFAULT_TEMPLATE = PICTURE_TEMPLATE;
 export const DEFAULT_TEMPLATE_LANG = "en";
+
+/**
+ * The picture at the top of the first message: the approved 8-storey front render (3 Dec 2026), cropped to WhatsApp's
+ * 1.91:1 header shape, labelled "Illustrative render" like the ads. A file of the website's (public/whatsapp), which
+ * WhatsApp fetches when it sends. A new picture gets a new file name, so nothing old is served from a cache.
+ */
+export const FIRST_PICTURE_PATH = "/whatsapp/the-lexington-front.jpg";
+
+/** Whether a template has the picture at its top (its request must then carry the picture, or Meta refuses it). */
+export function hasPicture(template: string): boolean {
+  return template === PICTURE_TEMPLATE;
+}
+
+/**
+ * Whether WhatsApp refused the picture template itself, so the words-only one is sent at once instead. Pure.
+ * 132001: no such template (not approved yet); 132000 / 132012 / 131008 / 131009: its parts don't match what was approved;
+ * 132015 / 132016: paused or switched off by WhatsApp (poor ratings); 131053: the picture couldn't be fetched.
+ */
+export function pictureTemplateRefused(error: string | undefined): boolean {
+  return /\((?:132000|132001|132012|132015|132016|131008|131009|131053)\)/.test(error ?? "");
+}
+
+/**
+ * Whether the first message may carry the picture to this number. Meta approved the picture one as an advert (category
+ * MARKETING, 17 Dec 2026: the same words without the picture passed as a plain reply), and WhatsApp delivers no adverts
+ * to US numbers, so +1 numbers (the USA, and Canada, which shares the code) get the words-only one. Niko, 17 Dec 2026:
+ * "yes do the picture outside the US". Pure.
+ */
+export function pictureAllowedFor(to: string): boolean {
+  return /^[2-9]/.test(to);
+}
+
+/**
+ * Whether WhatsApp held back the picture one after it left, while the words-only one (a plain reply) would still reach
+ * them: WhatsApp limits how many adverts one person gets from all businesses (131049), they stopped adverts from
+ * businesses (131050), or the picture or the template failed (as above). The words-only one then goes at once. Pure.
+ */
+export function plainMayGetThrough(error: string | undefined): boolean {
+  return /\((?:131049|131050)\)/.test(error ?? "") || pictureTemplateRefused(error);
+}
+
+/** How long to wait before looking a second time for the prospect a held-back report is about (see recordWhatsAppStatuses). */
+export const HELD_BACK_RECHECK_MS = 5_000;
+
+/** Why WhatsApp held back the picture one, in plain words for the record's note. Pure. */
+export function heldBackWords(error: string | undefined): string {
+  const e = error ?? "";
+  if (/\(131049\)/.test(e)) return "WhatsApp limits how many adverts one person gets from businesses";
+  if (/\(131050\)/.test(e)) return "they have stopped adverts from businesses";
+  return failureWords(e);
+}
 
 export function templateWords(first: string): string {
   // His own words (26 Nov 2026); Meta took them as a utility message, so US (+1) numbers get it too.
@@ -52,7 +111,7 @@ export interface FirstWhatsAppLead {
   stage?: string | null;
   /** Its email reply: written (waiting for Niko), sent (by itself or by him), or put aside. */
   replyDraft?: { status?: string; sentVia?: string } | null;
-  whatsappFirst?: { status?: string; attempts?: number } | null;
+  whatsappFirst?: { status?: string; attempts?: number; picture?: boolean } | null;
   /** A budget below every home: the price list by email and nothing else (14 Dec 2026). */
   priceListOnly?: { at?: string } | null;
 }
@@ -114,8 +173,12 @@ export function daytimeFor(where: string, nowMs: number): boolean {
   return hour >= 7 && hour < 21;
 }
 
-/** The request that sends the template (WhatsApp Cloud API, POST /{phone-number-id}/messages). Pure. */
-export function templateRequest(to: string, template: string, lang: string, first: string): Record<string, unknown> {
+/**
+ * The request that sends the template (WhatsApp Cloud API, POST /{phone-number-id}/messages), with the picture at its top
+ * when one is given (its web address: WhatsApp fetches it). Pure.
+ */
+export function templateRequest(to: string, template: string, lang: string, first: string, picture?: string | null): Record<string, unknown> {
+  const body = { type: "body", parameters: [{ type: "text", text: first }] };
   return {
     messaging_product: "whatsapp",
     recipient_type: "individual",
@@ -124,7 +187,7 @@ export function templateRequest(to: string, template: string, lang: string, firs
     template: {
       name: template,
       language: { code: lang },
-      components: [{ type: "body", parameters: [{ type: "text", text: first }] }],
+      components: picture ? [{ type: "header", parameters: [{ type: "image", image: { link: picture } }] }, body] : [body],
     },
   };
 }
@@ -173,6 +236,8 @@ export function failureWords(error: string | undefined): string {
   if (/131047|24 hours|re-engagement/i.test(e)) return "more than 24 hours since their last message";
   if (/131050|stopped|opt/i.test(e)) return "they have stopped messages from businesses";
   if (/132001|template.*(not exist|does not exist)|132000/i.test(e)) return "the template isn't approved yet";
+  if (/132015|132016|paused|disabled/i.test(e)) return "WhatsApp has paused the template (too many people blocked or reported it)";
+  if (/131053|media upload/i.test(e)) return "WhatsApp couldn't fetch the picture of the building";
   if (/131030|allowed list|recipient.*list/i.test(e)) return "the test number can only message its five test numbers";
   if (/133010|not registered/i.test(e)) return "The Lexington's number isn't switched on yet (\"Switch on the number\" on the Connect page)";
   return e ? `WhatsApp said: ${e}` : "WhatsApp didn't say why";

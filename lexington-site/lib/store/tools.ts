@@ -9,6 +9,7 @@ import { cleanPhotoRef, cleanText, dropPhoto, photoRef, TodoError } from "@/lib/
 import type { TodoMe } from "@/lib/todo/shared";
 import { guessToolTrade } from "./categories";
 import { newReview } from "./doublesCheck";
+import { pickedWorker } from "./workers";
 import {
   CONDITION_NAMES,
   conditionAfter,
@@ -16,7 +17,6 @@ import {
   isOpenRepair,
   isTrade,
   MAX_MOVE_NOTE,
-  MAX_PERSON,
   MAX_REPAIRER,
   MAX_TOOL_COUNT,
   MAX_TOOL_NAME,
@@ -50,7 +50,7 @@ export const TOOL_FIELDS = `{
   "review": ${REVIEW_FIELDS}
 }`;
 export const OUT_FIELDS = `{
-  "id": _id, toolId, qty, "person": coalesce(person, ""), "note": coalesce(note, ""), "photoUrl": photo.asset->url,
+  "id": _id, toolId, qty, "person": coalesce(person, ""), "workerId": workerId, "note": coalesce(note, ""), "photoUrl": photo.asset->url,
   at, "by": coalesce(by, ""), byId, "closedAt": closedAt,
   "returns": coalesce(returns[]{
     "key": _key, qty, "lost": coalesce(lost, false), "condition": condition, "note": coalesce(note, ""), "photoUrl": photo.asset->url, at, "by": coalesce(by, ""), byId
@@ -410,8 +410,9 @@ export async function deleteRepair(me: TodoMe, id: string): Promise<StoreTool | 
 
 /** Tools going out with one person: one record per tool, all with the same photo. */
 export async function takeOutTools(me: TodoMe, body: Record<string, unknown>): Promise<ToolOut[]> {
-  const person = cleanText(body.person, MAX_PERSON, "name");
-  if (!person) throw new TodoError(400, "Type who is taking them.");
+  // Niko, 18 Dec 2026: "Names need to match store room and employees": who takes them is picked from the workers list.
+  const ask = "Pick who is taking them from the workers list.";
+  if (!body.workerId && !(typeof body.person === "string" && body.person.trim())) throw new TodoError(400, ask);
   const note = cleanText(body.note, MAX_MOVE_NOTE, "note");
   const photoId = cleanPhotoRef(body.photoId);
   // Niko, 23 Oct 2026: anything going out of the store goes with a photo of it.
@@ -426,8 +427,9 @@ export async function takeOutTools(me: TodoMe, body: Record<string, unknown>): P
   if (wanted.size > 40) throw new TodoError(400, "That's a lot at once: save it in two goes.");
   const client = getBuyersClient();
   const ids = [...wanted.keys()];
-  const found = await client.fetch<string[]>(`*[_type == "storeTool" && _id in $ids]._id`, { ids });
+  const [found, who] = await Promise.all([client.fetch<string[]>(`*[_type == "storeTool" && _id in $ids]._id`, { ids }), pickedWorker(body, ask, true)]);
   if (found.length !== ids.length) throw new TodoError(404, GONE);
+  if (!who) throw new TodoError(400, ask);
 
   const at = new Date().toISOString();
   const tx = client.transaction();
@@ -435,7 +437,7 @@ export async function takeOutTools(me: TodoMe, body: Record<string, unknown>): P
   for (const [toolId, qty] of wanted) {
     const _id = newId(TOOL_OUT_PREFIX);
     made.push(_id);
-    tx.create({ _id, _type: "toolOut", toolId, qty, person, note, photo: photoRef(photoId), returns: [], at, by: me.name, byId: me.id });
+    tx.create({ _id, _type: "toolOut", toolId, qty, person: who.person, workerId: who.workerId, note, photo: photoRef(photoId), returns: [], at, by: me.name, byId: me.id });
   }
   await tx.commit();
   return readOuts(me, made);

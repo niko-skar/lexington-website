@@ -43,6 +43,8 @@ export interface ChatMessage {
   link?: string;
   /** The first WhatsApp after a lead form (a template Meta approved, lib/agents/whatsapp.ts), not the assistant's words. */
   template?: boolean;
+  /** The picture at the top of that first WhatsApp (its web address on the website), when it went with one (17 Dec 2026). */
+  image?: string;
   /** A message typed in the WhatsApp box by a login of the app with Customers: its name (none when the office typed it). */
   by?: string;
 }

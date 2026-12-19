@@ -169,6 +169,12 @@ const ICONS: Record<NavItem, React.ReactNode> = {
       <path d="M3.5 9.5v9.5H7" />
     </svg>
   ),
+  market: (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M3 21h18M5 21V10l4-2v13M11 21V4l6 3v14M19 21v-9" />
+      <path d="M13.5 10h1M13.5 13.5h1M13.5 17h1" />
+    </svg>
+  ),
   rollcall: (
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <path d="M8 4h8v3H8z" />

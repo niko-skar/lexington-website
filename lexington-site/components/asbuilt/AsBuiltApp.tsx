@@ -4,8 +4,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { useToast } from "@/components/crm/Toasts";
 import { openingOnAllFloorsAction, saveAsBuiltAction } from "@/lib/actions/asbuilt";
-import { gridRef, moveText } from "@/lib/asbuilt/format";
-import { boxOf, centreOf, gridLines, linePos } from "@/lib/asbuilt/geometry";
+import { boxTitle, gridRef, moveText } from "@/lib/asbuilt/format";
+import { boxOf, centreOf, findBox, gridLines, linePos, type TapeList } from "@/lib/asbuilt/geometry";
+import { columnMove } from "@/lib/asbuilt/move";
 import { applyChanges, parsePath, pathOf } from "@/lib/asbuilt/paths";
 import { floorBelow } from "@/lib/asbuilt/setout";
 import {
@@ -392,6 +393,15 @@ export function AsBuiltApp({ initialFloors, initialKey, initialTab, realRecord, 
     );
   };
 
+  // A column, wall or lift core dragged on the plan: it moves on its own (see columnMove).
+  const moveColumn = async (list: TapeList, key: string, dx: number, dy: number, step: number) => {
+    if (!floor) return;
+    const el = findBox(floor, list, key);
+    const m = el ? columnMove(floor, list, key, dx, dy, step, new Date().toISOString()) : null;
+    if (!el || !m) return;
+    await save(floor.key, m.changes, `${boxTitle(list, el)}: dragged ${moveText(m.dx, m.dy)}`, key);
+  };
+
   const resizeOpening = async (key: string, faces: { l: number; r: number; t: number; b: number }) => {
     if (!floor) return;
     const el = floor.openings.find((o) => o._key === key);
@@ -487,6 +497,7 @@ export function AsBuiltApp({ initialFloors, initialKey, initialTab, realRecord, 
               onToggleFull={() => setFull((f) => !f)}
               onMoveOpening={(key, dx, dy) => void moveOpening(key, dx, dy)}
               onResizeOpening={(key, faces) => void resizeOpening(key, faces)}
+              onMoveColumn={(list, key, dx, dy, step) => void moveColumn(list, key, dx, dy, step)}
               floorNav={{
                 up: [...floors].sort((a, b) => a.order - b.order).find((f) => f.order > floor.order) ?? null,
                 down: [...floors].sort((a, b) => b.order - a.order).find((f) => f.order < floor.order) ?? null,

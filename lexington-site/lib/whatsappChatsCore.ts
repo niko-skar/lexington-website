@@ -22,6 +22,8 @@ export interface KeptMessage {
   cards?: string[] | null;
   link?: string | null;
   template?: boolean | null;
+  /** The picture at the top of the first message after a lead form (its web address), when it went with one. */
+  image?: string | null;
   /** Typed by a login of the app with Customers (its name); none when the office typed it. */
   by?: string | null;
 }
@@ -109,6 +111,8 @@ export interface ShownMessage {
   link: string | null;
   /** The first message after a lead form (WhatsApp's approved template), sent by itself. */
   template: boolean;
+  /** The picture at its top (the building, 17 Dec 2026): a web address of the website's, or null. */
+  image: string | null;
   /** Who typed it, when a login of the app did (none: the office). */
   by: string | null;
 }
@@ -276,6 +280,7 @@ export function shownMessages(messages: readonly KeptMessage[]): ShownMessage[] 
         cards: (m.cards ?? []).filter((c) => typeof c === "string" && /^[A-Za-z0-9-]{1,12}$/.test(c)),
         link: typeof m.link === "string" && /^https?:\/\//.test(m.link) ? m.link : null,
         template: m.template === true,
+        image: typeof m.image === "string" && /^https:\/\/www\.lexington\.com\.gh\/[\w./-]+$/.test(m.image) ? m.image : null,
         by: m.by?.trim() || null,
       };
     });

@@ -8,7 +8,6 @@ import {
   CONDITION_NAMES,
   ghanaDay,
   MAX_MOVE_NOTE,
-  MAX_PERSON,
   MAX_TOOL_COUNT,
   MAX_TOOL_NAME,
   isOpenRepair,
@@ -21,6 +20,7 @@ import {
   type Condition,
   type StoreItem,
   type StoreTool,
+  type StoreWorker,
   type ToolOut,
   type ToolRepair,
   type ToolReturn,
@@ -35,6 +35,7 @@ import { DoubleAsk, findEntry, useDoubleCheck, type SameAnswer } from "./StoreDo
 import { RepairsSection } from "./StoreRepairs";
 import { ShopButton } from "./StoreShopping";
 import { ToItemBox } from "./StoreSwitch";
+import { WorkerPick } from "./StoreWorkerPick";
 import styles from "./Todo.module.css";
 import { useUploadSlot } from "./useUploadSlot";
 
@@ -52,6 +53,8 @@ export function outByTool(outs: ToolOut[]) {
 
 /** Still out from an earlier day. */
 export const isLate = (o: ToolOut) => !o.closedAt && stillOut(o) > 0 && ghanaDay(o.at) < ghanaDay();
+/** Whose a take-out is: the worker picked from the list, or (before 18 Dec 2026) the name as it was typed. */
+const whoKey = (o: ToolOut) => (o.workerId ? `w:${o.workerId}` : `typed:${o.person.trim().toLowerCase()}`);
 const since = (iso: string) => {
   const label = dayLabel(ghanaDay(iso));
   return label === "Yesterday" ? "since yesterday" : `since ${label}`;
@@ -184,12 +187,13 @@ export function ToolsTab({
   const fixing = useMemo(() => repairsByTool(repairs), [repairs]);
   const name = (id: string) => byId.get(id)?.name ?? "A tool no longer on the list";
 
-  // Who has what now, people with something out since an earlier day first.
+  // Who has what now, people with something out since an earlier day first: one card per worker (picked from the
+  // workers list since 18 Dec 2026), or per name as it was typed before.
   const people = useMemo(() => {
     const groups = new Map<string, { person: string; lines: ToolOut[] }>();
     for (const o of [...outs].reverse()) {
       if (o.closedAt || stillOut(o) === 0) continue;
-      const k = o.person.trim().toLowerCase();
+      const k = whoKey(o);
       const g = groups.get(k) ?? { person: o.person, lines: [] };
       g.lines.push(o);
       groups.set(k, g);
@@ -624,7 +628,10 @@ export function TakeOutSheet({
   tools,
   outs,
   repairs = [],
-  people,
+  workers,
+  workersFailed,
+  onRetryWorkers,
+  recent,
   first,
   onClose,
   onSaved,
@@ -633,15 +640,19 @@ export function TakeOutSheet({
   tools: StoreTool[];
   outs: ToolOut[];
   repairs?: ToolRepair[];
-  /** Names used lately, offered as buttons. */
-  people: string[];
+  /** The roll call's workers, to pick who takes them (null while on its way). */
+  workers: StoreWorker[] | null;
+  workersFailed: boolean;
+  onRetryWorkers: () => void;
+  /** Workers picked lately (ids), offered as buttons. */
+  recent: string[];
   /** The tool it was opened from, already picked. */
   first?: string;
   onClose: () => void;
   onSaved: (outs: ToolOut[]) => void;
   onSignedOut: () => void;
 }) {
-  const [person, setPerson] = useState("");
+  const [who, setWho] = useState<string | null>(null);
   const [picked, setPicked] = useState<Record<string, number>>(() => (first ? { [first]: 1 } : {}));
   const [note, setNote] = useState("");
   const [find, setFind] = useState("");
@@ -667,14 +678,14 @@ export function TakeOutSheet({
   const save = async () => {
     setError("");
     if (!slot) return setError("Take a photo of the tools going out first.");
-    if (!person.trim()) return setError("Type who is taking them.");
+    if (!who) return setError("Pick who is taking them.");
     if (total === 0) return setError("Pick the tools going out.");
     setSaving(true);
     try {
       const photo = await settled();
       if (!photo) return setError("The photo didn't upload. Take it again.");
       const { outs: saved } = await send<{ outs: ToolOut[] }>("/api/store/tools/out", "POST", {
-        person: person.trim(),
+        workerId: who,
         note: note.trim(),
         photoId: photo.id,
         lines: Object.entries(picked).map(([toolId, qty]) => ({ toolId, qty })),
@@ -704,28 +715,16 @@ export function TakeOutSheet({
           need="A photo of the tools going out is needed (all of them in one photo is fine)."
         />
 
-        <label className={styles.label} htmlFor="tool-person">
-          Who is taking them?
-        </label>
-        <input
+        <WorkerPick
           id="tool-person"
-          className={styles.input}
-          value={person}
-          onChange={(e) => setPerson(e.target.value)}
-          maxLength={MAX_PERSON}
-          autoComplete="off"
-          autoCapitalize="words"
-          placeholder="e.g. Kofi (mason)"
+          label="Who is taking them?"
+          workers={workers}
+          failed={workersFailed}
+          onRetry={onRetryWorkers}
+          value={who}
+          onChange={setWho}
+          recent={recent}
         />
-        {people.length > 0 && (
-          <div className={styles.chips}>
-            {people.map((p) => (
-              <button key={p} type="button" className={person === p ? styles.chipOn : styles.chip} onClick={() => setPerson(person === p ? "" : p)}>
-                {p}
-              </button>
-            ))}
-          </div>
-        )}
 
         <span className={styles.label}>Which tools?</span>
         {tools.length > 8 && (
@@ -797,7 +796,7 @@ export function TakeOutSheet({
             type="button"
             className={styles.sheetSave}
             onClick={() => void save()}
-            disabled={saving || !slot || total === 0 || !person.trim()}
+            disabled={saving || !slot || total === 0 || !who}
           >
             {saving
               ? "Saving…"
@@ -805,7 +804,7 @@ export function TakeOutSheet({
                 ? "Take the photo first"
                 : total === 0
                   ? "Pick the tools"
-                  : !person.trim()
+                  : !who
                     ? "Who is taking them?"
                     : `Take out ${total} ${toolWord(total)}`}
           </button>
@@ -849,7 +848,7 @@ export function ReturnSheet({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const { slot, start, clear, settled } = useUploadSlot("/api/store/photo");
-  const people = [...new Set(lines.map((o) => o.person))];
+  const people = [...new Map(lines.map((o) => [whoKey(o), o.person])).values()];
   // Only what is still out now: someone else may have ticked one back meanwhile.
   const ticked = lines.filter((o) => (back[o.id] ?? 0) > 0).map((o) => ({ outId: o.id, qty: Math.min(back[o.id], stillOut(o)) }));
   const total = ticked.reduce((n, t) => n + t.qty, 0);

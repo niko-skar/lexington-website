@@ -45,6 +45,7 @@ const DATA_PATHS = new Set([
   "/api/cashflow",
   "/api/analysis",
   "/api/filings",
+  "/api/market",
   "/api/site-visits",
   "/api/crm",
   "/api/whatsapp-chats",
