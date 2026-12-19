@@ -1,6 +1,6 @@
-"""Design options: three looks for The Lexington on the structure as built, for the 3D page's Design menu.
+"""Design options: five looks for The Lexington on the structure as built, for the 3D page's Design menu.
 
-What is poured stays as it is in all three (built_zone below): every slab up to and including the 2nd floor; from G
+What is poured stays as it is in all five (Site.free_zone): every slab up to and including the 2nd floor; from G
 to N the 3rd floor slab as well (its edges taped on 12 Nov); every column and both lift cores. What is not poured is
 free: the slabs from the 3rd floor up between B and G, from the 4th floor up between G and N, and the roof. The two
 lowest floors' walls and windows stay as the as-built model has them; each option dresses the rest.
@@ -20,8 +20,15 @@ lowest floors' walls and windows stay as the as-built model has them; each optio
    balcony up to 2.4 m deep in front; where it swings in, the room runs out to curved glass. Planted edges, living
    walls on the ends, a sky pool on the roof facing the sunset. The crests reach 2.6 m past grid 7: those slabs
    need the engineer (post-tensioned, or deeper).
+4. The crystal: the slabs not yet poured zigzag along the front, a point in the middle of every bay on one floor
+   and over the columns on the next. The rooms run out to faceted glass where two floors' folds overlap; the points
+   past them are small pointed balconies. White, champagne frames, gold slab edges; a glass lounge and a
+   reflecting pool on the roof.
+5. The vertical forest: in each bay the slab not yet poured juts out 3 m or stops 0.6 m out, swapping floor by
+   floor in a checkerboard. The glass runs straight 0.6 m out; every deep slab is a two-storey-high terrace with
+   a tree in a big planter. An orchard on the roof.
 
-The rule all three keep: a room has a slab over it. Positions are mm here and metres in the output (the viewer's
+The rule all five keep: a room has a slab over it. Positions are mm here and metres in the output (the viewer's
 frame: x, y as the as-built record, z up).
 
     python3 structure/tools/refresh_architecture.py      # re-makes viewer-data.json's skin and designs.json
@@ -44,11 +51,23 @@ GLASS_GAP = 200.0  # mm: where a balcony is, the glass line is this far past gri
 LOGGIA_MIN = 1150.0  # mm: a balcony shallower than this is no balcony; the room runs out instead
 FRONT_O2 = 1925.0  # mm past grid 7: the drawings' deepest typical cantilever (the 1st floor's are up to 2000)
 WAVE = dict(mid=1750.0, amp=(450.0, 650.0, 850.0), length=12300.0, shift=2 * math.pi / 5)
+CRYSTAL = dict(lo=600.0, hi=2600.0)  # mm past grid 7: the folds' valleys and points
+FOREST = dict(shallow=600.0, deep=3000.0)  # mm past grid 7: the checkerboard's two edges
 
+KEYS = ("o1", "o2", "o3", "o4", "o5")
 NAMES = {
     "o1": "Option 1 \u00B7 Warm modern",
     "o2": "Option 2 \u00B7 One deep slab",
     "o3": "Option 3 \u00B7 The wave",
+    "o4": "Option 4 \u00B7 The crystal",
+    "o5": "Option 5 \u00B7 The vertical forest",
+}
+LABELS = {  # the page's buttons
+    "o1": "1 \u00B7 Warm modern",
+    "o2": "2 \u00B7 Deep slab",
+    "o3": "3 \u00B7 The wave",
+    "o4": "4 \u00B7 Crystal",
+    "o5": "5 \u00B7 Forest",
 }
 
 
@@ -288,6 +307,26 @@ class Site:
 
 
 # --------------------------------------------------------------------------------------------------- slab edges
+class Profile:
+    """A front edge's depth past grid 7 along x, straight between (x, depth) points; the same x twice makes a
+    step. Constant past either end."""
+
+    def __init__(self, pts):
+        self.pts = pts
+
+    def __call__(self, x):
+        p = self.pts
+        if x <= p[0][0]:
+            return p[0][1]
+        for (xa, da), (xb, db) in zip(p[:-1], p[1:]):
+            if xa <= x <= xb:
+                return da if xb - xa < 1e-6 else da + (db - da) * (x - xa) / (xb - xa)
+        return p[-1][1]
+
+    def points(self, x0, x1):
+        return [(x0, self(x0))] + [(x, d) for x, d in self.pts if x0 < x < x1] + [(x1, self(x1))]
+
+
 def design_outline(site, lv, front, c_edge, b_edge=-750.0, bc_front=None):
     """This level's slab: as built where it is poured; where not, the body behind grid 7 as built, the front
     from c_edge to the N end at grid 7 + front(x), and the B-C end out to b_edge (x) and bc_front (y)."""
@@ -301,9 +340,12 @@ def design_outline(site, lv, front, c_edge, b_edge=-750.0, bc_front=None):
         return S0
     x0 = c_edge if (c_edge is not None and min(xs_front) < gx["C"]) else min(xs_front)
     x1 = max(xs_front)
-    n = max(2, int((x1 - x0) // 400) + 1)
-    xs = [x0 + (x1 - x0) * k / n for k in range(n + 1)]
-    band = Polygon([(x0, Y7 - 1)] + [(x, Y7 + front(x)) for x in xs] + [(x1, Y7 - 1)])
+    if hasattr(front, "points"):
+        prof = front.points(x0, x1)
+    else:
+        n = max(2, int((x1 - x0) // 400) + 1)
+        prof = [(x, front(x)) for x in (x0 + (x1 - x0) * k / n for k in range(n + 1))]
+    band = Polygon([(x0, Y7 - 1)] + [(x, Y7 + d) for x, d in prof] + [(x1, Y7 - 1)])
     parts = [band]
     if any(x < gx["C"] - 300 for x, _ in S0.exterior.coords):
         # the B-C end (the pool end): from the back as built out to b_edge, and to bc_front over the pool
@@ -328,8 +370,31 @@ def wave_front(site, lv):
     return lambda x: WAVE["mid"] + amp * math.sin(2 * math.pi * (x - x_ref) / WAVE["length"] + ph)
 
 
+def crystal_front(site, lv):
+    """The crystal's folds: a point in the middle of every bay on one floor, over the columns on the next."""
+    k = lv.idx - site.idx["3"]
+    lo, hi = CRYSTAL["lo"], CRYSTAL["hi"]
+    pts = []
+    for a, c, xa, xc in site.front_bays:
+        xm = (xa + xc) / 2
+        for x, d in ([(xa, lo), (xm, hi), (xc, lo)] if k % 2 == 0 else [(xa, hi), (xm, lo), (xc, hi)]):
+            if not (pts and abs(pts[-1][0] - x) < 1 and abs(pts[-1][1] - d) < 1):
+                pts.append((x, d))
+    return Profile(pts)
+
+
+def forest_front(site, lv):
+    """The forest's checkerboard: each bay deep or shallow, swapping floor by floor."""
+    k = lv.idx - site.idx["3"]
+    pts = []
+    for i, (a, c, xa, xc) in enumerate(site.front_bays):
+        d = FOREST["deep"] if (i + k) % 2 == 0 else FOREST["shallow"]
+        pts += [(xa, d), (xc, d)]
+    return Profile(pts)
+
+
 def option_outlines(site, key):
-    """{level key: slab outline} for an option: as built for option 1; options 2 and 3 change what isn't poured."""
+    """{level key: slab outline} for an option: as built for option 1; the others change what isn't poured."""
     out = {}
     for lv in site.levels:
         if lv.outline is None:
@@ -342,7 +407,8 @@ def option_outlines(site, key):
             out[lv.key] = design_outline(site, lv, lambda x: FRONT_O2, None if is_roof else site.gx["C"] - 1000.0,
                                          b_edge=-750.0, bc_front=site.gy["5"] + 1000.0)
         else:
-            out[lv.key] = design_outline(site, lv, wave_front(site, lv), None if is_roof else site.gx["C"] - 800.0,
+            front = {"o3": wave_front, "o4": crystal_front, "o5": forest_front}[key](site, lv)
+            out[lv.key] = design_outline(site, lv, front, None if is_roof else site.gx["C"] - 800.0,
                                          b_edge=-750.0, bc_front=site.gy["5"] + 1000.0)
     return out
 
@@ -418,7 +484,7 @@ def envelopes(site, key, S, asbuilt_E):
             if key == "o2":
                 want = bay in ("C-D", "G-H", "L-M") or (top and bay not in site.core_bays)
             else:
-                want = True
+                want = key == "o3"  # 4 and 5: the rooms run out to the slab above (faceted glass; under the trays)
             if not want:
                 continue
             # the balcony's depth if the glass steps back to GLASS_GAP past grid 7: the cover's front, bay average
@@ -750,6 +816,114 @@ class Wave:
                 sk.o.wall(L, "green2", q0, q1, z0 + 400, z1 - 700, 60)
 
 
+class Crystal:
+    """Option 4: white, faceted glass in champagne frames along the folds, gold edges; the back and ends with narrow
+    windows stepping along a module a floor."""
+    key, base = "o4", "facade"
+
+    def __init__(self, site):
+        self.site = site
+
+    def slant(self, sk, L, e, z0, z1):
+        """A facet of the fold facing the street: glass from floor to ceiling."""
+        (xa, ya), (xb, yb) = e["p"], e["q"]
+        nx, ny = e["n"]
+        n = math.hypot(xb - xa, yb - ya)
+        if ny < 0.3 or n < 300:
+            return False
+        o = WALL_T / 2
+        sk.o.wall(L, "facade", (xa - nx * o, ya - ny * o), (xb - nx * o, yb - ny * o), z1 - 80, z1, WALL_T)
+        sk.o.window(L, (xa, ya), (xb, yb), (nx, ny), z0, z1 - 80, "fixed", max(1, round(n / 1100)), True, None, 40.0)
+        return True
+
+    def stretch(self, sk, L, e, lo, hi, opn, face, z0, z1, ext0, ext1):
+        n = hi - lo
+        if face == "front":
+            if n < 700:
+                return sk.solid(L, e, lo, hi, z0, z1, "facade", ext0, ext1)
+            sk.solid(L, e, lo, lo + 150, z0, z1, "facade", ext0, 0)
+            sk.solid(L, e, hi - 150, hi, z0, z1, "facade", 0, ext1)
+            sk.opening(L, e, lo + 150, hi - 150, z0, z1, 0.0, z1 - z0 - 80.0, "facade", "slider" if opn else "fixed",
+                       max(1, round((n - 300) / 1100)))
+        elif face == "return":
+            sk.solid(L, e, lo, hi, z0, z1, "facade", ext0, ext1)
+        else:
+            # narrow windows that step along a module on each floor: the facets' diagonals carried round
+            mods = modules(lo, hi, 400, 2400.0)
+            if not mods:
+                return sk.solid(L, e, lo, hi, z0, z1, "facade", ext0, ext1)
+            sk.solid(L, e, lo, lo + 400, z0, z1, "facade", ext0, 0)
+            sk.solid(L, e, hi - 400, hi, z0, z1, "facade", 0, ext1)
+            step = self.site.idx.get(L, 0)
+            for j, (a, b) in enumerate(mods):
+                w = min(900.0, b - a - 600)
+                if w < 400:
+                    sk.solid(L, e, a, b, z0, z1, "facade")
+                    continue
+                m = a + 300 + w / 2 + (b - a - 600 - w) * (((j + step) % 3) / 2.0)
+                sk.solid(L, e, a, m - w / 2, z0, z1, "facade")
+                sk.solid(L, e, m + w / 2, b, z0, z1, "facade")
+                sk.opening(L, e, m - w / 2, m + w / 2, z0, z1, 600.0, 2500.0, "facade", "sliding", 1, inner=False, fr=(60.0, 120.0))
+
+
+class Forest:
+    """Option 5: glass from floor to ceiling between dark stone piers under the trays; timber on the ends."""
+    key, base = "o5", "facade"
+
+    def __init__(self, site):
+        self.site = site
+
+    def stretch(self, sk, L, e, lo, hi, opn, face, z0, z1, ext0, ext1):
+        n = hi - lo
+        if face == "front":
+            piers = [x for x in self.site.col_x if lo + 250 < x < hi - 250] if e["dir"] == "h" else []
+            cuts = [lo] + [q for x in piers for q in (x - 250, x + 250)] + [hi]
+            sk.solid(L, e, lo, lo + 250, z0, z1, "clad2", ext0, 0)
+            sk.solid(L, e, hi - 250, hi, z0, z1, "clad2", 0, ext1)
+            for x in piers:
+                sk.solid(L, e, x - 250, x + 250, z0, z1, "clad2")
+            for k in range(0, len(cuts) - 1, 2):
+                a, b = cuts[k] + (250 if k == 0 else 0), cuts[k + 1] - (250 if k + 1 == len(cuts) - 1 else 0)
+                if b - a < 600:
+                    sk.solid(L, e, a, b, z0, z1, "clad2")
+                    continue
+                sk.opening(L, e, a, b, z0, z1, 0.0, z1 - z0 - 60.0, "clad2", "slider" if opn else "fixed",
+                           max(2, round((b - a) / 1400)))
+        elif face == "return":
+            sk.solid(L, e, lo, hi, z0, z1, "clad2", ext0, ext1)
+        elif face == "back":
+            mods = modules(lo, hi, 350, 3000.0)
+            if not mods:
+                return sk.solid(L, e, lo, hi, z0, z1, "facade", ext0, ext1)
+            sk.solid(L, e, lo, lo + 350, z0, z1, "facade", ext0, 0)
+            sk.solid(L, e, hi - 350, hi, z0, z1, "facade", 0, ext1)
+            for a, b in mods:
+                m = (a + b) / 2
+                w = min(1500.0, b - a - 700)
+                if w < 600:
+                    sk.solid(L, e, a, b, z0, z1, "facade")
+                    continue
+                sk.solid(L, e, a, m - w / 2, z0, z1, "facade")
+                sk.solid(L, e, m + w / 2, b, z0, z1, "facade")
+                sk.opening(L, e, m - w / 2, m + w / 2, z0, z1, 900.0, 2400.0, "facade", "sliding", 2)
+        else:
+            # the ends: timber, tall windows
+            mods = modules(lo, hi, 400, 3000.0)
+            if not mods:
+                return sk.solid(L, e, lo, hi, z0, z1, "timber", ext0, ext1)
+            sk.solid(L, e, lo, lo + 400, z0, z1, "timber", ext0, 0)
+            sk.solid(L, e, hi - 400, hi, z0, z1, "timber", 0, ext1)
+            for a, b in mods:
+                m = (a + b) / 2
+                w = min(1100.0, b - a - 800)
+                if w < 500:
+                    sk.solid(L, e, a, b, z0, z1, "timber")
+                    continue
+                sk.solid(L, e, a, m - w / 2, z0, z1, "timber")
+                sk.solid(L, e, m + w / 2, b, z0, z1, "timber")
+                sk.opening(L, e, m - w / 2, m + w / 2, z0, z1, 450.0, z1 - z0 - 300.0, "timber", "sliding", 1)
+
+
 # --------------------------------------------------------------------------------------------------- edges
 def ring_segments(S):
     """Each straight piece of a slab's outline with the unit normal pointing out of the slab."""
@@ -828,7 +1002,7 @@ def build_option(site, key, asbuilt_E, beams_by_level):
     S = option_outlines(site, key)
     Env = envelopes(site, key, S, asbuilt_E)
     o = Out()
-    style = {"o1": WarmModern(), "o2": DeepSlab(site), "o3": Wave(site)}[key]
+    style = {"o1": WarmModern(), "o2": DeepSlab(site), "o3": Wave(site), "o4": Crystal(site), "o5": Forest(site)}[key]
     sk = Skin(site, o, style)
     roof = site.levels[-1]
     figures = dict(floors=[])
@@ -845,10 +1019,13 @@ def build_option(site, key, asbuilt_E, beams_by_level):
         for (a, b, n, L) in open_edges(Sl, E):
             nin = (-n[0], -n[1])
             covered = Su is not None and Su.buffer(-150).contains(Point((a[0] + b[0]) / 2 - n[0] * 200, (a[1] + b[1]) / 2 - n[1] * 200))
-            if key == "o3":
-                # the wave: a white planter on the edge, plants spilling over, the glass guard behind it
-                o.planter(lv.key, a, b, nin, z0, 420.0, 480.0, 0.0, "planter", bloom=0.3, tall=700.0)
+            if key in ("o3", "o5"):
+                # a planter on the edge, plants spilling over, the glass guard behind it
+                o.planter(lv.key, a, b, nin, z0, 420.0, 480.0, 0.0, "planter", bloom=0.3 if key == "o3" else 0.12,
+                          tall=700.0 if key == "o3" else 950.0)
                 glass_guard(o, lv.key, a, b, n, z0, inset=480.0)
+            elif key == "o4":
+                glass_guard(o, lv.key, a, b, n, z0, inset=40.0)
             else:
                 glass_guard(o, lv.key, a, b, n, z0)
                 if not covered and L > 900:
@@ -856,17 +1033,35 @@ def build_option(site, key, asbuilt_E, beams_by_level):
         # downlights in the soffits over balconies; timber soffits in options 1 and 2
         if Su is not None:
             zs = nxt.z - site.tslab(nxt) - 10
-            if key == "o3":
-                under = Su.intersection(Sl).difference(E.buffer(WALL_T + 150, join_style=MITRE))
+            if key in ("o3", "o4", "o5"):
+                # the forest's trays hang out over the glass of the floor below: lights under them too
+                under = (Su if key == "o5" else Su.intersection(Sl)).difference(E.buffer(WALL_T + 150, join_style=MITRE))
                 for x, y in edge_lights(Su, under, 450.0, 1600.0):
                     o.light(lv.key, x, y, zs - 20)
             else:
                 for x, y, _ in F.downlights(Su, E, zs, inset=380.0):
                     if Sl.contains(Point(x, y)):
                         o.light(lv.key, x, y, zs - 20)
-            if key in ("o1", "o2"):
-                over = tidy(Su.intersection(Sl).difference(E.buffer(WALL_T / 2, join_style=MITRE)), 60, 0.4e6)
-                soffits(o, lv.key, over, zs + 10 - 0.0, "timber")
+            if key in ("o1", "o2", "o5"):
+                over = (Su if key == "o5" else Su.intersection(Sl)).difference(E.buffer(WALL_T / 2, join_style=MITRE))
+                soffits(o, lv.key, tidy(over, 60, 0.4e6), zs + 10 - 0.0, "timber")
+        if key == "o5":
+            # a tree in a big planter on every terrace open to the sky (two storeys of air over it)
+            terr = Sl.difference(E.buffer(WALL_T + 100, join_style=MITRE))
+            if Su is not None:
+                terr = terr.difference(Su.buffer(300, join_style=MITRE))
+            for p in polys(terr):
+                x0, y0, x1, y1 = p.bounds
+                if p.area < 3e6 or y1 - y0 < 1800:
+                    continue
+                inner = p.buffer(-550)
+                m = max(1, round((x1 - x0) / 3200))
+                for j in range(m):
+                    x, y = x0 + (x1 - x0) * (j + 0.5) / m, (y0 + y1) / 2 + 100
+                    if inner.is_empty or not inner.contains(Point(x, y)):
+                        continue
+                    o.post(lv.key, "planter", x, y, z0, z0 + 800, 1300)
+                    o.tree(lv.key, x, y, z0 + 800, 4600 + 900 * hsh(x, z0))
         figures["floors"].append(dict(level=lv.key, slab=r(Sl.area / 1e6, 1), rooms=r(E.area / 1e6, 1),
                                       outdoor=r(Sl.difference(E).area / 1e6, 1),
                                       covered=r(Sl.difference(E).intersection(Su).area / 1e6, 1) if Su is not None else 0.0))
@@ -879,6 +1074,10 @@ def build_option(site, key, asbuilt_E, beams_by_level):
             bands(o, lv.key, S[lv.key], lv.z, t, 260.0, 45.0, "fascia", 90.0)
         elif key == "o2":
             bands(o, lv.key, S[lv.key], lv.z, t, 60.0, 30.0, "fascia", 60.0)
+        elif key == "o4":
+            bands(o, lv.key, S[lv.key], lv.z, t, 40.0, 25.0, "metal", 50.0)
+        elif key == "o5":
+            bands(o, lv.key, S[lv.key], lv.z, t, 320.0, 40.0, "fascia", 120.0)
         else:
             bands(o, lv.key, S[lv.key], lv.z, t, 120.0, 30.0, "fascia", 70.0)
     roof_and_terraces(site, key, o, S, Env)
@@ -924,7 +1123,10 @@ def roof_and_terraces(site, key, o, S, Env):
                     c = q.representative_point()
                     o.tree(seven.key, c.x, c.y, seven.z + 600, 4200)
                     o.post(seven.key, "planter", c.x, c.y, seven.z, seven.z + 600, 1400)
-            else:
+            elif key == "o4":
+                for rx in rects(p):
+                    o.hbox(seven.key, "deck", rx[0] + 60, rx[1] + 60, rx[2] - 60, rx[3] - 60, seven.z, seven.z + 40)
+            elif key == "o3":
                 for q in polys(inner)[:1]:
                     c = q.representative_point()
                     o.palm(seven.key, c.x, c.y, seven.z, 4800)
@@ -940,6 +1142,12 @@ def roof_and_terraces(site, key, o, S, Env):
         elif key == "o2":
             o.wall(roof.key, "facade", (a[0] - n[0] * 75, a[1] - n[1] * 75), (b[0] - n[0] * 75, b[1] - n[1] * 75), zr, zr + 250, 150)
             glass_guard(o, roof.key, a, b, n, zr + 250, 100.0, 1000.0)
+        elif key == "o4":
+            o.wall(roof.key, "facade", (a[0] - n[0] * 75, a[1] - n[1] * 75), (b[0] - n[0] * 75, b[1] - n[1] * 75), zr, zr + 150, 150)
+            glass_guard(o, roof.key, a, b, n, zr + 150, 100.0, 1000.0)
+        elif key == "o5":
+            o.planter(roof.key, a, b, nin, zr, 420.0, 480.0, 0.0, "planter", bloom=0.12, tall=950.0)
+            glass_guard(o, roof.key, a, b, n, zr, 480.0)
         else:
             front = n[1] > 0.3
             if front:
@@ -972,6 +1180,48 @@ def roof_and_terraces(site, key, o, S, Env):
         for x in (gx["C"] + 1500, gx["G"], gx["L"] + 1500):
             o.post(roof.key, "planter", x, Y7 - 4000, zr, zr + 600, 1400)
             o.tree(roof.key, x, Y7 - 4000, zr + 600, 3800)
+    elif key == "o4":
+        # a glass lounge behind a shallow reflecting pool, a deck, palms
+        x0, x1 = gx["F"] + 500, gx["H"] - 500
+        y0, y1 = gy["4"] + 300, gy["5"] + 1500
+        zt = zr + 3000
+        o.hbox(roof.key, "deck", gx["D"] + 400, gy["4"] - 600, gx["K"] - 400, Y7 + 300, zr, zr + 60)
+        for a, b, nn in (((x0, y1), (x1, y1), (0, 1)), ((x1, y0), (x0, y0), (0, -1)), ((x0, y0), (x0, y1), (-1, 0)),
+                         ((x1, y1), (x1, y0), (1, 0))):
+            o.window(roof.key, a, b, nn, zr + 60, zt, "fixed", max(1, round(math.hypot(b[0] - a[0], b[1] - a[1]) / 1500)),
+                     True, None, 40.0)
+        for xx, yy in ((x0, y0), (x1, y0), (x0, y1), (x1, y1)):
+            o.post(roof.key, "metal", xx, yy, zr + 60, zt, 120)
+        ov = 900.0
+        o.hbox(roof.key, "facade", x0 - ov, y0 - ov, x1 + ov, y1 + ov, zt, zt + 220)
+        for a, b in (((x0 - ov, y1 + ov), (x1 + ov, y1 + ov)), ((x0 - ov, y0 - ov), (x1 + ov, y0 - ov)),
+                     ((x0 - ov, y0 - ov), (x0 - ov, y1 + ov)), ((x1 + ov, y0 - ov), (x1 + ov, y1 + ov))):
+            o.wall(roof.key, "metal", a, b, zt - 10, zt + 230, 40)
+        for k in range(6):
+            o.light(roof.key, x0 + (x1 - x0) * (k + 0.5) / 6, y1 + ov / 2, zt - 20)
+            o.light(roof.key, x0 + (x1 - x0) * (k + 0.5) / 6, (y0 + y1) / 2, zt - 20)
+        # the reflecting pool in front, 200 mm of water
+        py0, py1 = gy["6"], Y7 + 300
+        for a, b in (((x0, py0), (x1, py0)), ((x0, py1), (x1, py1)), ((x0, py0), (x0, py1)), ((x1, py0), (x1, py1))):
+            o.wall(roof.key, "pool", a, b, zr + 60, zr + 360, 200)
+        o.hbox(roof.key, "water", x0 + 100, py0 + 100, x1 - 100, py1 - 100, zr + 200, zr + 300)
+        for k in range(4):
+            xx = gx["D"] + 1000 + k * 1100
+            o.hbox(roof.key, "facade", xx - 350, Y7 - 2600, xx + 350, Y7 - 800, zr + 60, zr + 380)
+        for x, y, h in ((gx["C"] + 1800, Y7 - 1500, 5200), (gx["L"] + 2000, Y7 - 1500, 4800), (gx["K"] + 1500, gy["3"] + 1500, 5000),
+                        (gx["D"] + 800, gy["3"] + 1500, 4600)):
+            if R.contains(Point(x, y)):
+                o.post(roof.key, "planter", x, y, zr, zr + 500, 1300)
+                o.palm(roof.key, x, y, zr + 300, h)
+    elif key == "o5":
+        # an orchard: rows of trees in planters, a timber walk down the middle, a pergola over it in the middle
+        o.hbox(roof.key, "deck", gx["C"] + 600, gy["5"] - 900, gx["M"] - 600, gy["5"] + 900, zr, zr + 60)
+        o.pergola(roof.key, gx["F"] + 300, gy["5"] - 800, gx["H"] - 300, gy["5"] + 800, zr + 60, 2800.0, "timber")
+        for x in range(int(gx["C"] + 1800), int(gx["M"] - 1200), 3400):
+            for y in (gy["3"] + 1300, gy["6"] + 800):
+                if R.buffer(-1000).contains(Point(x, y)):
+                    o.post(roof.key, "planter", x, y, zr, zr + 700, 1500)
+                    o.tree(roof.key, x, y, zr + 700, 3800 + 900 * hsh(x, y))
     else:
         # a sky pool facing the sunset, a timber deck round it, palms and a garden
         x0, x1 = gx["F"] + 600, gx["H"] - 600
@@ -1001,7 +1251,7 @@ def ground(site, key, o):
     """The street: the ground floor's front columns dressed (stone, dark stone, white) and planting at the ends."""
     g, one = site.levels[0], site.levels[1]
     z0, z1 = g.z, one.z - 600
-    kind = {"o1": "clad", "o2": "clad2", "o3": "facade"}[key]
+    kind = {"o1": "clad", "o2": "clad2", "o3": "facade", "o4": "clad", "o5": "clad2"}[key]
     for c in g.floor["columns"]:
         if not c.get("box"):
             continue
@@ -1015,10 +1265,10 @@ def ground(site, key, o):
     bx0, by0, bx1, by1 = S1.bounds
     spots = [(bx0 - 2500, site.Y7 + 2600), (bx0 - 2500, site.Y7 - 2400), (bx1 + 2400, site.Y7 + 2400), (bx1 + 2400, site.Y7 - 2600)]
     for i, (x, y) in enumerate(spots):
-        if key == "o1":
+        if key in ("o1", "o4"):
             o.post(g.key, "planter", x, y, z0, z0 + 500, 1500)
-            o.palm(g.key, x, y, z0 + 300, 6500 + 700 * (i % 2))
-        elif key == "o2":
+            o.palm(g.key, x, y, z0 + 300, (6500 if key == "o1" else 7500) + 700 * (i % 2))
+        elif key in ("o2", "o5"):
             o.post(g.key, "planter", x, y, z0, z0 + 450, 1700)
             o.tree(g.key, x, y, z0 + 450, 6000, big=True)
         else:
@@ -1029,7 +1279,7 @@ def ground(site, key, o):
                 o.palm(g.key, x, y, z0 + 300, 7000)
 
 
-# --------------------------------------------------------------------------------------------------- all three
+# --------------------------------------------------------------------------------------------------- all five
 PALETTES = {
     "o1": dict(facade="#f1ece3", fascia="#f8f5ef", surround="#f3ede3", clad="#d9c7a7", clad2="#8a6a4c", timber="#7b4f2e",
                frame="#3a2e25", metal="#3a2e25", planter="#d9ccb6", deck="#a8774c", green="#4f7a35", green2="#6c9944",
@@ -1040,6 +1290,12 @@ PALETTES = {
     "o3": dict(facade="#f7f6f2", fascia="#ffffff", surround="#ffffff", clad="#e9e6df", clad2="#7c8a83", timber="#9c6a43",
                frame="#2c3134", metal="#2c3134", planter="#f1efe9", deck="#a8774c", green="#3d7a2e", green2="#5e9c3a",
                bloom="#cc5b95", trunk="#6e5640", pool="#ffffff", water="#2fb4d6", pv="#243447"),
+    "o4": dict(facade="#f6f6f4", fascia="#ffffff", surround="#ffffff", clad="#e4e1da", clad2="#5d6166", timber="#9c6a43",
+               frame="#b39468", metal="#c4a676", planter="#efeeea", deck="#b08a63", green="#3f7a33", green2="#5e9a3e",
+               bloom="#c25a86", trunk="#6e5640", pool="#f3f1ec", water="#49c0dc", pv="#243447"),
+    "o5": dict(facade="#ece7de", fascia="#d8d1c4", surround="#e9e4da", clad="#cfc6b8", clad2="#4a4540", timber="#8a5a36",
+               frame="#25231f", metal="#25231f", planter="#a59c90", deck="#9b7550", green="#2f6b2a", green2="#4f8f34",
+               bloom="#e0833c", trunk="#5e4632", pool="#f3f1ec", water="#3fb0cc", pv="#243447"),
 }
 
 ABOUT = {
@@ -1094,6 +1350,42 @@ ABOUT = {
                   "would have to be designed for it, with a lift and stair up to it.",
                   "The planters on the edges are heavy when wet: their weight goes into the cantilever design."],
     ),
+    "o4": dict(
+        short="The slabs not yet poured fold into sharp points, swapping floor by floor, like a cut crystal.",
+        points=[
+            "Each slab not poured yet zigzags along the front: on one floor the points stand in the middle of the "
+            "bays, on the next over the columns, so the whole front reads like a cut crystal.",
+            "Where two floors' folds overlap, the rooms run out to faceted glass from floor to ceiling in slim "
+            "champagne frames. The points that reach past the floor above are small pointed balconies with glass "
+            "guards.",
+            "Gold-coloured edges on every slab catch the low sun; everything else is white.",
+            "The back and the ends carry the pattern round: narrow windows that step along on every floor.",
+            "On the roof: a glass lounge behind a shallow reflecting pool, a timber deck and palms.",
+        ],
+        kept="Everything poured: the slabs up to the 2nd floor, and the 3rd floor slab from G to N.",
+        engineer=["The points reach 2.6 m past grid 7. The ones over the columns can sit on cantilever beams along the "
+                  "grid lines; the ones in the middle of a bay hang 2.6 m out with no beam under them, so those floors "
+                  "need post-tensioning, a folded edge beam or a deeper slab, designed by the engineer.",
+                  "Faceted glass means more glass, more joints and more cost per square metre than a straight wall.",
+                  "The reflecting pool is shallow (about 2 kN/m\u00B2 of water), but the roof still has to be checked for it."],
+    ),
+    "o5": dict(
+        short="Slabs jut out 3 m in a checkerboard, so every balcony is two storeys high with a real tree in it.",
+        points=[
+            "In each bay, the slab not poured yet either juts out 3 m past grid 7 or stops 0.6 m out, swapping floor by "
+            "floor like a checkerboard.",
+            "The glass runs straight, 0.6 m past grid 7, on every floor. In front of it, each deep slab is a terrace "
+            "2.4 m deep with nothing over it but sky, two storeys up: room for a tree in a big planter.",
+            "The deep slabs shade the glass of the floor below, which keeps the afternoon sun off the west front.",
+            "Dark stone piers, timber under the slabs and on the ends, and shrubs along every edge.",
+            "On the roof: an orchard of trees in planters, with a timber walk and a pergola down the middle.",
+        ],
+        kept="Everything poured: the slabs up to the 2nd floor, and the 3rd floor slab from G to N.",
+        engineer=["The deep slabs cantilever 3 m past grid 7, more than anything on the drawings: cantilever beams on "
+                  "the column lines with an edge beam along the front, or post-tensioning, designed by the engineer.",
+                  "Each tree planter weighs about 2.5 t with wet soil. The planters, and the wind on the trees, go into "
+                  "the slab and beam design; the trees need watering and a gardener."],
+    ),
 }
 
 
@@ -1137,14 +1429,14 @@ def designs(b, viewer_data):
                                  covered=r(Sl.difference(E).intersection(Su).area / 1e6, 1) if Su is not None else 0.0,
                                  open_rooms=r(E.difference(Su).area / 1e6, 1) if Su is not None else 0.0))
     options = []
-    for key in ("o1", "o2", "o3"):
+    for key in KEYS:
         res = build_option(site, key, asbuilt_E, beams_by_level)
         o = res["out"]
         lo, hi = front_range(site, key, res["S"])
         fl = res["figures"]["floors"]
         figs = dict(rooms=r(sum(f["rooms"] for f in fl), 0), outdoor=r(sum(f["outdoor"] for f in fl), 0),
                     covered=r(sum(f["covered"] for f in fl), 0), front_min=r(lo or 0, 0), front_max=r(hi or 0, 0), floors=fl)
-        options.append(dict(key=key, name=NAMES[key], palette=PALETTES[key], about=ABOUT[key], figures=figs,
+        options.append(dict(key=key, name=NAMES[key], label=LABELS[key], palette=PALETTES[key], about=ABOUT[key], figures=figs,
                             slabs=res["slabs"], beams=res["beams"], walls=o.walls, windows=o.windows, lights=o.lights, palms=o.palms))
     lo, hi = front_range(site, "o1", S0)
     abf = ab["floors"]

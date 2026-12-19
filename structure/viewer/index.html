@@ -123,11 +123,8 @@ ul.plain { margin: 0; padding-left: 18px; display: flex; flex-direction: column;
 .clashbox[open] summary { margin-bottom: 4px; }
 .clashline { border-left: 3px solid var(--bad); padding: 2px 0 2px 8px; margin-top: 8px; font-size: 13px; }
 .hud .chip .linkbtn { margin-left: 6px; }
-.seg4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
-.seg4 .btn { border-radius: 0; padding: 7px 2px; margin-left: -1px; white-space: nowrap; }
-.seg4 .btn:first-child { border-radius: 6px 0 0 6px; margin-left: 0; }
-.seg4 .btn:last-child { border-radius: 0 6px 6px 0; }
-.seg4 .btn[aria-pressed="true"] { position: relative; z-index: 1; }
+.seg-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
+.seg-grid .btn { padding: 7px 4px; white-space: normal; line-height: 1.25; }
 .design-card h3 { margin: 0 0 4px; font-size: 14px; }
 .design-card ul { margin: 8px 0 0; padding-left: 18px; font-size: 13px; }
 .design-card li { margin: 4px 0; }
@@ -172,12 +169,7 @@ ul.plain { margin: 0; padding-left: 18px; display: flex; flex-direction: column;
     <section class="tab" id="tab-model">
       <div id="design-box" hidden>
         <h2>Design</h2>
-        <div class="seg4" role="group" aria-label="Design">
-          <button class="btn" data-design="asbuilt" aria-pressed="true">As built</button>
-          <button class="btn" data-design="o1" aria-pressed="false">Option 1</button>
-          <button class="btn" data-design="o2" aria-pressed="false">Option 2</button>
-          <button class="btn" data-design="o3" aria-pressed="false">Option 3</button>
-        </div>
+        <div class="seg-grid" id="design-btns" role="group" aria-label="Design"></div>
         <div class="detail design-card" id="design-card" style="margin-top:8px"></div>
       </div>
       <div>
@@ -2411,6 +2403,8 @@ ul.plain { margin: 0; padding-left: 18px; display: flex; flex-direction: column;
   }
   function designsReady(d) {
     DESIGNS = d;
+    $("design-btns").innerHTML = [["asbuilt", "As built"]].concat(d.options.map((o) => [o.key, o.label || o.name]))
+      .map(([k, t]) => `<button class="btn" data-design="${esc(k)}" aria-pressed="false">${esc(t)}</button>`).join("");
     const A = DATA.layers.architecture || {};
     ASBUILT0 = { walls: A.walls || [], windows: A.windows || [], lights: A.lights || [] };
     $("design-box").addEventListener("click", (ev) => {
