@@ -72,7 +72,15 @@ export interface TapeMeasures {
   gy?: number | null;
   /** Taped from this column's face to a slab edge (Niko, 22 Oct 2026: a figure is never changed by another). */
   edges?: EdgeFigure[] | null;
+  /**
+   * Moved on its own (Niko, 19 Dec 2026: "freely move columns ... not the whole gridline"), across the page (x), up and
+   * down it (y) or both: dragged on the plan or measured in its own panel. That way the gaps to its neighbours place
+   * it alone, and nothing about it moves a grid line.
+   */
+  free?: FreeAxes | null;
 }
+
+export type FreeAxes = "x" | "y" | "xy";
 
 /**
  * One taped distance from a column's face to a slab edge, kept exactly as typed. It is not

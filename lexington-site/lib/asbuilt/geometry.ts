@@ -301,6 +301,11 @@ export function faceToward(floor: Floor, el: TapeEl, edge: SlabEdge): Face | nul
 /** A taped figure counts as about 5 mm sure; the drawing's spacings only fill in where nothing was taped. */
 const FIGURE_WEIGHT = 1 / 5 ** 2;
 const DRAWING_WEIGHT = 1 / 300 ** 2;
+/**
+ * A column moved on its own leans this little towards where its grid lines put it: enough that two moved columns
+ * with only one gap between them still have one answer, too little to change a gap that places it.
+ */
+const FREE_PULL_WEIGHT = 1 / 3000 ** 2;
 /** Beyond this many mm out, a figure is trusted less, so one wrong figure shows up on its own. */
 const ROBUST_MM = 15;
 
@@ -325,6 +330,13 @@ interface Equation {
 
 const lineVar = (axis: Axis, id: string) => `${axis}:${id}`;
 const edgeVar = (key: string) => `e:${key}`;
+/** An item's centre across (x) or down (y) the page. */
+const centreVar = (axis: Axis, it: TapeItem) => `c:${axis}:${it.list}:${it.el._key}`;
+
+/** Moved on its own across (x) or down (y) the page (see TapeMeasures.free). */
+export function freeOn(el: TapeMeasures, axis: Axis): boolean {
+  return el.free === "xy" || el.free === axis;
+}
 
 /** Least squares over the unknown positions, with the fixed ones known. Returns every position. */
 function solveLeastSquares(eqs: Equation[], weights: number[], known: Map<string, number>): Map<string, number> {
@@ -367,6 +379,25 @@ function solveLeastSquares(eqs: Equation[], weights: number[], known: Map<string
 const residualOf = (eq: Equation, sol: Map<string, number>) =>
   eq.rhs - eq.coef.reduce((sum, [v, a]) => sum + a * (sol.get(v) ?? 0), 0);
 
+/** Solve; then trust figures that are well out a little less, and solve again (robust least squares). */
+function solveRobust(eqs: Equation[], known: Map<string, number>): Map<string, number> {
+  const weights = eqs.map(() => 1);
+  let sol = solveLeastSquares(eqs, weights, known);
+  for (let round = 0; round < 25; round += 1) {
+    eqs.forEach((eq, k) => {
+      if (!eq.fit) return;
+      const r = Math.abs(residualOf(eq, sol));
+      weights[k] = r <= ROBUST_MM ? 1 : ROBUST_MM / r;
+    });
+    const next = solveLeastSquares(eqs, weights, known);
+    let moved = 0;
+    for (const [v, p] of next) moved = Math.max(moved, Math.abs(p - (sol.get(v) ?? 0)));
+    sol = next;
+    if (moved < 0.01) break;
+  }
+  return sol;
+}
+
 /**
  * Where every grid line, column, wall, lift core and slab edge really is (Niko, 28 Oct 2026: "fix
  * one point on the furthermost bottom right hand column so all the measurements start from there
@@ -380,6 +411,9 @@ const residualOf = (eq: Equation, sol: Map<string, number>) =>
  * 4. Figures that don't agree are not smoothed into the columns: each figure is kept exactly as
  *    typed and shows how far it is from fitting the others (a figure well out is trusted less, so a
  *    single wrong figure stands out on its own). A figure never moves a run of columns.
+ * 5. A column moved on its own (Niko, 19 Dec 2026: "freely move columns ... not the whole gridline"; see
+ *    TapeMeasures.free) leaves the grid lines out of it: once they are placed without its figures, the gaps
+ *    to its neighbours place it alone, and its figures to the slab edges then place those edges.
  */
 export function resolveFloor(floor: Floor): Resolved {
   const cached = resolvedCache.get(floor);
@@ -387,6 +421,13 @@ export function resolveFloor(floor: Floor): Resolved {
   const lists: TapeList[] = ["columns", "cores"];
   const items: TapeItem[] = lists.flatMap((list) => (floor[list] as TapeEl[]).map((el) => ({ list, el })));
   const eqs: Equation[] = [];
+  const fixedEl = fixedColumnOf(floor);
+  // Moved on its own this way (the fixed column never is: everything is measured from it).
+  const isFree = (it: TapeItem, axis: Axis) =>
+    freeOn(it.el, axis) && !(it.list === "columns" && it.el._key === fixedEl?._key);
+  // The figures of a column moved on its own: its gaps place it alone, its figures to the slab edges place the edge.
+  const ownGaps: Equation[] = [];
+  const ownEdges: Equation[] = [];
 
   // Gaps taped between neighbours along each row (x) and down each line (y).
   for (const axis of ["x", "y"] as const) {
@@ -399,6 +440,20 @@ export function resolveFloor(floor: Floor): Resolved {
         if (!has(typed)) continue;
         const a = itemGeometry(prev.el);
         const b = itemGeometry(next.el);
+        if (isFree(prev, axis) || isFree(next, axis)) {
+          // (centre b - half b) - (centre a + half a) = the gap
+          const half = axis === "x" ? (a.w + b.w) / 2 : (a.h + b.h) / 2;
+          ownGaps.push({
+            coef: [
+              [centreVar(axis, next), 1],
+              [centreVar(axis, prev), -1],
+            ],
+            rhs: typed + half,
+            weight: FIGURE_WEIGHT,
+            fit: { kind: "gap", axis, typed, prev, next, lineId },
+          });
+          continue;
+        }
         const va = axis === "x" ? lineVar("x", prev.el.x) : lineVar("y", prev.el.y);
         const vb = axis === "x" ? lineVar("x", next.el.x) : lineVar("y", next.el.y);
         // (line b + offset b - half b) - (line a + offset a + half a) = the gap
@@ -428,6 +483,17 @@ export function resolveFloor(floor: Floor): Resolved {
       const half = (edge.axis === "y" ? g.h : g.w) / 2;
       // Edge past the face: edge - (line + o + half) = d. Before it: (line + o - half) - edge = d.
       const past = face === "b" || face === "r";
+      if (isFree(item, edge.axis)) {
+        // From a column moved on its own: edge - (centre + half) = d, or (centre - half) - edge = d.
+        const c = centreVar(edge.axis, item);
+        ownEdges.push({
+          coef: past ? [[edgeVar(edge._key), 1], [c, -1]] : [[c, 1], [edgeVar(edge._key), -1]],
+          rhs: figure.d + half,
+          weight: FIGURE_WEIGHT,
+          fit: { kind: "edge", axis: edge.axis, typed: figure.d, item, face, edge, figure },
+        });
+        continue;
+      }
       eqs.push({
         coef: past ? [[edgeVar(edge._key), 1], [v, -1]] : [[v, 1], [edgeVar(edge._key), -1]],
         rhs: past ? figure.d + o + half : figure.d - o + half,
@@ -496,7 +562,6 @@ export function resolveFloor(floor: Floor): Resolved {
   // The fixed column's two lines, so that it stays where the drawing has it. A floor without
   // columns keeps its last line each way where it is stored.
   const known = new Map<string, number>();
-  const fixedEl = fixedColumnOf(floor);
   const fixedBox = fixedEl ? boxFromFaces(floor, fixedEl, fixedEl.design, "design") : null;
   if (fixedEl && fixedBox) {
     const g = itemGeometry(fixedEl);
@@ -510,47 +575,81 @@ export function resolveFloor(floor: Floor): Resolved {
     }
   }
 
-  // Solve; then trust figures that are well out a little less, and solve again (robust least squares).
-  const weights = eqs.map(() => 1);
-  let sol = solveLeastSquares(eqs, weights, known);
-  for (let round = 0; round < 25; round += 1) {
-    eqs.forEach((eq, k) => {
-      if (!eq.fit) return;
-      const r = Math.abs(residualOf(eq, sol));
-      weights[k] = r <= ROBUST_MM ? 1 : ROBUST_MM / r;
-    });
-    const next = solveLeastSquares(eqs, weights, known);
-    let moved = 0;
-    for (const [v, p] of next) moved = Math.max(moved, Math.abs(p - (sol.get(v) ?? 0)));
-    sol = next;
-    if (moved < 0.01) break;
-  }
+  // 1. The grid lines and slab edges, from every figure but those of columns moved on their own.
+  const sol = solveRobust(eqs, known);
 
   // Every grid line (a line with nothing on it and no spacing stays where it is stored).
   const lines = new Map<string, number>();
   for (const g of floor.grid) lines.set(lineVar(g.axis, g.id), sol.get(lineVar(g.axis, g.id)) ?? storedPos(g));
 
+  // Every item's centre where its two grid lines put it.
+  const all = new Map(sol);
+  for (const g of floor.grid) all.set(lineVar(g.axis, g.id), lines.get(lineVar(g.axis, g.id))!);
+  for (const it of items) {
+    const g = itemGeometry(it.el);
+    const lx = lines.get(lineVar("x", it.el.x));
+    const ly = lines.get(lineVar("y", it.el.y));
+    if (lx !== undefined) all.set(centreVar("x", it), lx + g.ox);
+    if (ly !== undefined) all.set(centreVar("y", it), ly + g.oy);
+  }
+
+  // 2. Columns moved on their own, from the gaps to their neighbours, with every grid line now known. Where a moved
+  // column has no gap that way, it stays where its grid line puts it.
+  const placeable = (eq: Equation) => eq.coef.every(([v]) => all.has(v));
+  const gapsUsed = ownGaps.filter(placeable);
+  if (gapsUsed.length) {
+    const moved = new Set<string>();
+    for (const it of items)
+      for (const axis of ["x", "y"] as const) if (isFree(it, axis)) moved.add(centreVar(axis, it));
+    const unknown = new Set(gapsUsed.flatMap((eq) => eq.coef.map(([v]) => v)).filter((v) => moved.has(v)));
+    const pulls: Equation[] = [...unknown].map((v) => ({ coef: [[v, 1]], rhs: all.get(v)!, weight: FREE_PULL_WEIGHT }));
+    const solved = solveRobust([...gapsUsed, ...pulls], new Map([...all].filter(([v]) => !unknown.has(v))));
+    for (const v of unknown) all.set(v, solved.get(v) ?? all.get(v)!);
+  }
+
+  // 3. A slab edge measured from a column moved on its own follows that column (with the rest of the edge's figures).
+  const edgesUsed = ownEdges.filter(placeable);
+  if (edgesUsed.length) {
+    const open = new Set(edgesUsed.map((eq) => eq.coef.find(([v]) => v.startsWith("e:"))![0]));
+    // A piece of edge tied to one of them (an edge split in two) goes with it.
+    for (let grew = true; grew; ) {
+      grew = false;
+      for (const [a, b] of ties) {
+        const [ka, kb] = [edgeVar(a._key), edgeVar(b._key)];
+        if (open.has(ka) !== open.has(kb)) {
+          open.add(ka);
+          open.add(kb);
+          grew = true;
+        }
+      }
+    }
+    const around = eqs.filter((eq) => eq.coef.some(([v]) => open.has(v)));
+    const solved = solveRobust([...edgesUsed, ...around], new Map([...all].filter(([v]) => !open.has(v))));
+    for (const v of open) {
+      const p = solved.get(v);
+      if (p !== undefined) all.set(v, p);
+    }
+  }
+
   const boxes = new Map<string, Box>();
-  for (const { list, el } of items) {
-    const lx = lines.get(lineVar("x", el.x));
-    const ly = lines.get(lineVar("y", el.y));
-    if (lx === undefined || ly === undefined) continue;
-    const g = itemGeometry(el);
-    const cx = lx + g.ox;
-    const cy = ly + g.oy;
-    boxes.set(`${list}:${el._key}`, { x0: cx - g.w / 2, x1: cx + g.w / 2, y0: cy - g.h / 2, y1: cy + g.h / 2 });
+  for (const it of items) {
+    const cx = all.get(centreVar("x", it));
+    const cy = all.get(centreVar("y", it));
+    if (cx === undefined || cy === undefined) continue;
+    const g = itemGeometry(it.el);
+    boxes.set(`${it.list}:${it.el._key}`, { x0: cx - g.w / 2, x1: cx + g.w / 2, y0: cy - g.h / 2, y1: cy + g.h / 2 });
   }
 
   const edges = new Map<string, number>();
   for (const edge of edgeList) {
-    const p = sol.get(edgeVar(edge._key));
+    const p = all.get(edgeVar(edge._key));
     if (p !== undefined) edges.set(edge._key, p);
   }
 
   const fits: FigureFit[] = [];
-  eqs.forEach((eq) => {
+  [...eqs, ...ownGaps.filter(placeable), ...ownEdges.filter(placeable)].forEach((eq) => {
     if (!eq.fit) return;
-    const r = residualOf(eq, sol);
+    const r = residualOf(eq, all);
     fits.push({ ...eq.fit, fitted: round1(eq.fit.typed - r), off: round1(-r) || 0 });
   });
   const figures: FigureCheck[] = fits

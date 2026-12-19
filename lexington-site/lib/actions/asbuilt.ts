@@ -150,6 +150,9 @@ function cleanValue(p: ParsedPath, value: unknown, floor: Floor, current: unknow
     case "removed":
       if (typeof value !== "boolean") throw new Refused("That change doesn't look right.");
       return value || null;
+    case "free":
+      if (value !== "x" && value !== "y" && value !== "xy") throw new Refused("That change doesn't look right.");
+      return value;
     case "actual":
       return p.list === "slab.edges" ? num(value, 30000) : faces(value, p.list === "cores");
     case "at":
