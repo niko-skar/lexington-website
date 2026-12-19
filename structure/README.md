@@ -65,8 +65,14 @@ To use the site's tapes, download the full backup from the admin As-built page
   instead; rough layouts that trace the outside walls as partitions give way to the facade.
 - Glass balustrades, a white band at every slab edge, soffit downlights, the roof parapet, the ground-floor lift lobbies
   with their entrance doors, and set dressing (cars, palms on the roof terraces, parasols on the pool deck).
-- Two looks: *Like the renders* (white, frames matt black, glass lit warm, sky and shadows) and *Engineering* (see-through
-  skin over the structure coloured by the checks).
+- Three looks: *Like the renders* (white, frames matt black, glass lit warm, sky and shadows), *Engineering* (see-through
+  skin over the structure coloured by the checks) and *Solar*: panels on every outside wall and the roof, each wall
+  coloured by the sun it gets over a typical year in Accra (kWh per m2 a day), with the shade of the slabs and balconies
+  over it worked out, and a card with what the panels would make a day by face, by month and for each design option
+  (with see-through solar glass in the windows and balustrades if ticked). The sun is `SUN` in the page, written by
+  `python3 structure/tools/sun_table.py` (pvlib's clear sky for Accra scaled to typical monthly figures, about 5 kWh
+  per m2 a day on flat ground); the sky on each surface follows Hay and Davies. The front is taken as facing due west,
+  and side shading from the building's own wings and the neighbours is not counted.
 - **Balconies and jut-outs to try**: the viewer works the skin out itself (`viewer/skin.js`, facade.py's rules ported
   line for line and checked against it) from the as-built slab edges in the layer's `edit` block. Tap a slab edge,
   balcony or outside wall, or pick an edge from the list, and try it further out or in, or keep the wall on it; the

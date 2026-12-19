@@ -93,6 +93,9 @@ th.txt { text-align: left; }
 .seg .btn { border-radius: 0; padding: 7px 10px; }
 .seg .btn:first-child { border-radius: 6px 0 0 6px; }
 .seg .btn:last-child { border-radius: 0 6px 6px 0; border-left: 0; }
+.seg .btn + .btn { border-left: 0; }
+.seg.three { grid-template-columns: minmax(0, 1.35fr) minmax(0, 1.15fr) minmax(0, 0.75fr); }
+.seg.three .btn { padding: 7px 4px; white-space: normal; line-height: 1.25; }
 kbd { font: 500 11.5px var(--font-num); padding: 0 5px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; background: var(--panel); color: var(--ink); }
 @media (hover: none) and (pointer: coarse) { .keys-hint { display: none; } }
 .modes { display: flex; flex-direction: column; gap: 6px; }
@@ -133,6 +136,20 @@ ul.plain { margin: 0; padding-left: 18px; display: flex; flex-direction: column;
 .design-card .kv dd .note { display: block; font-size: 12px; }
 .swatches { display: flex; gap: 4px; margin-top: 8px; }
 .swatches i { width: 18px; height: 18px; border-radius: 4px; border: 1px solid var(--line); display: inline-block; }
+/* the Solar look: the total, the scale and the glass box */
+.solar-total { margin: 8px 0 10px; font-size: 13px; }
+.solar-total b { font-size: 26px; font-weight: 500; margin-right: 4px; }
+.solar-total .note { display: block; }
+#solar-box tr.sum td { font-weight: 600; border-bottom: 0; }
+#solar-box tr.on td { font-weight: 600; }
+.check { display: flex; gap: 8px; align-items: flex-start; margin-top: 12px; font-size: 13px; cursor: pointer; }
+.check input { margin: 2px 0 0; flex: none; }
+.solar-scale { width: 100%; }
+.solar-scale .ramp { height: 10px; border-radius: 3px; border: 1px solid var(--line); }
+.solar-scale .ticks { position: relative; height: 16px; margin-top: 2px; font: 11.5px var(--font-num); color: var(--muted); }
+.solar-scale .ticks span { position: absolute; top: 0; transform: translateX(-50%); }
+.solar-scale .ticks span:first-child { transform: none; }
+.solar-scale p { margin-top: 4px; }
 .hud .chip.idea { border-color: var(--warn); }
 @media (max-width: 860px) {
   .app { grid-template-columns: 1fr; grid-template-rows: 58vh auto; height: auto; }
@@ -174,10 +191,12 @@ ul.plain { margin: 0; padding-left: 18px; display: flex; flex-direction: column;
       </div>
       <div>
         <h2>Look</h2>
-        <div class="seg" role="group" aria-label="Look">
+        <div class="seg three" role="group" aria-label="Look">
           <button class="btn" id="look-render" aria-pressed="true">Like the renders</button>
           <button class="btn" id="look-eng" aria-pressed="false">Engineering</button>
+          <button class="btn" id="look-solar" aria-pressed="false">Solar</button>
         </div>
+        <div class="detail design-card" id="solar-box" style="margin-top:8px" hidden></div>
         <div class="row" style="margin-top:8px;flex-wrap:wrap;gap:6px">
           <span class="note">View:</span>
           <button class="btn" id="view-front">West front</button>
@@ -285,7 +304,10 @@ ul.plain { margin: 0; padding-left: 18px; display: flex; flex-direction: column;
   window.addEventListener("resize", resize);
 
   function themeColours() {
-    if (DATA) applyLook();
+    if (DATA) {
+      solarDirty = true;
+      applyLook();
+    }
     else scene.background = new THREE.Color(css("--canvas"));
   }
   try { window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", themeColours); } catch (e) {}
@@ -429,6 +451,7 @@ ul.plain { margin: 0; padding-left: 18px; display: flex; flex-direction: column;
   // in `only`, whose old meshes clearArchitecture() has taken away
   let glowTex = null;
   function buildArchitecture(lv, only) {
+    solarDirty = true;
     const A = DATA.layers.architecture || {};
     const zOf = {};
     DATA.levels.forEach((l) => (zOf[l.key] = l.z));
@@ -841,9 +864,9 @@ ul.plain { margin: 0; padding-left: 18px; display: flex; flex-direction: column;
         const h = o.data.unit ? homeStatus()[String(o.data.unit).toUpperCase()] : null;
         return !o.data.unit ? css("--none") : !h ? "#b9b3a8" : h.status === "available" ? css("--ok") : h.status === "reserved" ? css("--warn") : css("--bad");
       }
-      return state.look === "render" ? RENDER.room : ROOM[o.data.type] || ROOM.other;
+      return state.look !== "eng" ? RENDER.room : ROOM[o.data.type] || ROOM.other;
     }
-    if (state.look === "render" && (mode === "type" || mode === "homes") && RENDER[o.kind]) return RENDER[o.kind];
+    if (state.look !== "eng" && (mode === "type" || mode === "homes") && RENDER[o.kind]) return RENDER[o.kind];
     if (o.kind && o.kind.startsWith && o.kind.startsWith("plan-")) return o.data.glass ? PLANWALL.glazing : PLANWALL[o.kind.slice(5)] || PLANWALL.partition;
     if (ARCH[o.kind]) return T[o.kind];
     if (mode === "type") return T[o.kind];
@@ -878,7 +901,7 @@ ul.plain { margin: 0; padding-left: 18px; display: flex; flex-direction: column;
   function raftColour(t, R) {
     const T = isDark() ? TYPE_DARK : TYPE;
     const [, , , , p, pmin, pmax, , As] = t;
-    if (state.colour === "type") return T.foundation;
+    if (state.colour === "type") return state.look !== "eng" ? RENDER.foundation : T.foundation;
     if (state.colour === "axial") return heat(p / Math.max(1, R.summary.p_sls_max));
     const ug = t[11] === null || t[11] === undefined ? 0 : t[11], ua = t[10] === null || t[10] === undefined ? 0 : t[10];
     if (state.colour === "gravity") return scaleUtil(Math.max(p / R.qa, ug));
@@ -911,14 +934,15 @@ ul.plain { margin: 0; padding-left: 18px; display: flex; flex-direction: column;
     const sw = (c, t) => `<span><i class="sw" style="background:${c}"></i>${t}</span>`;
     const T = isDark() ? TYPE_DARK : TYPE;
     let h = "";
-    if (state.colour === "type" && state.look === "render") h = sw("#f3f1ec", "Walls and frames, white render") + sw("#4d6676", "Windows (architect's plans)") + sw("#d6e8ef", "Glass balustrades") + sw("#e5b324", "Lobby doors");
+    if (state.look === "solar") h = solarLegend();
+    else if (state.colour === "type" && state.look === "render") h = sw("#f3f1ec", "Walls and frames, white render") + sw("#4d6676", "Windows (architect's plans)") + sw("#d6e8ef", "Glass balustrades") + sw("#e5b324", "Lobby doors");
     else if (state.colour === "type") h = sw(T.column, "Columns") + sw(T.wall, "Shear walls") + sw(T.core, "Lift cores") + sw(T.beam, "Beams") + sw(T.slab, "Slabs") + sw(T.foundation, DATA.layers.structure.raft ? "Raft" : "Foundations (size needed)");
     else if (state.colour === "axial") h = sw(heat(0.1), "Light") + sw(heat(0.5), "") + sw(heat(1), `Heaviest, ${fmt(maxN)} kN`);
     else if (state.colour === "homes") h = sw(css("--ok"), "Available") + sw(css("--warn"), "Reserved") + sw(css("--bad"), "Sold") + sw(css("--none"), "Shared space");
     else h = sw(css("--ok"), "Passes") + sw(css("--warn"), "Close, or needs extra steel") + sw(css("--bad"), "Fails") + sw(css("--none"), "No bars known");
     L.innerHTML = h;
     const hud = $("hud");
-    const label = { type: state.look === "render" ? "Like the renders: windows from the architect's plans on the as-built slab edges" : "Element type", gravity: "Gravity + wind, EN 1992 checks with the R10 bars", seis: `Earthquake at ${DATA.summary.seismic.agR_g} g (Ghana code level), q = ${DATA.summary.seismic.q}`, seis2: `Earthquake at ${DATA.report.sens_ag} g (upper end of hazard studies)`, axial: "Axial load in service, G + Q", homes: "Homes by availability on the website (needs the floor layouts)" }[state.colour];
+    const label = state.look === "solar" ? "Solar: the sun on each outside wall and the roof over a typical year in Accra" : { type: state.look === "render" ? "Like the renders: windows from the architect's plans on the as-built slab edges" : "Element type", gravity: "Gravity + wind, EN 1992 checks with the R10 bars", seis: `Earthquake at ${DATA.summary.seismic.agR_g} g (Ghana code level), q = ${DATA.summary.seismic.q}`, seis2: `Earthquake at ${DATA.report.sens_ag} g (upper end of hazard studies)`, axial: "Axial load in service, G + Q", homes: "Homes by availability on the website (needs the floor layouts)" }[state.colour];
     const BG = DATA.layers.structure.below;
     hud.innerHTML = `<div class="chip look">${label}</div>` + (state.mode >= 0 ? `<div class="chip">Mode ${state.mode + 1}, T = ${DATA.modes[state.mode].T} s (exaggerated)</div>` : "") +
       (state.below && BG ? `<div class="chip">Below ground: raft top ${fmt(BG.raft_top, 2)} m (about 2 m down, on rock); basement floor ${fmt(BG.basement_floor, 2)} m, ${fmt(BG.ground - BG.ground_slab_t - BG.basement_floor, 1)} m high inside</div>` : "") +
@@ -959,9 +983,12 @@ ul.plain { margin: 0; padding-left: 18px; display: flex; flex-direction: column;
     controls.update();
   }
   function applyLook() {
-    const R = state.look === "render";
-    $("look-render").setAttribute("aria-pressed", R ? "true" : "false");
+    // R: the renders' materials (in greys for the Solar look); dusk: the renders' sky, light, glow and shadows
+    const R = state.look !== "eng", dusk = state.look === "render", S = state.look === "solar";
+    $("look-render").setAttribute("aria-pressed", dusk ? "true" : "false");
     $("look-eng").setAttribute("aria-pressed", R ? "false" : "true");
+    $("look-solar").setAttribute("aria-pressed", S ? "true" : "false");
+    if (!S && state.sel && state.sel.kind === "solar") select(null);
     const solid = (m, colour, opacity) => {
       m.color.set(colour);
       m.transparent = opacity < 1;
@@ -970,35 +997,35 @@ ul.plain { margin: 0; padding-left: 18px; display: flex; flex-direction: column;
       m.needsUpdate = true;
     };
     const dark = isDark();
-    const P = Object.assign({}, BASE_PALETTE, (activeDesign() || {}).palette || {});
+    const P = S ? SOLAR_BASE : Object.assign({}, BASE_PALETTE, (activeDesign() || {}).palette || {});
     solid(AMAT.facade, R ? P.facade : dark ? "#8a7d66" : "#d8cbb2", R ? 1 : 0.28);
     solid(AMAT.fascia, P.fascia, 1);
     solid(AMAT.surround, P.surround, 1);
     ["external", "party", "corridor", "partition"].forEach((k) => solid(AMAT["plan-" + k], R ? P.facade : PLANWALL[k], R ? 1 : 0.9));
     DESIGN_PARTS.forEach((k) => solid(AMAT[k], P[k], 1));
     AMAT.water.color.set(P.water);
-    AMAT.glass.vertexColors = R;
-    AMAT.glass.color.set(R ? "#ffffff" : "#8fc0d6");
-    AMAT.glass.opacity = R ? 0.93 : 0.4;
-    AMAT.glass.emissive.set(R ? "#ffb066" : "#000000");
-    AMAT.glass.emissiveIntensity = R ? 0.1 : 0;
+    AMAT.glass.vertexColors = dusk;
+    AMAT.glass.color.set(dusk ? "#ffffff" : S ? "#7d8b93" : "#8fc0d6");
+    AMAT.glass.opacity = dusk ? 0.93 : S ? 0.8 : 0.4;
+    AMAT.glass.emissive.set(dusk ? "#ffb066" : "#000000");
+    AMAT.glass.emissiveIntensity = dusk ? 0.1 : 0;
     AMAT.glass.needsUpdate = true;
     AMAT.bglass.color.set(R ? "#c4dae4" : "#8fc0d6");
     AMAT.bglass.opacity = R ? 0.42 : 0.35;
     AMAT.frame.color.set(R ? P.frame : dark ? "#9aa6ad" : "#4a555c");
     AMAT.metal.color.set(R ? P.metal : dark ? "#9aa6ad" : "#4a555c");
-    scene.background = R ? skyTex : new THREE.Color(css("--canvas"));
-    hemi.color.set(R ? "#eef2fa" : "#ffffff");
-    hemi.groundColor.set(R ? "#b4aa9c" : "#8899a0");
-    hemi.intensity = R ? 0.58 : 0.85;
-    sun.color.set(R ? "#fff6ea" : "#ffffff");
-    sun.intensity = R ? 0.9 : 0.55;
+    scene.background = dusk ? skyTex : new THREE.Color(css("--canvas"));
+    hemi.color.set(dusk ? "#eef2fa" : "#ffffff");
+    hemi.groundColor.set(dusk ? "#b4aa9c" : "#8899a0");
+    hemi.intensity = dusk ? 0.58 : 0.85;
+    sun.color.set(dusk ? "#fff6ea" : "#ffffff");
+    sun.intensity = dusk ? 0.9 : 0.55;
     if (view0) {
       const c = new THREE.Vector3((view0.xmin + view0.xmax) / 2, 10, (view0.zmin + view0.zmax) / 2);
       sun.target.position.copy(c);
-      sun.position.copy(c).add(R ? new THREE.Vector3(-55, 62, 85) : new THREE.Vector3(-30, 60, 40));
+      sun.position.copy(c).add(dusk ? new THREE.Vector3(-55, 62, 85) : new THREE.Vector3(-30, 60, 40));
     }
-    fill.intensity = R ? 0.38 : 0;
+    fill.intensity = dusk ? 0.38 : 0;
     objects.forEach((o) => {
       if (o.kind !== "slab" && o.kind !== "gslab") return;
       // in the engineering look the ground floor slab is nearly clear, so the raft's colours show through it
@@ -1008,17 +1035,18 @@ ul.plain { margin: 0; padding-left: 18px; display: flex; flex-direction: column;
       o.mesh.material.needsUpdate = true;
     });
     // shadows only for the renders' look; every material recompiles when they switch
-    if (renderer.shadowMap.enabled !== R) {
-      renderer.shadowMap.enabled = R;
-      sun.castShadow = R;
+    if (renderer.shadowMap.enabled !== dusk) {
+      renderer.shadowMap.enabled = dusk;
+      sun.castShadow = dusk;
       scene.traverse((o) => { if (o.material) [].concat(o.material).forEach((m) => (m.needsUpdate = true)); });
     }
     recolour();
     applyVisibility();
+    solarCard();
   }
   function setLook(look) {
     state.look = look;
-    if (look === "render" && state.colour !== "type" && state.colour !== "homes") {
+    if (look !== "eng" && state.colour !== "type" && (look === "solar" || state.colour !== "homes")) {
       state.colour = "type";
       $("colour").value = "type";
     }
@@ -1032,13 +1060,15 @@ ul.plain { margin: 0; padding-left: 18px; display: flex; flex-direction: column;
   function applyVisibility() {
     Object.keys(groups).forEach((k) => (groups[k].visible = !!state.layers[k] && (!state.below || k === "foundations" || k === "grid")));
     belowLabels.forEach((sp) => (sp.visible = !!state.below && !!state.layers.foundations));
-    const R = state.look === "render";
+    solarRefresh();
+    const R = state.look !== "eng", S = state.look === "solar";
     objects.forEach((o) => {
       let show = o.lvlIdx <= state.topLevel && !o.designHidden;
       if (o.type === "surround" || o.type === "fascia") show = show && R;
+      if (o.solar) show = show && S && (!o.glass || solarGlass);
       o.mesh.visible = show;
     });
-    glows.forEach((gl) => (gl.points.visible = gl.palms ? gl.lvlIdx <= state.topLevel && (gl.design || designKey === "asbuilt") : R && gl.lvlIdx < state.topLevel));
+    glows.forEach((gl) => (gl.points.visible = gl.palms ? gl.lvlIdx <= state.topLevel && (gl.design || designKey === "asbuilt") : state.look === "render" && gl.lvlIdx < state.topLevel));
     labelSprites.forEach((ls) => (ls.sprite.visible = ls.lvlIdx === state.topLevel));
     if (state.sel && state.sel.merged) hilite.visible = state.sel.lvlIdx <= state.topLevel && !!state.layers.architecture;
     markVisibility();
@@ -1183,6 +1213,7 @@ ul.plain { margin: 0; padding-left: 18px; display: flex; flex-direction: column;
     const o = objects.find((x) => x.kind === "slab" && x.data.level === key);
     const out = skinNow && skinNow.outlines[key];
     if (!o || !out) return;
+    solarDirty = true;
     const s = o.data;
     if (!s.outline0) s.outline0 = s.outline;
     s.outline = tries[key] ? out.map(([x, y]) => [x / 1000, y / 1000]) : s.outline0;
@@ -1849,6 +1880,10 @@ ul.plain { margin: 0; padding-left: 18px; display: flex; flex-direction: column;
     const D = $("detail");
     if (!o) { D.innerHTML = `<p class="note">Tap a column, wall, lift core, beam or foundation to see its loads and checks${EDIT ? ", or a slab edge, balcony or outside wall to try it further out or in" : ", or a window or wall to see where it comes from"}.</p>`; return; }
     const d = o.data;
+    if (o.kind === "solar") {
+      D.innerHTML = solarDetail(d);
+      return;
+    }
     if (o.merged && d && d.level && activeDesign() && !KEEP_LEVELS.has(d.level) && (o.kind === "window" || DESIGN_WHAT[o.kind])) {
       const what = o.kind === "window" ? (d.kind === "slider" ? "Glass doors" : "Window") : DESIGN_WHAT[o.kind];
       const len = Math.hypot(d.b[0] - d.a[0], d.b[1] - d.a[1]);
@@ -2241,6 +2276,330 @@ ul.plain { margin: 0; padding-left: 18px; display: flex; flex-direction: column;
     requestAnimationFrame(loop);
   }
 
+  // ---------------------------------------------------------------- solar
+  // The Solar look: panels on every outside wall and on the roof. Each wall, parapet and the roof is coloured by the
+  // sun it gets over a typical year in Accra, with the shade of the slabs and balconies over it worked out, and the
+  // card adds up what panels on them would make a day. SUN (tools/sun_table.py) is the sun every half hour it is up on
+  // the 15th of each month: [month, azimuth, altitude (degrees), straight from the sun, from the sky, on flat ground
+  // (W/m2)]. The sky on a surface follows Hay and Davies, as pvlib does. The front (grid 7) is taken as facing due west.
+  const SUN = [[1,111.9,6.2,3,23,24],[1,113.2,13.0,33,96,104],[1,114.8,19.8,112,163,201],[1,116.9,26.5,192,213,299],[1,119.7,33.1,257,252,392],[1,123.2,39.5,307,283,477],[1,128.0,45.5,344,307,553],[1,134.2,51.2,371,327,616],[1,142.5,56.2,390,341,666],[1,153.5,60.1,403,352,701],[1,167.1,62.7,410,357,722],[1,182.5,63.3,412,359,727],[1,197.5,62.0,408,356,717],[1,210.4,59.0,400,349,691],[1,220.4,54.7,385,337,651],[1,228.0,49.4,363,321,597],[1,233.8,43.7,333,300,530],[1,238.1,37.5,292,273,451],[1,241.4,31.0,238,240,363],[1,243.9,24.4,168,199,268],[1,245.9,17.7,85,143,169],[1,247.4,10.8,16,72,75],[1,248.5,4.0,1,8,8],[2,103.3,6.2,3,24,24],[2,104.4,13.4,40,101,110],[2,105.7,20.6,130,168,214],[2,107.4,27.8,219,218,319],[2,109.5,34.8,289,255,420],[2,112.4,41.8,341,284,512],[2,116.2,48.6,380,308,593],[2,121.5,55.2,409,327,662],[2,129.2,61.3,429,341,717],[2,140.7,66.6,442,351,757],[2,157.8,70.4,450,357,781],[2,180.2,71.9,452,359,789],[2,202.5,70.4,450,357,781],[2,219.6,66.5,442,351,757],[2,231.0,61.2,429,341,717],[2,238.7,55.1,408,326,661],[2,244.0,48.5,380,308,592],[2,247.8,41.7,341,284,511],[2,250.6,34.7,288,254,419],[2,252.8,27.7,218,217,318],[2,254.5,20.5,129,167,213],[2,255.8,13.3,39,100,109],[2,256.9,6.1,3,23,23],[3,92.1,1.5,0,0,0],[3,92.9,8.7,7,46,47],[3,93.7,16.1,60,125,142],[3,94.6,23.6,145,188,246],[3,95.7,31.0,220,236,350],[3,97.0,38.4,278,275,447],[3,98.7,45.8,321,306,536],[3,100.9,53.1,354,331,614],[3,104.0,60.4,377,351,679],[3,109.1,67.6,394,367,731],[3,118.7,74.4,404,377,767],[3,140.8,80.3,410,384,788],[3,190.4,82.3,412,385,793],[3,229.9,78.4,409,382,782],[3,245.8,72.0,401,374,756],[3,253.2,65.0,388,362,713],[3,257.4,57.8,369,344,657],[3,260.2,50.5,343,322,587],[3,262.1,43.1,307,295,505],[3,263.6,35.7,259,262,413],[3,264.9,28.3,195,220,312],[3,265.9,20.8,115,167,208],[3,266.8,13.4,33,97,105],[3,267.6,6.0,3,21,21],[4,80.5,4.6,1,11,11],[4,81.1,11.9,19,79,83],[4,81.5,19.3,87,150,179],[4,81.7,26.6,162,207,279],[4,81.8,34.0,224,251,377],[4,81.7,41.4,272,287,467],[4,81.3,48.8,307,317,549],[4,80.5,56.1,334,342,619],[4,79.0,63.5,353,361,677],[4,75.8,70.8,367,376,722],[4,68.3,77.9,375,386,753],[4,41.5,84.2,380,391,768],[4,320.9,84.4,380,391,768],[4,292.3,78.2,376,386,754],[4,284.5,71.1,367,376,724],[4,281.2,63.8,354,362,680],[4,279.6,56.5,335,343,622],[4,278.8,49.1,309,318,552],[4,278.4,41.7,273,289,471],[4,278.3,34.3,226,253,381],[4,278.4,26.9,165,209,284],[4,278.7,19.6,90,153,183],[4,279.1,12.2,21,82,86],[4,279.6,5.0,1,13,13],[5,71.5,6.2,3,21,21],[5,71.8,13.2,25,90,95],[5,71.9,20.3,88,156,186],[5,71.5,27.4,153,209,279],[5,70.8,34.4,206,252,369],[5,69.6,41.4,248,287,452],[5,67.6,48.4,280,317,526],[5,64.5,55.2,303,341,590],[5,59.5,61.8,320,360,642],[5,51.1,67.9,332,374,682],[5,36.5,73.2,340,384,709],[5,12.1,76.3,343,388,721],[5,342.3,75.9,343,388,720],[5,319.9,72.2,339,382,705],[5,306.9,66.8,330,372,675],[5,299.4,60.5,317,357,633],[5,294.9,53.8,299,337,578],[5,292.0,47.0,274,311,512],[5,290.2,40.0,241,281,436],[5,289.1,33.0,197,244,351],[5,288.5,25.9,141,199,261],[5,288.2,18.9,74,144,168],[5,288.3,11.8,17,75,78],[5,288.7,4.8,1,11,12],[6,67.0,5.5,1,14,14],[6,67.3,12.3,10,71,73],[6,67.2,19.2,39,136,149],[6,66.8,26.0,75,194,227],[6,65.8,32.9,107,244,302],[6,64.2,39.6,133,288,373],[6,61.8,46.3,153,325,436],[6,58.1,52.7,169,357,491],[6,52.6,58.9,180,382,536],[6,44.1,64.5,188,402,571],[6,31.0,69.1,194,415,595],[6,12.0,71.9,196,421,608],[6,349.7,72.0,196,421,608],[6,330.3,69.4,194,415,597],[6,316.8,64.9,189,403,574],[6,308.0,59.4,181,384,540],[6,302.3,53.3,170,359,495],[6,298.5,46.8,155,328,441],[6,296.0,40.2,135,291,378],[6,294.3,33.4,109,248,308],[6,293.3,26.6,78,198,233],[6,292.8,19.8,42,141,155],[6,292.7,12.9,12,76,79],[6,293.0,6.1,2,17,17],[7,68.8,4.2,1,7,7],[7,69.2,11.0,7,57,58],[7,69.2,18.0,28,122,130],[7,68.9,24.9,59,182,207],[7,68.2,31.9,88,235,282],[7,66.9,38.8,112,282,352],[7,64.9,45.6,131,322,416],[7,61.8,52.2,146,356,471],[7,57.0,58.7,157,384,517],[7,49.4,64.7,164,405,554],[7,37.1,69.8,170,420,579],[7,17.9,73.3,172,428,593],[7,353.0,74.1,173,430,596],[7,330.5,71.7,171,425,587],[7,315.3,67.1,167,413,567],[7,306.0,61.4,160,394,535],[7,300.1,55.2,151,369,493],[7,296.3,48.6,138,338,442],[7,293.8,41.8,121,300,381],[7,292.3,35.0,100,257,314],[7,291.3,28.0,73,207,241],[7,290.8,21.1,42,150,165],[7,290.7,14.1,14,86,89],[7,290.9,7.2,3,24,25],[7,291.5,0.6,0,0,0],[8,76.3,3.9,0,6,6],[8,76.8,11.1,6,57,58],[8,77.1,18.3,28,125,134],[8,77.2,25.6,59,187,213],[8,77.0,32.8,88,243,291],[8,76.5,40.1,111,292,363],[8,75.5,47.3,130,334,429],[8,73.8,54.5,144,370,487],[8,71.0,61.7,154,399,534],[8,65.8,68.6,162,421,571],[8,55.2,75.1,166,436,597],[8,30.6,80.4,169,445,611],[8,343.8,81.4,169,446,613],[8,310.8,77.2,168,440,603],[8,296.9,70.9,163,427,582],[8,290.4,64.1,157,407,548],[8,286.9,57.0,148,380,504],[8,284.8,49.8,135,347,450],[8,283.7,42.6,118,307,387],[8,283.0,35.3,97,260,316],[8,282.7,28.1,70,207,240],[8,282.7,20.8,39,147,161],[8,282.9,13.5,11,80,83],[8,283.3,6.3,2,18,18],[9,87.6,5.2,1,12,13],[9,88.3,12.6,13,77,79],[9,89.0,20.0,51,148,166],[9,89.7,27.5,96,210,255],[9,90.4,34.9,134,264,340],[9,91.2,42.4,164,309,420],[9,92.2,49.8,187,348,491],[9,93.5,57.3,204,380,552],[9,95.2,64.7,217,406,602],[9,98.2,72.1,225,425,639],[9,104.9,79.5,231,437,664],[9,135.9,86.1,233,443,676],[9,239.9,84.5,233,442,674],[9,257.6,77.4,230,435,659],[9,262.7,70.1,223,420,630],[9,265.2,62.6,213,399,589],[9,266.8,55.2,200,372,536],[9,267.9,47.7,181,338,472],[9,268.9,40.3,156,297,398],[9,269.7,32.8,124,249,317],[9,270.4,25.4,84,194,230],[9,271.1,17.9,39,129,141],[9,271.8,10.5,7,56,57],[9,272.5,3.2,0,3,3],[10,99.3,6.3,3,23,23],[10,100.3,13.6,32,98,105],[10,101.5,20.9,107,166,205],[10,102.9,28.2,181,220,305],[10,104.8,35.4,241,261,401],[10,107.2,42.6,286,295,489],[10,110.5,49.7,320,323,567],[10,115.1,56.5,344,346,633],[10,121.9,63.1,362,363,686],[10,132.9,69.1,374,376,725],[10,151.3,73.7,381,383,749],[10,178.6,75.7,383,386,757],[10,206.5,74.0,381,384,750],[10,225.6,69.5,375,376,727],[10,237.2,63.7,363,364,690],[10,244.3,57.1,346,347,638],[10,249.1,50.3,322,326,573],[10,252.4,43.2,289,298,496],[10,254.9,36.1,245,265,409],[10,256.8,28.8,187,224,314],[10,258.3,21.6,114,172,214],[10,259.4,14.3,38,105,114],[10,260.4,7.0,4,28,29],[10,261.2,0.0,0,0,0],[11,109.3,5.4,2,17,18],[11,110.4,12.3,36,91,99],[11,111.9,19.2,136,157,202],[11,113.9,26.1,238,203,307],[11,116.4,32.9,319,235,408],[11,119.7,39.4,380,260,501],[11,124.1,45.8,425,279,583],[11,129.9,51.7,457,294,653],[11,137.9,57.1,480,305,709],[11,148.8,61.6,495,313,749],[11,163.0,64.7,504,318,774],[11,179.8,65.8,507,320,782],[11,196.6,64.7,504,318,774],[11,210.9,61.7,495,314,750],[11,221.8,57.2,480,306,709],[11,229.9,51.8,458,294,654],[11,235.8,45.9,425,279,584],[11,240.2,39.5,381,260,503],[11,243.5,33.0,320,236,410],[11,246.0,26.2,239,203,309],[11,248.0,19.4,137,158,204],[11,249.5,12.4,37,92,100],[11,250.6,5.5,2,18,19],[12,113.6,2.4,0,2,2],[12,114.7,9.1,8,52,54],[12,116.1,15.8,65,126,143],[12,118.0,22.4,150,183,241],[12,120.5,28.9,226,227,336],[12,123.7,35.2,285,260,425],[12,127.9,41.3,331,287,505],[12,133.4,46.9,364,308,574],[12,140.5,52.0,388,324,630],[12,149.7,56.3,405,336,673],[12,161.3,59.4,415,344,701],[12,174.8,61.0,420,347,714],[12,189.0,60.7,419,347,712],[12,202.1,58.7,413,342,695],[12,213.0,55.3,401,333,663],[12,221.6,50.7,382,320,616],[12,228.3,45.4,356,303,556],[12,233.3,39.6,319,280,484],[12,237.2,33.5,271,252,401],[12,240.2,27.1,207,216,310],[12,242.5,20.6,127,169,214],[12,244.3,13.9,44,107,117],[12,245.6,7.2,5,33,34],[12,246.5,0.7,0,0,0]];
+  const SOLAR = { eff: 0.19, wallCover: 0.75, pr: 0.8, roofCover: 0.6, roofPR: 0.82, roofShade: 0.95, roofTilt: 10, glassEff: 0.08, glassCover: 0.85, homeUse: 25 };
+  const SOLAR_MAX = 5.5; // kWh of sun per m2 a day at the dark end of the scale
+  const SOLAR_RAMP = { light: ["#fff5e9", "#fdd8b7", "#fbb987", "#f49454", "#e0702b", "#bf511a", "#953a1a"], dark: ["#523525", "#794425", "#9f5525", "#c96b1e", "#ea892b", "#ffaf56", "#ffd58b"] };
+  // the rest of the building in quiet greys in this look, so that the colours are the sun and nothing else
+  const SOLAR_BASE = { facade: "#e9e9e6", fascia: "#f2f2ef", surround: "#f2f2ef", frame: "#4b5257", metal: "#4b5257", clad: "#dcdcd8", clad2: "#a8aaa8", timber: "#c4c4bf", planter: "#d6d6d1", deck: "#c9c9c4", green: "#a3aba0", green2: "#b5bcb1", bloom: "#b9b4b6", trunk: "#9a9a95", pool: "#e9e9e6", water: "#a8bcc6", pv: "#4b5257" };
+  const SOLAR_FACES = [["west", "West (front)"], ["south", "South (pool)"], ["east", "East (back)"], ["north", "North"]];
+  const SOLAR_WALLS = new Set(["facade", "parapet", "clad", "clad2", "timber"]);
+  const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+  const DAYS_IN = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  const D2R = Math.PI / 180, ALBEDO = 0.2;
+  let sunRowsC = null, solarNow = null, solarDirty = true, solarObjs = [], solarGlass = false, solarCmp = null, solarCmpBusy = false;
+  const sunMemo = new Map();
+  // kWh of sun per m2 a day on a surface tilted `tilt` degrees, facing compass azimuth `az`; for a wall, a slab over
+  // it cuts the sky off at `edge` degrees above the horizon (90: nothing over it)
+  function sunOn(tilt, az, edge) {
+    az = (((Math.round(az / 2) * 2) % 360) + 360) % 360;
+    edge = Math.max(0, Math.min(90, Math.round(edge)));
+    const key = tilt + "|" + az + "|" + edge;
+    let r = sunMemo.get(key);
+    if (r) return r;
+    const rows = sunRowsC || (sunRowsC = SUN.map(([m, a, h, dni, dhi, ghi]) => ({ m: m - 1, sa: Math.sin(a * D2R), ca: Math.cos(a * D2R), sh: Math.sin(h * D2R), ch: Math.cos(h * D2R), ta: Math.tan(h * D2R), dni, dhi, ghi, A: Math.min(1, dni / 1361) })));
+    const sa = Math.sin(az * D2R), ca = Math.cos(az * D2R), st = Math.sin(tilt * D2R), ct = Math.cos(tilt * D2R);
+    const tE = edge >= 90 ? Infinity : Math.tan(edge * D2R);
+    const sky = tilt >= 90 ? 0.5 * Math.sin(edge * D2R) : (1 + ct) / 2, gnd = (1 - ct) / 2;
+    const mon = new Array(12).fill(0);
+    for (const s of rows) {
+      const cd = s.ca * ca + s.sa * sa, cosI = s.sh * ct + s.ch * st * cd;
+      let g = s.dhi * (1 - s.A) * sky + s.ghi * ALBEDO * gnd;
+      // the sun itself, and the bright sky round it, where the sun is in front and (on a wall) under the slab's edge
+      if (cosI > 0 && (tilt < 90 || s.ta < tE * cd)) g += (s.dni + (s.dhi * s.A) / Math.max(0.05, s.sh)) * cosI;
+      mon[s.m] += (g * 0.5) / 1000;
+    }
+    r = { mon, day: mon.reduce((t, v, i) => t + v * DAYS_IN[i], 0) / 365 };
+    sunMemo.set(key, r);
+    return r;
+  }
+  function solarColour(v) {
+    const R = isDark() ? SOLAR_RAMP.dark : SOLAR_RAMP.light;
+    const t = (Math.max(0, Math.min(1, v / SOLAR_MAX)) * (R.length - 1)), i = Math.min(R.length - 2, Math.floor(t));
+    return new THREE.Color(R[i]).lerp(new THREE.Color(R[i + 1]), t - i);
+  }
+  // the outside walls: 225 mm walls of any finish, and the roof parapets
+  function solarWall(w) {
+    if (!SOLAR_WALLS.has(w.kind)) return false;
+    if (w.t >= 0.2 && w.t <= 0.25) return true;
+    return w.level === "roof" && w.kind !== "timber" && w.t >= 0.14 && w.t <= 0.16;
+  }
+  // how many of a floor's walls and windows a ray from (px, py) crosses
+  function crossings(px, py, dx, dy, segs) {
+    let n = 0;
+    for (const [ax, ay, bx, by] of segs) {
+      const ex = bx - ax, ey = by - ay, den = dx * ey - dy * ex;
+      if (Math.abs(den) < 1e-12) continue;
+      const wx = ax - px, wy = ay - py, t = (wx * ey - wy * ex) / den, s = (wx * dy - wy * dx) / den;
+      if (t > 1e-6 && s >= 0 && s < 1) n++;
+    }
+    return n;
+  }
+  const RAYS = Array.from({ length: 7 }, (_, k) => [Math.cos(0.31 + (k * 2 * Math.PI) / 7), Math.sin(0.31 + (k * 2 * Math.PI) / 7)]);
+  // > 0: (px, py) is inside the floor's walls (an odd count on most rays), < 0 outside
+  const insideVote = (px, py, segs) => RAYS.reduce((v, [dx, dy]) => v + (crossings(px, py, dx, dy, segs) % 2 ? 1 : -1), 0);
+  // how far a ray from inside a slab outline runs before it leaves the slab
+  function exitDist(px, py, dx, dy, poly) {
+    let best = Infinity;
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+      const [ax, ay] = poly[j], [bx, by] = poly[i];
+      const ex = bx - ax, ey = by - ay, den = dx * ey - dy * ex;
+      if (Math.abs(den) < 1e-12) continue;
+      const wx = ax - px, wy = ay - py, t = (wx * ey - wy * ex) / den, s = (wx * dy - wy * dx) / den;
+      if (t > 0 && s >= 0 && s <= 1 && t < best) best = t;
+    }
+    return best === Infinity ? 0 : best;
+  }
+  const polyArea = (p) => Math.abs(p.reduce((a, [x, y], i) => { const [u, v] = p[(i + 1) % p.length]; return a + x * v - u * y; }, 0)) / 2;
+  const compass = (nx, ny) => ((Math.atan2(-ny, nx) / D2R) + 360) % 360; // +x is north, +y west
+  const faceAt = (az) => (az >= 225 && az < 315 ? "west" : az >= 135 && az < 225 ? "south" : az >= 45 && az < 135 ? "east" : "north");
+  // the slabs as they are shown (D undefined), or as a design has them (D null: as built)
+  function solarSlabs(D) {
+    return objects.filter((o) => o.kind === "slab").map((o) => {
+      const s = o.data, base = s.outline0 || s.outline;
+      return { level: s.level, z: s.z, t: s.t, outline: D === undefined ? s.outline : (D && (D.slabs || {})[s.level]) || base, holes: s.holes || [] };
+    });
+  }
+  // every outside wall (and window and glass balustrade) with the way it faces, its sun and its share of the panels
+  function solarCompute(walls, windows, slabs) {
+    const segs = {}, seen = new Set();
+    const fkey = (w) => w.level + ":" + [w.a, w.b].map((p) => p.map((v) => Math.round(v * 50)).join(",")).sort().join(";");
+    const addSeg = (w) => {
+      const k = fkey(w);
+      if (seen.has(k)) return;
+      seen.add(k);
+      (segs[w.level] = segs[w.level] || []).push([w.a[0], w.a[1], w.b[0], w.b[1]]);
+    };
+    const ws = walls.filter(solarWall);
+    ws.forEach(addSeg);
+    windows.forEach(addSeg);
+    const outline = {};
+    slabs.forEach((s) => (outline[s.level] = s.outline));
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    slabs.forEach((s) => s.outline.forEach(([x, y]) => { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }));
+    const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+    const nCache = new Map();
+    // outward: the side where a point just off the wall is outside the floor's walls and windows; failing that, the
+    // side off the floor's slab, or away from the middle of the block
+    const outward = (w, useSegs) => {
+      const k = fkey(w) + (useSegs ? "" : "|g");
+      if (nCache.has(k)) return nCache.get(k);
+      const [ax, ay] = w.a, [bx, by] = w.b, L = Math.hypot(bx - ax, by - ay);
+      const lx = -(by - ay) / L, ly = (bx - ax) / L, mx = (ax + bx) / 2, my = (ay + by) / 2, o = (w.t || 0) / 2 + 0.25;
+      let sgn = 0;
+      if (useSegs && segs[w.level]) {
+        const vp = insideVote(mx + lx * o, my + ly * o, segs[w.level]), vm = insideVote(mx - lx * o, my - ly * o, segs[w.level]);
+        if (vp < 0 && vm > 0) sgn = 1;
+        else if (vp > 0 && vm < 0) sgn = -1;
+      }
+      if (!sgn && outline[w.level]) {
+        const ip = inPoly(mx + lx * o, my + ly * o, outline[w.level]), im = inPoly(mx - lx * o, my - ly * o, outline[w.level]);
+        if (!ip && im) sgn = 1;
+        else if (ip && !im) sgn = -1;
+      }
+      if (!sgn) sgn = lx * (mx - cx) + ly * (my - cy) >= 0 ? 1 : -1;
+      const n = [lx * sgn, ly * sgn];
+      nCache.set(k, n);
+      return n;
+    };
+    const parts = [];
+    const part = (w, kind, n) => {
+      const [ax, ay] = w.a, [bx, by] = w.b, L = Math.hypot(bx - ax, by - ay), H = w.z1 - w.z0;
+      if (L < 0.05 || H < 0.05) return;
+      const [nx, ny] = n, off = (w.t || 0) / 2, az = compass(nx, ny);
+      let sum = 0, k = 0;
+      const mon = new Array(12).fill(0);
+      for (const f of [1 / 6, 1 / 2, 5 / 6]) {
+        // the slabs over this point of the wall that reach out past its face: their soffit, and how far they reach
+        const px = ax + (bx - ax) * f + nx * (off + 0.03), py = ay + (by - ay) * f + ny * (off + 0.03), over = [];
+        for (const s of slabs) {
+          const so = s.z - s.t;
+          if (so <= w.z0 + 0.05 || so > w.z1 + 12 || !inPoly(px, py, s.outline)) continue;
+          over.push([so, 0.03 + exitDist(px, py, nx, ny, s.outline)]);
+        }
+        for (const g of [1 / 6, 1 / 2, 5 / 6]) {
+          const zp = w.z0 + H * g;
+          let e = 90;
+          for (const [so, d] of over) if (so > zp) e = Math.min(e, Math.atan2(so - zp, d) / D2R);
+          const r = sunOn(90, az, e);
+          sum += r.day;
+          r.mon.forEach((v, i) => (mon[i] += v));
+          k++;
+        }
+      }
+      parts.push({ kind, wkind: w.kind, level: w.level, a: w.a, b: w.b, z0: w.z0, z1: w.z1, t: w.t || 0.03, n, az, face: faceAt(az), area: L * H, sun: sum / k, sun0: sunOn(90, az, 90).day, mon: mon.map((v) => v / k) });
+    };
+    ws.forEach((w) => part(w, "wall", outward(w, true)));
+    windows.forEach((w) => part(w, "window", w.n && (w.n[0] || w.n[1]) ? w.n : outward(w, true)));
+    walls.filter((w) => w.kind === "balustrade").forEach((w) => part(w, "guard", outward(w, false)));
+    // the roof: panels tilted 10 degrees to the south over the part of it that is clear
+    const rs = slabs.find((s) => s.level === "roof");
+    const roofSun = sunOn(SOLAR.roofTilt, 180, 90);
+    const roof = rs ? { roof: true, kind: "roof", level: "roof", z: rs.z, outline: rs.outline, holes: rs.holes, area: Math.max(0, polyArea(rs.outline) - rs.holes.reduce((a, h) => a + (h.box[2] - h.box[0]) * (h.box[3] - h.box[1]), 0)), sun: roofSun.day, sun0: roofSun.day, mon: roofSun.mon } : null;
+    // what panels would make: kWh a day, year average and by month
+    const per = { wall: SOLAR.wallCover * SOLAR.eff * SOLAR.pr, window: SOLAR.glassCover * SOLAR.glassEff * SOLAR.pr, guard: SOLAR.glassCover * SOLAR.glassEff * SOLAR.pr, roof: SOLAR.roofCover * SOLAR.eff * SOLAR.roofPR * SOLAR.roofShade };
+    const blank = () => ({ area: 0, sunA: 0, sun0A: 0, kwh: 0, mon: new Array(12).fill(0) });
+    const faces = {}, glass = blank();
+    SOLAR_FACES.forEach(([f]) => (faces[f] = blank()));
+    const add = (T, p) => {
+      T.area += p.area;
+      T.sunA += p.area * p.sun;
+      T.sun0A += p.area * p.sun0;
+      T.kwh += p.area * p.sun * per[p.kind];
+      p.mon.forEach((v, i) => (T.mon[i] += p.area * v * per[p.kind]));
+    };
+    parts.forEach((p) => add(p.kind === "wall" ? faces[p.face] : glass, p));
+    const R = blank();
+    if (roof) add(R, roof);
+    const walls_ = blank();
+    Object.values(faces).forEach((T) => Object.keys(T).forEach((k) => (k === "mon" ? T.mon.forEach((v, i) => (walls_.mon[i] += v)) : (walls_[k] += T[k]))));
+    return { parts, roof, faces, walls: walls_, roofT: R, glass, per, kwp: { walls: walls_.area * SOLAR.wallCover * SOLAR.eff, roof: R.area * SOLAR.roofCover * SOLAR.eff, glass: glass.area * SOLAR.glassCover * SOLAR.glassEff } };
+  }
+  const solarTotal = (S, withGlass) => S.walls.kwh + S.roofT.kwh + (withGlass ? S.glass.kwh : 0);
+  const solarMonths = (S, withGlass) => S.walls.mon.map((v, i) => v + S.roofT.mon[i] + (withGlass ? S.glass.mon[i] : 0));
+  // the coloured skin: a thin sheet on the outside face of each wall, window and balustrade, and one over the roof
+  const SOLAR_MAT = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 });
+  function solarClear() {
+    solarObjs.forEach((o) => {
+      groups.architecture.remove(o.mesh);
+      o.mesh.geometry.dispose();
+      const i = objects.indexOf(o);
+      if (i >= 0) objects.splice(i, 1);
+    });
+    solarObjs = [];
+  }
+  function solarBuild(S) {
+    solarClear();
+    const lv = levelIndex(), by = {};
+    S.parts.forEach((p) => {
+      const key = p.level + (p.kind === "wall" ? "" : "|glass");
+      const B = by[key] || (by[key] = { B: new Builder(), level: p.level, glass: p.kind !== "wall" });
+      const [ax, ay] = p.a, [bx, by_] = p.b, L = Math.hypot(bx - ax, by_ - ay), d = p.t / 2 + 0.012;
+      B.B.box([(ax + bx) / 2 + p.n[0] * d, (p.z0 + p.z1) / 2, (ay + by_) / 2 + p.n[1] * d], [(bx - ax) / L, 0, (by_ - ay) / L], [0, 1, 0], L / 2, (p.z1 - p.z0) / 2, 0.01, B.B.item({ kind: "solar", data: p }), solarColour(p.sun));
+    });
+    const add = (m, level, glass) => {
+      groups.architecture.add(m);
+      const o = { mesh: m, kind: "arch-merged", type: "solar", data: null, lvlIdx: lv[level] ?? 0, base: m.position.clone(), key: "solar:" + level, solar: true, glass };
+      m.userData.o = o;
+      objects.push(o);
+      solarObjs.push(o);
+    };
+    Object.values(by).forEach(({ B, level, glass }) => {
+      const m = B.mesh(SOLAR_MAT);
+      if (m) add(m, level, glass);
+    });
+    if (S.roof && S.roof.area > 1) {
+      const r = S.roof, shape = new THREE.Shape(r.outline.map(([x, y]) => new THREE.Vector2(x, y)));
+      r.holes.forEach((h) => {
+        const [x0, y0, x1, y1] = h.box;
+        shape.holes.push(new THREE.Path([new THREE.Vector2(x0, y0), new THREE.Vector2(x1, y0), new THREE.Vector2(x1, y1), new THREE.Vector2(x0, y1)]));
+      });
+      const g = new THREE.ShapeGeometry(shape), c = solarColour(r.sun), n = g.attributes.position.count;
+      g.setAttribute("color", new THREE.Float32BufferAttribute(Array.from({ length: n * 3 }, (_, i) => [c.r, c.g, c.b][i % 3]), 3));
+      const m = new THREE.Mesh(g, SOLAR_MAT);
+      m.rotation.x = Math.PI / 2;
+      m.position.y = r.z + 0.03;
+      m.userData.items = [{ kind: "solar", data: r }];
+      m.userData.tri = new Int32Array((g.index ? g.index.count : n) / 3);
+      add(m, "roof", false);
+    }
+  }
+  // before the floors are shown in the Solar look: the walls again if the skin, the slabs or the theme changed
+  function solarRefresh() {
+    if (state.look !== "solar" || !solarDirty || !DATA) return;
+    solarDirty = false;
+    const A = DATA.layers.architecture || {};
+    solarNow = solarCompute(A.walls || [], A.windows || [], solarSlabs());
+    solarBuild(solarNow);
+    solarCard();
+  }
+  const kwhTxt = (v) => fmt(v, v < 10 ? 1 : 0);
+  function solarCard() {
+    const box = $("solar-box");
+    box.hidden = state.look !== "solar" || !solarNow;
+    if (box.hidden) return;
+    const S = solarNow, D = activeDesign(), g = solarGlass;
+    const total = solarTotal(S, g), mon = solarMonths(S, g);
+    const lo = mon.indexOf(Math.min(...mon)), hi = mon.indexOf(Math.max(...mon));
+    const shade = (T) => (T.sun0A > 0 ? Math.round((1 - T.sunA / T.sun0A) * 100) + " %" : "&#x2013;");
+    const sunPer = (T) => (T.area > 0 ? fmt(T.sunA / T.area, 1) : "&#x2013;");
+    const row = (name, T, sh) => `<tr><td class="txt">${name}</td><td>${fmt(T.area)}</td><td>${sunPer(T)}</td><td>${sh ? shade(T) : "&#x2013;"}</td><td>${kwhTxt(T.kwh)}</td></tr>`;
+    const homes = ((DATA.layers.architecture || {}).homes || []).length;
+    box.innerHTML = `<h3>Panels on every outside wall and the roof</h3><p class="note">${esc(D ? D.name : triesCount() ? "As built, with the slab edges being tried" : "As built")}</p>` +
+      `<p class="solar-total"><b class="num">${fmt(total)}</b> kWh a day <span class="note">year average, about ${fmt((total * 365) / 1000)} MWh a year</span></p>` +
+      `<div class="tbl-wrap"><table><tr><th class="txt">Where</th><th>m&#xB2;</th><th>Sun</th><th>Shade</th><th>kWh</th></tr>` +
+      SOLAR_FACES.map(([f, name]) => row(name, S.faces[f], true)).join("") + row(`Roof (${SOLAR.roofTilt}&#xB0;)`, S.roofT, false) +
+      (g ? row("Solar glass", S.glass, true) : "") +
+      `<tr class="sum"><td class="txt">All of it</td><td>${fmt(S.walls.area + S.roofT.area + (g ? S.glass.area : 0))}</td><td></td><td></td><td>${fmt(total)}</td></tr></table></div>` +
+      `<p class="note" style="margin-top:6px">Sun: kWh of sunlight per m&#xB2; a day on the surface. Shade: the share of it that the slabs and balconies over the walls take away. kWh: what the panels make a day.</p>` +
+      kv([["Worst month", `${fmt(mon[lo])} kWh a day <span class="note">${MONTHS[lo]}</span>`], ["Best month", `${fmt(mon[hi])} kWh a day <span class="note">${MONTHS[hi]}</span>`],
+          ["Panels on the walls", fmt(S.kwp.walls) + " kWp"], ["Panels on the roof", fmt(S.kwp.roof) + " kWp"], g ? ["Solar glass", fmt(S.kwp.glass) + " kWp"] : null]) +
+      (homes ? `<p class="note" style="margin-top:8px">On paper that is what about ${fmt(total / SOLAR.homeUse)} homes use at ${SOLAR.homeUse} kWh a day each (the building has ${homes}), but it is all made in daylight, so the evenings would still come from the grid or from batteries.</p>` : "") +
+      `<label class="check"><input type="checkbox" id="solar-glass"${g ? " checked" : ""}> Count the windows and glass balustrades as solar glass too (${Math.round(SOLAR.glassEff * 100)} %, see-through)</label>` +
+      (DESIGNS ? `<h3 style="margin-top:14px">Each design</h3><div id="solar-cmp"></div>` : "") +
+      `<p class="note" style="margin-top:10px">How it is worked out: a typical year of sun in Accra, about 5 kWh per m&#xB2; a day on flat ground, hazy in the harmattan and cloudy in the rains. Each wall's shade comes from the slabs and balconies over it; the building's own wings beside a wall and the neighbours are not counted. Panels ${Math.round(SOLAR.eff * 100)} % efficient on ${Math.round(SOLAR.wallCover * 100)} % of each solid wall (windows left clear) and ${Math.round(SOLAR.roofCover * 100)} % of the roof, with ${Math.round(SOLAR.pr * 100)} % of their output left after the inverter, wiring, heat and dust. Good to about &#xB1;25 %. Tap a wall for its own figures.</p>`;
+    solarCmpUI();
+    solarCompare();
+  }
+  // the same sums for the as-built and every design, a design a frame, for the table in the card
+  function solarCompare() {
+    if (!DESIGNS || solarCmpBusy || (solarCmp && Object.keys(solarCmp).length > DESIGNS.options.length)) return;
+    solarCmpBusy = true;
+    solarCmp = solarCmp || {};
+    const base = asbuiltParts(false), keys = ["asbuilt"].concat(DESIGNS.options.map((o) => o.key)).filter((k) => !solarCmp[k]);
+    const next = () => {
+      const k = keys.shift();
+      if (!k) return void (solarCmpBusy = false);
+      const D = k === "asbuilt" ? null : DESIGNS.options.find((o) => o.key === k);
+      const walls = D ? base.walls.filter((w) => KEEP_LEVELS.has(w.level)).concat(D.walls) : base.walls;
+      const windows = D ? base.windows.filter((w) => KEEP_LEVELS.has(w.level)).concat(D.windows) : base.windows;
+      const S = solarCompute(walls, windows, solarSlabs(D));
+      solarCmp[k] = { walls: S.walls.kwh, roof: S.roofT.kwh, glass: S.glass.kwh };
+      solarCmpUI();
+      setTimeout(next, 0);
+    };
+    setTimeout(next, 0);
+  }
+  function solarCmpUI() {
+    const el = $("solar-cmp");
+    if (!el || !DESIGNS) return;
+    const rows = [["asbuilt", "As built"]].concat(DESIGNS.options.map((o) => [o.key, o.label || o.name]));
+    el.innerHTML = `<div class="tbl-wrap"><table><tr><th class="txt">kWh a day</th><th>Walls</th><th>Roof</th>${solarGlass ? "<th>Glass</th>" : ""}<th>All</th></tr>` +
+      rows.map(([k, name]) => {
+        const c = solarCmp && solarCmp[k], on = k === designKey;
+        if (!c) return `<tr><td class="txt">${esc(name)}</td><td colspan="${solarGlass ? 4 : 3}" class="txt note">working it out&#x2026;</td></tr>`;
+        return `<tr${on ? ' class="on"' : ""}><td class="txt">${esc(name)}${on ? " &#xB7; shown" : ""}</td><td>${fmt(c.walls)}</td><td>${fmt(c.roof)}</td>${solarGlass ? `<td>${fmt(c.glass)}</td>` : ""}<td>${fmt(c.walls + c.roof + (solarGlass ? c.glass : 0))}</td></tr>`;
+      }).join("") + `</table></div>` + (triesCount() && designKey === "asbuilt" ? `<p class="note" style="margin-top:6px">The as-built row is without the slab edges being tried.</p>` : "");
+  }
+  function solarDetail(p) {
+    const glass = p.kind === "window" || p.kind === "guard";
+    const what = p.roof ? "Roof" : p.kind === "window" ? "Window" : p.kind === "guard" ? "Glass balustrade" : p.level === "roof" ? "Roof parapet" : "Outside wall";
+    const per = solarNow ? solarNow.per[p.kind] : 0;
+    const lo = Math.min(...p.mon), hi = Math.max(...p.mon);
+    const faceName = (SOLAR_FACES.find(([f]) => f === p.face) || [, ""])[1];
+    return `<h3>${what} <span class="note">&#xB7; ${p.roof ? "solar" : esc(lvName(p.level))}</span></h3>` +
+      kv([p.roof ? ["Panels", `tilted ${SOLAR.roofTilt}&#xB0; to the south, on ${Math.round(SOLAR.roofCover * 100)} % of it`] : ["Faces", `${faceName}, ${Math.round(p.az)}&#xB0; from north`],
+          ["Area", fmt(p.area, p.area < 10 ? 1 : 0) + " m&#xB2;"],
+          ["Sun on it, year average", fmt(p.sun, 2) + " kWh/m&#xB2; a day"],
+          p.roof ? null : ["Taken by the slab over it", Math.round((1 - p.sun / p.sun0) * 100) + " %"],
+          ["Worst and best month", `${fmt(lo, 1)} to ${fmt(hi, 1)} kWh/m&#xB2; a day`],
+          [glass ? "Solar glass in it would make" : "Panels on it would make", kwhTxt(p.area * p.sun * per) + " kWh a day"]]) +
+      `<p class="note" style="margin-top:8px">${p.roof ? `${Math.round((1 - SOLAR.roofShade) * 100)} % is taken off for the parapets and anything standing on the roof.` : glass ? `See-through solar glass at ${Math.round(SOLAR.glassEff * 100)} %, over ${Math.round(SOLAR.glassCover * 100)} % of the opening.` : `Panels over ${Math.round(SOLAR.wallCover * 100)} % of it; the rest is edges and fixings.`}</p>`;
+  }
+  function solarLegend() {
+    const R = isDark() ? SOLAR_RAMP.dark : SOLAR_RAMP.light;
+    const ticks = [0, 1, 2, 3, 4, 5];
+    return `<div class="solar-scale"><div class="ramp" style="background:linear-gradient(90deg,${R.join(",")})"></div>` +
+      `<div class="ticks">${ticks.map((t) => `<span style="left:${(t / SOLAR_MAX) * 100}%">${t}</span>`).join("")}</div>` +
+      `<p class="note">kWh of sun per m&#xB2; a day, year average. Walls facing west and east get about 2.5 with nothing over them, north about 2, the roof about 5.</p></div>`;
+  }
+
   // ---------------------------------------------------------------- design options
   // designs.json (lexstruct/designs.py): three looks for the building on the structure as built. Each option is a
   // skin from the 2nd floor up (walls, windows, fins, planters, balustrades, floor bands, downlights, palms, trees),
@@ -2308,6 +2667,7 @@ ul.plain { margin: 0; padding-left: 18px; display: flex; flex-direction: column;
   }
   // slab outlines: the option's where it has new ones, else as built (or as tried, on the as-built view)
   function designSlabs(D) {
+    solarDirty = true;
     objects.forEach((o) => {
       if (o.kind !== "slab") return;
       const s = o.data;
@@ -2441,17 +2801,27 @@ ul.plain { margin: 0; padding-left: 18px; display: flex; flex-direction: column;
     edgesSetup();
     applyLook();
     $("loading").hidden = true;
-    window.lexModel = { scene, camera, controls, glows, setView, setLook, objects, edges: { showEdge, setTry, setKeep, clearTries, focusEdge, tries: () => ({ tries, keepOn }), on: () => !!EDIT, skin: () => skinNow } }; // for tests
+    window.lexModel = { scene, camera, controls, glows, setView, setLook, objects, edges: { showEdge, setTry, setKeep, clearTries, focusEdge, tries: () => ({ tries, keepOn }), on: () => !!EDIT, skin: () => skinNow }, solar: () => ({ now: solarNow, cmp: solarCmp, glass: solarGlass }) }; // for tests
     requestAnimationFrame(loop);
   }
 
   $("colour").addEventListener("change", (e) => {
     state.colour = e.target.value;
-    if (state.colour !== "type" && state.colour !== "homes" && state.look === "render") setLook("eng");
+    if (state.colour !== "type" && state.colour !== "homes" && state.look !== "eng") setLook("eng");
+    else if (state.colour === "homes" && state.look === "solar") setLook("render");
     else recolour();
   });
   $("look-render").addEventListener("click", () => setLook("render"));
   $("look-eng").addEventListener("click", () => setLook("eng"));
+  $("look-solar").addEventListener("click", () => setLook("solar"));
+  $("solar-box").addEventListener("change", (e) => {
+    if (e.target.id !== "solar-glass") return;
+    solarGlass = e.target.checked;
+    if (!solarGlass && state.sel && state.sel.kind === "solar" && /window|guard/.test(state.sel.data.kind)) select(null);
+    solarCard();
+    applyVisibility();
+    if ($("solar-glass")) $("solar-glass").focus();
+  });
   ["front", "corner", "east", "top", "below"].forEach((v) => $("view-" + v).addEventListener("click", () => setView(v)));
   $("levels").addEventListener("input", (e) => { state.topLevel = +e.target.value; state.below = false; applyVisibility(); });
 
