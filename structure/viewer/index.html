@@ -864,7 +864,7 @@ ul.plain { margin: 0; padding-left: 18px; display: flex; flex-direction: column;
         const h = o.data.unit ? homeStatus()[String(o.data.unit).toUpperCase()] : null;
         return !o.data.unit ? css("--none") : !h ? "#b9b3a8" : h.status === "available" ? css("--ok") : h.status === "reserved" ? css("--warn") : css("--bad");
       }
-      return state.look !== "eng" ? RENDER.room : ROOM[o.data.type] || ROOM.other;
+      return state.look === "solar" ? "#e2e2de" : state.look !== "eng" ? RENDER.room : ROOM[o.data.type] || ROOM.other;
     }
     if (state.look !== "eng" && (mode === "type" || mode === "homes") && RENDER[o.kind]) return RENDER[o.kind];
     if (o.kind && o.kind.startsWith && o.kind.startsWith("plan-")) return o.data.glass ? PLANWALL.glazing : PLANWALL[o.kind.slice(5)] || PLANWALL.partition;
@@ -2324,8 +2324,10 @@ ul.plain { margin: 0; padding-left: 18px; display: flex; flex-direction: column;
     const t = (Math.max(0, Math.min(1, v / SOLAR_MAX)) * (R.length - 1)), i = Math.min(R.length - 2, Math.floor(t));
     return new THREE.Color(R[i]).lerp(new THREE.Color(R[i + 1]), t - i);
   }
-  // the outside walls: 225 mm walls of any finish, and the roof parapets
+  // the outside walls: 225 mm walls of any finish, the roof parapets, and the outside walls of the floor layouts
+  // (the 1st floor's come from there); the layouts' partitions are left out, even where they stand past the skin
   function solarWall(w) {
+    if (w.kind === "plan-external") return !w.glass && w.t >= 0.1;
     if (!SOLAR_WALLS.has(w.kind)) return false;
     if (w.t >= 0.2 && w.t <= 0.25) return true;
     return w.level === "roof" && w.kind !== "timber" && w.t >= 0.14 && w.t <= 0.16;
