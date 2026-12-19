@@ -123,6 +123,20 @@ ul.plain { margin: 0; padding-left: 18px; display: flex; flex-direction: column;
 .clashbox[open] summary { margin-bottom: 4px; }
 .clashline { border-left: 3px solid var(--bad); padding: 2px 0 2px 8px; margin-top: 8px; font-size: 13px; }
 .hud .chip .linkbtn { margin-left: 6px; }
+.seg4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.seg4 .btn { border-radius: 0; padding: 7px 2px; margin-left: -1px; white-space: nowrap; }
+.seg4 .btn:first-child { border-radius: 6px 0 0 6px; margin-left: 0; }
+.seg4 .btn:last-child { border-radius: 0 6px 6px 0; }
+.seg4 .btn[aria-pressed="true"] { position: relative; z-index: 1; }
+.design-card h3 { margin: 0 0 4px; font-size: 14px; }
+.design-card ul { margin: 8px 0 0; padding-left: 18px; font-size: 13px; }
+.design-card li { margin: 4px 0; }
+.design-card .kv { margin-top: 10px; grid-template-columns: minmax(0, 1fr) auto; }
+.design-card .kv dd { white-space: nowrap; }
+.design-card .kv dd .note { display: block; font-size: 12px; }
+.swatches { display: flex; gap: 4px; margin-top: 8px; }
+.swatches i { width: 18px; height: 18px; border-radius: 4px; border: 1px solid var(--line); display: inline-block; }
+.hud .chip.idea { border-color: var(--warn); }
 @media (max-width: 860px) {
   .app { grid-template-columns: 1fr; grid-template-rows: 58vh auto; height: auto; }
   html, body { height: auto; }
@@ -156,6 +170,16 @@ ul.plain { margin: 0; padding-left: 18px; display: flex; flex-direction: column;
     </div>
 
     <section class="tab" id="tab-model">
+      <div id="design-box" hidden>
+        <h2>Design</h2>
+        <div class="seg4" role="group" aria-label="Design">
+          <button class="btn" data-design="asbuilt" aria-pressed="true">As built</button>
+          <button class="btn" data-design="o1" aria-pressed="false">Option 1</button>
+          <button class="btn" data-design="o2" aria-pressed="false">Option 2</button>
+          <button class="btn" data-design="o3" aria-pressed="false">Option 3</button>
+        </div>
+        <div class="detail design-card" id="design-card" style="margin-top:8px"></div>
+      </div>
       <div>
         <h2>Look</h2>
         <div class="seg" role="group" aria-label="Look">
@@ -333,6 +357,11 @@ ul.plain { margin: 0; padding-left: 18px; display: flex; flex-direction: column;
     "plan-external": mat(0xf3f1ec), "plan-party": mat(0xf0eee9), "plan-corridor": mat(0xf0eee9), "plan-partition": mat(0xf3f1ec),
     glass: mat(0x506a7a, { transparent: true, opacity: 0.8 }), bglass: mat(0xc4dae4, { transparent: true, opacity: 0.42, depthWrite: false, side: THREE.DoubleSide }),
     frame: mat(0x22262a), leaf: mat(0x3b4045), entrance: mat(0xe5b324),
+    // the design options' parts (designs.json); applyLook() colours them from the option's palette
+    clad: mat(0xcdae84), clad2: mat(0x8a6a4c), timber: mat(0x9b653b), metal: mat(0x3a2e25), planter: mat(0xd9ccb6), deck: mat(0xa8774c),
+    green: mat(0x4f7a35), green2: mat(0x6c9944), bloom: mat(0xc2477a), trunk: mat(0x7a5a3c), pool: mat(0xf3f1ec), pv: mat(0x243447),
+    water: mat(0x3fb0cc, { transparent: true, opacity: 0.8, depthWrite: false }),
+    poolglass: mat(0xc4dae4, { transparent: true, opacity: 0.38, depthWrite: false, side: THREE.DoubleSide }),
   };
   const GLASS_TINTS = ["#d39a66", "#c48857", "#b5805f", "#dfae7b", "#34434e", "#6f86a8", "#cc9466", "#3f4f5c"].map((h) => new THREE.Color(h));
   function wallBox(B, w, item) {
@@ -353,11 +382,11 @@ ul.plain { margin: 0; padding-left: 18px; display: flex; flex-direction: column;
     const it = {};
     ["frame", "glass", "surround", "leaf", "entrance"].forEach((k) => (it[k] = Bs[k].item({ kind: "window", data: wd })));
     const put = (k, s, y, d, hu, hv, hn, col) => Bs[k].box(at(s, y, d), u, up, hu, hv, hn, it[k], col);
-    const g = -0.09, fw = 0.055, fd = 0.035;
+    const g = -0.09, fw = wd.fw || 0.055, fd = 0.035;
     const door = wd.kind === "door" || wd.kind === "entrance";
     // the renders at dusk: most rooms lit warm behind the glass, some dark, some catching the sky
     const hsh = Math.abs(Math.sin(mx * 12.9898 + mz * 78.233 + wd.z0 * 37.719) * 43758.5453) % 1;
-    const tint = GLASS_TINTS[Math.floor(hsh * GLASS_TINTS.length)];
+    const tint = GLASS_TINTS[(wd.tg != null ? wd.tg : Math.floor(hsh * GLASS_TINTS.length)) % GLASS_TINTS.length];
     if (door) put(wd.kind === "entrance" ? "entrance" : "leaf", 0, cy - fw / 2, g, L / 2 - fw, H / 2 - fw / 2, 0.025);
     else put("glass", 0, cy, g, L / 2 - fw, H / 2 - fw, 0.006, tint);
     put("frame", 0, wd.z1 - fw / 2, g, L / 2, fw / 2, fd);
@@ -369,7 +398,7 @@ ul.plain { margin: 0; padding-left: 18px; display: flex; flex-direction: column;
     if (!door && H > 2.4) put("frame", 0, wd.z0 + 2.15, g, L / 2, 0.025, fd);
     if (wd.kind === "awning") put("frame", 0, wd.z0 + H * 0.55, g, L / 2, 0.022, fd);
     if (!wd.inner) {
-      const s = 0.14, d = 0.16;
+      const s = wd.fr ? wd.fr[0] : 0.14, d = wd.fr ? wd.fr[1] : 0.16;
       put("surround", 0, wd.z1 + s / 2, d / 2, L / 2 + s, s / 2, d / 2);
       if (wd.z0 - lvlZ > 0.1) put("surround", 0, wd.z0 - s / 2, d / 2, L / 2 + s, s / 2, d / 2);
       const bot = wd.z0 - lvlZ > 0.1 ? wd.z0 - s : wd.z0;
@@ -443,7 +472,7 @@ ul.plain { margin: 0; padding-left: 18px; display: flex; flex-direction: column;
         objects.push(o);
         if (only) {
           // as start() sets them: everything casts a shadow but the glass
-          m.castShadow = type !== "glass" && type !== "bglass";
+          m.castShadow = !["glass", "bglass", "water", "poolglass"].includes(type);
           m.receiveShadow = true;
         }
       });
@@ -478,6 +507,21 @@ ul.plain { margin: 0; padding-left: 18px; display: flex; flex-direction: column;
     }
   }
 
+  // a palm in a white planter: trunk in four tapering pieces, eleven fronds
+  function palmInto(B, x, y, z, h) {
+    const C = (c) => new THREE.Color(c), X = [1, 0, 0], UP = [0, 1, 0];
+    const white = C("#f2f0eb"), trunk = C("#8a6a48"), leaf = C("#4f7b37");
+    B.box([x, z + 0.3, y], X, UP, 0.6, 0.3, 0.6, -1, white);
+    for (let k = 0; k < 4; k++) B.box([x + 0.07 * k, z + 0.6 + h * (k / 4 + 0.125), y], X, UP, 0.17 - 0.025 * k, h / 8, 0.17 - 0.025 * k, -1, trunk);
+    const top = [x + 0.28, z + 0.6 + h, y];
+    const Lf = Math.max(2.4, h * 0.5);
+    for (let k = 0; k < 11; k++) {
+      const a = (k / 11) * Math.PI * 2, tilt = 0.3 + (k % 3) * 0.18;
+      const d = [Math.cos(a) * Math.cos(tilt), -Math.sin(tilt), Math.sin(a) * Math.cos(tilt)];
+      const side = [-Math.sin(a), 0, Math.cos(a)];
+      B.box([top[0] + (d[0] * Lf) / 2, top[1] + (d[1] * Lf) / 2, top[2] + (d[2] * Lf) / 2], d, side, Lf / 2, 0.24, 0.02, -1, leaf);
+    }
+  }
   function buildSite(lv) {
     const site = (DATA.layers.other || {}).site;
     if (!site) return;
@@ -507,18 +551,7 @@ ul.plain { margin: 0; padding-left: 18px; display: flex; flex-direction: column;
       for (const sx of [-0.62, 0.62]) B.box([x + sx, g0 + 0.66, y + dir * 2.255], X, UP, 0.17, 0.05, 0.01, -1, lamp);
     });
     const palmB = new Builder();
-    (site.palms || []).forEach(([x, y, z, h]) => {
-      const white = C("#f2f0eb"), trunk = C("#8a6a48"), leaf = C("#4f7b37");
-      palmB.box([x, z + 0.3, y], X, UP, 0.6, 0.3, 0.6, -1, white);
-      for (let k = 0; k < 4; k++) palmB.box([x + 0.07 * k, z + 0.6 + h * (k / 4 + 0.125), y], X, UP, 0.17 - 0.025 * k, h / 8, 0.17 - 0.025 * k, -1, trunk);
-      const top = [x + 0.28, z + 0.6 + h, y];
-      for (let k = 0; k < 11; k++) {
-        const a = (k / 11) * Math.PI * 2, tilt = 0.3 + (k % 3) * 0.18, Lf = 2.4;
-        const d = [Math.cos(a) * Math.cos(tilt), -Math.sin(tilt), Math.sin(a) * Math.cos(tilt)];
-        const side = [-Math.sin(a), 0, Math.cos(a)];
-        palmB.box([top[0] + (d[0] * Lf) / 2, top[1] + (d[1] * Lf) / 2, top[2] + (d[2] * Lf) / 2], d, side, Lf / 2, 0.24, 0.02, -1, leaf);
-      }
-    });
+    (site.palms || []).forEach(([x, y, z, h]) => palmInto(palmB, x, y, z, h));
     // water in the pool
     DATA.layers.structure.slabs.forEach((s) => s.holes.filter((h) => h.kind === "pool").forEach((h) => {
       const [x0, y0, x1, y1] = h.box;
@@ -616,6 +649,14 @@ ul.plain { margin: 0; padding-left: 18px; display: flex; flex-direction: column;
     });
   }
 
+  function addBeam(b, lv) {
+    const [ax, ay] = b.a, [bx, by] = b.b_;
+    const w = b.w / 2;
+    const along = Math.abs(bx - ax) >= Math.abs(by - ay);
+    const x0 = along ? Math.min(ax, bx) : ax - w, x1 = along ? Math.max(ax, bx) : ax + w;
+    const y0 = along ? ay - w : Math.min(ay, by), y1 = along ? ay + w : Math.max(ay, by);
+    return addBox(groups.beams, "beam", b, lv[b.level], x0, x1, y0, y1, b.z - b.h, b.z - 0.005);
+  }
   function slabGeometry(s) {
     const shape = new THREE.Shape(s.outline.map(([x, y]) => new THREE.Vector2(x, y)));
     s.holes.forEach((h) => {
@@ -660,14 +701,7 @@ ul.plain { margin: 0; padding-left: 18px; display: flex; flex-direction: column;
       parts.forEach((p) => addBox(groups.cores, "core", c, L, p[0], p[1], p[2], p[3], p[4], p[5]));
     });
     // beams: top flush with the slab top
-    S.beams.forEach((b) => {
-      const [ax, ay] = b.a, [bx, by] = b.b_;
-      const w = b.w / 2;
-      const along = Math.abs(bx - ax) >= Math.abs(by - ay);
-      const x0 = along ? Math.min(ax, bx) : ax - w, x1 = along ? Math.max(ax, bx) : ax + w;
-      const y0 = along ? ay - w : Math.min(ay, by), y1 = along ? ay + w : Math.max(ay, by);
-      addBox(groups.beams, "beam", b, lv[b.level], x0, x1, y0, y1, b.z - b.h, b.z - 0.005);
-    });
+    S.beams.forEach((b) => addBeam(b, lv));
     // architecture: walls, windows, balustrades, downlights (merged per floor), rooms, labels and stairs; the site
     const A = DATA.layers.architecture || {};
     buildArchitecture(lv);
@@ -896,8 +930,9 @@ ul.plain { margin: 0; padding-left: 18px; display: flex; flex-direction: column;
     const BG = DATA.layers.structure.below;
     hud.innerHTML = `<div class="chip look">${label}</div>` + (state.mode >= 0 ? `<div class="chip">Mode ${state.mode + 1}, T = ${DATA.modes[state.mode].T} s (exaggerated)</div>` : "") +
       (state.below && BG ? `<div class="chip">Below ground: raft top ${fmt(BG.raft_top, 2)} m (about 2 m down, on rock); basement floor ${fmt(BG.basement_floor, 2)} m, ${fmt(BG.ground - BG.ground_slab_t - BG.basement_floor, 1)} m high inside</div>` : "") +
-      (EDIT && state.edge && lineOf(state.edge.key, state.edge.ek) ? hudEdge() : "") +
-      (EDIT && triesCount() ? `<div class="chip try">Trying ${triesCount()} slab edge${triesCount() > 1 ? "s" : ""} at other distances: not the as-built<button class="linkbtn" data-act="clear-tries">Back to as built</button></div>` : "");
+      (activeDesign() ? `<div class="chip idea">${esc(activeDesign().name)}: an idea on the structure as built, not the as-built<button class="linkbtn" data-act="design-off">Back to as built</button></div>` : "") +
+      (EDIT && !activeDesign() && state.edge && lineOf(state.edge.key, state.edge.ek) ? hudEdge() : "") +
+      (EDIT && !activeDesign() && triesCount() ? `<div class="chip try">Trying ${triesCount()} slab edge${triesCount() > 1 ? "s" : ""} at other distances: not the as-built<button class="linkbtn" data-act="clear-tries">Back to as built</button></div>` : "");
   }
 
   // ---------------------------------------------------------------- views and looks
@@ -943,10 +978,13 @@ ul.plain { margin: 0; padding-left: 18px; display: flex; flex-direction: column;
       m.needsUpdate = true;
     };
     const dark = isDark();
-    solid(AMAT.facade, R ? "#f5f5f2" : dark ? "#8a7d66" : "#d8cbb2", R ? 1 : 0.28);
-    solid(AMAT.fascia, "#f8f8f6", 1);
-    solid(AMAT.surround, "#fafaf8", 1);
-    ["external", "party", "corridor", "partition"].forEach((k) => solid(AMAT["plan-" + k], R ? "#f5f5f2" : PLANWALL[k], R ? 1 : 0.9));
+    const P = Object.assign({}, BASE_PALETTE, (activeDesign() || {}).palette || {});
+    solid(AMAT.facade, R ? P.facade : dark ? "#8a7d66" : "#d8cbb2", R ? 1 : 0.28);
+    solid(AMAT.fascia, P.fascia, 1);
+    solid(AMAT.surround, P.surround, 1);
+    ["external", "party", "corridor", "partition"].forEach((k) => solid(AMAT["plan-" + k], R ? P.facade : PLANWALL[k], R ? 1 : 0.9));
+    DESIGN_PARTS.forEach((k) => solid(AMAT[k], P[k], 1));
+    AMAT.water.color.set(P.water);
     AMAT.glass.vertexColors = R;
     AMAT.glass.color.set(R ? "#ffffff" : "#8fc0d6");
     AMAT.glass.opacity = R ? 0.93 : 0.4;
@@ -955,7 +993,8 @@ ul.plain { margin: 0; padding-left: 18px; display: flex; flex-direction: column;
     AMAT.glass.needsUpdate = true;
     AMAT.bglass.color.set(R ? "#c4dae4" : "#8fc0d6");
     AMAT.bglass.opacity = R ? 0.42 : 0.35;
-    AMAT.frame.color.set(R ? "#202427" : dark ? "#9aa6ad" : "#4a555c");
+    AMAT.frame.color.set(R ? P.frame : dark ? "#9aa6ad" : "#4a555c");
+    AMAT.metal.color.set(R ? P.metal : dark ? "#9aa6ad" : "#4a555c");
     scene.background = R ? skyTex : new THREE.Color(css("--canvas"));
     hemi.color.set(R ? "#eef2fa" : "#ffffff");
     hemi.groundColor.set(R ? "#b4aa9c" : "#8899a0");
@@ -1003,11 +1042,11 @@ ul.plain { margin: 0; padding-left: 18px; display: flex; flex-direction: column;
     belowLabels.forEach((sp) => (sp.visible = !!state.below && !!state.layers.foundations));
     const R = state.look === "render";
     objects.forEach((o) => {
-      let show = o.lvlIdx <= state.topLevel;
+      let show = o.lvlIdx <= state.topLevel && !o.designHidden;
       if (o.type === "surround" || o.type === "fascia") show = show && R;
       o.mesh.visible = show;
     });
-    glows.forEach((gl) => (gl.points.visible = gl.palms ? gl.lvlIdx <= state.topLevel : R && gl.lvlIdx < state.topLevel));
+    glows.forEach((gl) => (gl.points.visible = gl.palms ? gl.lvlIdx <= state.topLevel && (gl.design || designKey === "asbuilt") : R && gl.lvlIdx < state.topLevel));
     labelSprites.forEach((ls) => (ls.sprite.visible = ls.lvlIdx === state.topLevel));
     if (state.sel && state.sel.merged) hilite.visible = state.sel.lvlIdx <= state.topLevel && !!state.layers.architecture;
     markVisibility();
@@ -1270,7 +1309,7 @@ ul.plain { margin: 0; padding-left: 18px; display: flex; flex-direction: column;
   }
   // a tap on the skin or near a slab's edge picks the slab edge
   function pickEdge(o, point) {
-    if (!EDIT) return false;
+    if (!EDIT || designKey !== "asbuilt") return false;
     const d = o.data || {};
     const key = d.level;
     if (!EDIT.byKey[key] || !EDIT.byKey[key].edges.length) return false;
@@ -1760,6 +1799,7 @@ ul.plain { margin: 0; padding-left: 18px; display: flex; flex-direction: column;
     });
     $("hud").addEventListener("click", (ev) => {
       if (ev.target.closest("[data-act='clear-tries']")) clearTries();
+      if (ev.target.closest("[data-act='design-off']")) setDesign("asbuilt");
       if (ev.target.closest("[data-act='edge-panel']")) $("edge-panel").scrollIntoView({ block: "start", behavior: "smooth" });
     });
     Object.keys(tries).forEach(updateSlab);
@@ -1817,6 +1857,13 @@ ul.plain { margin: 0; padding-left: 18px; display: flex; flex-direction: column;
     const D = $("detail");
     if (!o) { D.innerHTML = `<p class="note">Tap a column, wall, lift core, beam or foundation to see its loads and checks${EDIT ? ", or a slab edge, balcony or outside wall to try it further out or in" : ", or a window or wall to see where it comes from"}.</p>`; return; }
     const d = o.data;
+    if (o.merged && d && d.level && activeDesign() && !KEEP_LEVELS.has(d.level) && (o.kind === "window" || DESIGN_WHAT[o.kind])) {
+      const what = o.kind === "window" ? (d.kind === "slider" ? "Glass doors" : "Window") : DESIGN_WHAT[o.kind];
+      const len = Math.hypot(d.b[0] - d.a[0], d.b[1] - d.a[1]);
+      D.innerHTML = `<h3>${what} <span class="note">&#xB7; ${lvName(d.level)}</span></h3>` + kv([["Length", fmt(len, 2) + " m"], ["Height", fmt(d.z1 - d.z0, 2) + " m"]]) +
+        `<p class="note" style="margin-top:8px">Part of ${esc(activeDesign().name)}: an idea for the look on the structure as built, not the as-built.</p>`;
+      return;
+    }
     if (o.kind === "window") {
       const len = Math.hypot(d.b[0] - d.a[0], d.b[1] - d.a[1]);
       const lz = (DATA.levels.find((l) => l.key === d.level) || {}).z || 0;
@@ -2202,6 +2249,181 @@ ul.plain { margin: 0; padding-left: 18px; display: flex; flex-direction: column;
     requestAnimationFrame(loop);
   }
 
+  // ---------------------------------------------------------------- design options
+  // designs.json (lexstruct/designs.py): three looks for the building on the structure as built. Each option is a
+  // skin from the 2nd floor up (walls, windows, fins, planters, balustrades, floor bands, downlights, palms, trees),
+  // new slab outlines and beams where nothing is poured yet, and a palette. The ground and 1st floors keep the
+  // as-built walls and windows. Choosing one changes only this page, and the choice is kept in this browser.
+  const DESIGN_KEY = "lex-model-design-v1";
+  const KEEP_LEVELS = new Set(["g", "1"]);
+  const BASE_PALETTE = { facade: "#f5f5f2", fascia: "#f8f8f6", surround: "#fafaf8", frame: "#202427", metal: "#202427", clad: "#cdae84", clad2: "#8a6a4c", timber: "#9b653b", planter: "#d9ccb6", deck: "#a8774c", green: "#4f7a35", green2: "#6c9944", bloom: "#c2477a", trunk: "#7a5a3c", pool: "#f3f1ec", water: "#3fb0cc", pv: "#243447" };
+  const DESIGN_PARTS = ["clad", "clad2", "timber", "planter", "deck", "green", "green2", "bloom", "trunk", "pool", "pv"];
+  const DESIGN_WHAT = { facade: "Outside wall", fascia: "Floor band", balustrade: "Glass balustrade", clad: "Stone cladding", clad2: "Dark stone cladding", timber: "Timber", metal: "Metal frame", planter: "Planter", deck: "Timber deck", green: "Planting", green2: "Planting", bloom: "Flowering plants", trunk: "Tree", pool: "Pool wall", water: "Pool", pv: "Solar panel", poolglass: "The pool's glass side" };
+  let DESIGNS = null, ASBUILT0 = null, designKey = "asbuilt", designBeams = [], designPalmGlows = [];
+  function activeDesign() {
+    return DESIGNS && designKey !== "asbuilt" ? DESIGNS.options.find((o) => o.key === designKey) || null : null;
+  }
+  function saveDesign() {
+    try {
+      localStorage.setItem(DESIGN_KEY, designKey);
+    } catch (e) {}
+  }
+  function savedDesign() {
+    try {
+      return localStorage.getItem(DESIGN_KEY) || "asbuilt";
+    } catch (e) {
+      return "asbuilt";
+    }
+  }
+  // the as-built skin: with the slab edges being tried for the as-built view, without them under an option
+  function asbuiltParts(withTries) {
+    if (!EDIT) return Object.assign({ sk: null }, ASBUILT0);
+    const sk = withTries ? EDIT.skin(tries, keepOn) : EDIT.skin({}, {});
+    return { walls: keepWalls.concat(sk.walls), windows: keepWindows.concat(sk.windows), lights: sk.lights, sk };
+  }
+  function setDesign(key) {
+    if (!DATA || !DESIGNS) return;
+    const D = key && key !== "asbuilt" ? DESIGNS.options.find((o) => o.key === key) || null : null;
+    designKey = D ? D.key : "asbuilt";
+    saveDesign();
+    dropEdge();
+    if (state.sel && state.sel.merged) {
+      state.sel = null;
+      hilite.visible = false;
+    }
+    const A = DATA.layers.architecture;
+    const base = asbuiltParts(!D);
+    if (!D) {
+      if (base.sk) {
+        useSkin(base.sk);
+        skinSigs = signatures(base.sk);
+      } else Object.assign(A, { walls: base.walls, windows: base.windows, lights: base.lights });
+    } else {
+      A.walls = base.walls.filter((w) => KEEP_LEVELS.has(w.level)).concat(D.walls);
+      A.windows = base.windows.filter((w) => KEEP_LEVELS.has(w.level)).concat(D.windows);
+      A.lights = base.lights.filter((l) => KEEP_LEVELS.has(l[3])).concat(D.lights);
+    }
+    const all = new Set(DATA.levels.map((l) => l.key));
+    clearArchitecture(all);
+    buildArchitecture(levelIndex(), all);
+    designPalms(D);
+    designSlabs(D);
+    designBeamsFor(D);
+    $("edges-box").hidden = !EDIT || !!D;
+    if (!D && EDIT) edgeUI();
+    designUI();
+    applyLook();
+  }
+  // slab outlines: the option's where it has new ones, else as built (or as tried, on the as-built view)
+  function designSlabs(D) {
+    objects.forEach((o) => {
+      if (o.kind !== "slab") return;
+      const s = o.data;
+      if (!s.outline0) s.outline0 = s.outline;
+      const out = D ? (D.slabs || {})[s.level] : null;
+      if (out) s.outline = out;
+      else if (!D && EDIT && tries[s.level] && skinNow && skinNow.outlines[s.level]) s.outline = skinNow.outlines[s.level].map(([x, y]) => [x / 1000, y / 1000]);
+      else s.outline = s.outline0;
+      o.mesh.geometry.dispose();
+      o.mesh.geometry = slabGeometry(s);
+    });
+  }
+  // beams: an option with new slabs has its own list for those floors (cantilevers run to the new edge)
+  function designBeamsFor(D) {
+    designBeams.forEach((o) => {
+      groups.beams.remove(o.mesh);
+      o.mesh.geometry.dispose();
+      const i = objects.indexOf(o);
+      if (i >= 0) objects.splice(i, 1);
+    });
+    designBeams = [];
+    const swap = new Set(D ? Object.keys(D.beams || {}) : []);
+    objects.forEach((o) => {
+      if (o.kind === "beam") o.designHidden = swap.has(o.data.level);
+    });
+    if (D) {
+      const lv = levelIndex();
+      Object.values(D.beams || {}).forEach((list) => list.forEach((b) => {
+        const o = addBeam(b, lv);
+        o.mesh.castShadow = o.mesh.receiveShadow = true;
+        designBeams.push(o);
+      }));
+    }
+    recolour();
+  }
+  function designPalms(D) {
+    designPalmGlows.forEach((gl) => {
+      groups.architecture.remove(gl.points);
+      gl.points.geometry.dispose();
+      const i = glows.indexOf(gl);
+      if (i >= 0) glows.splice(i, 1);
+    });
+    designPalmGlows = [];
+    if (!D || !(D.palms || []).length) return;
+    const lv = levelIndex(), by = {};
+    D.palms.forEach((p) => (by[p[4]] = by[p[4]] || []).push(p));
+    const vc = mat(0xffffff, { vertexColors: true });
+    Object.entries(by).forEach(([key, ps]) => {
+      const B = new Builder();
+      ps.forEach(([x, y, z, h]) => palmInto(B, x, y, z, h));
+      const m = B.mesh(vc);
+      if (!m) return;
+      m.castShadow = m.receiveShadow = true;
+      groups.architecture.add(m);
+      const gl = { points: m, lvlIdx: lv[key] ?? 0, base: m.position.clone(), palms: true, design: true };
+      glows.push(gl);
+      designPalmGlows.push(gl);
+    });
+  }
+  function designUI() {
+    const box = $("design-box");
+    if (!DESIGNS) {
+      box.hidden = true;
+      return;
+    }
+    box.hidden = false;
+    box.querySelectorAll("[data-design]").forEach((b) => b.setAttribute("aria-pressed", b.dataset.design === designKey ? "true" : "false"));
+    const D = activeDesign(), card = $("design-card"), ab = DESIGNS.asbuilt || {};
+    const m2 = (v) => fmt(v) + " m&#xB2;";
+    const colour = (c) => (/^#[0-9a-f]{6}$/i.test(c) ? c : "#cccccc");
+    if (!D) {
+      card.innerHTML = `<h3>As built</h3><p class="note">The slab edges as your as-built record has them today (the plans' figures where nothing is poured yet), with the architect's windows on them.</p>` +
+        kv([["Rooms, 2nd to 7th floor", m2(ab.rooms)], ["Balconies and terraces", `${m2(ab.outdoor)} <span class="note">${fmt(ab.covered)} under a slab</span>`],
+            ab.open_rooms ? ["Rooms with no slab over them", m2(ab.open_rooms)] : null]) +
+        `<p class="note" style="margin-top:8px">${esc((DESIGNS.built || {}).text || "")}</p>`;
+      return;
+    }
+    const f = D.figures || {};
+    const diff = (v, w) => {
+      const d = Math.round(v - w);
+      return d === 0 ? "the same as built" : `${d > 0 ? "+" : "&#x2212;"}${fmt(Math.abs(d))} on the as-built`;
+    };
+    const P = D.palette || {};
+    card.innerHTML = `<h3>${esc(D.name)}</h3><p class="note">${esc(D.about.short)}</p>` +
+      `<div class="swatches" aria-hidden="true">${["facade", "clad", "clad2", "timber", "frame", "green"].map((k) => `<i style="background:${colour(P[k])}"></i>`).join("")}</div>` +
+      `<ul>${D.about.points.map((p) => `<li>${esc(p)}</li>`).join("")}</ul>` +
+      kv([["Rooms, 2nd to 7th floor", `${m2(f.rooms)} <span class="note">${diff(f.rooms, ab.rooms)}</span>`],
+          ["Balconies and terraces", `${m2(f.outdoor)} <span class="note">${fmt(f.covered)} under a slab</span>`],
+          ["Front edge past grid 7, floors not poured", f.front_min === f.front_max ? `${fmt(f.front_min)} mm` : `${fmt(f.front_min)} to ${fmt(f.front_max)} mm`]]) +
+      `<p class="note" style="margin-top:10px"><b>Kept as built:</b> ${esc(D.about.kept)}</p>` +
+      `<p class="note" style="margin-top:6px"><b>For the engineer:</b> ${D.about.engineer.map(esc).join(" ")}</p>` +
+      `<p class="note" style="margin-top:6px">${esc(DESIGNS.note || "")}</p>`;
+  }
+  function designsReady(d) {
+    DESIGNS = d;
+    const A = DATA.layers.architecture || {};
+    ASBUILT0 = { walls: A.walls || [], windows: A.windows || [], lights: A.lights || [] };
+    $("design-box").addEventListener("click", (ev) => {
+      const b = ev.target.closest("[data-design]");
+      if (b) setDesign(b.dataset.design);
+    });
+    window.lexModel.design = setDesign;
+    window.lexModel.designKey = () => designKey;
+    const want = savedDesign();
+    if (want !== "asbuilt" && d.options.some((o) => o.key === want)) setDesign(want);
+    else designUI();
+  }
+
   function start(data) {
     DATA = data;
     maxN = Math.max(...data.layers.structure.columns.map((c) => (c.NG || 0) + (c.NQ || 0)), ...data.layers.structure.cores.map((c) => (c.NG || 0) + (c.NQ || 0)));
@@ -2239,15 +2461,25 @@ ul.plain { margin: 0; padding-left: 18px; display: flex; flex-direction: column;
   ["front", "corner", "east", "top", "below"].forEach((v) => $("view-" + v).addEventListener("click", () => setView(v)));
   $("levels").addEventListener("input", (e) => { state.topLevel = +e.target.value; state.below = false; applyVisibility(); });
 
-  const tryUrls = ["viewer-data.json", "../out/viewer-data.json"];
-  (async function load() {
-    for (const u of tryUrls) {
+  async function firstJson(urls) {
+    for (const u of urls) {
       try {
         const r = await fetch(u);
-        if (r.ok) return start(await r.json());
+        if (r.ok) return await r.json();
       } catch (e) {}
     }
-    $("loading").textContent = "The model data didn't load. Run structure/run.py, then open this page next to viewer-data.json.";
+    return null;
+  }
+  (async function load() {
+    const data = await firstJson(["viewer-data.json", "../out/viewer-data.json"]);
+    if (!data) {
+      $("loading").textContent = "The model data didn't load. Run structure/run.py, then open this page next to viewer-data.json.";
+      return;
+    }
+    start(data);
+    // the design options, if they are next to it (tools/make_designs.py)
+    const d = await firstJson(["designs.json", "../out/designs.json"]);
+    if (d && Array.isArray(d.options) && d.options.length) designsReady(d);
   })();
 })();
 </script>

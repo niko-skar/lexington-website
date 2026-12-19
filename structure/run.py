@@ -133,6 +133,11 @@ def main():
     (OUT / "results.json").write_text(json.dumps(results, indent=1, default=lambda o: o.item() if hasattr(o, "item") else (o.tolist() if hasattr(o, "tolist") else str(o))))
     export_viewer(b, a, d, results, OUT / "viewer-data.json")
     log(f"written {OUT/'results.json'}")
+    # the design options follow the as-built and the beams just written
+    sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
+    from make_designs import main as make_designs
+
+    make_designs(b)
 
 
 if __name__ == "__main__":

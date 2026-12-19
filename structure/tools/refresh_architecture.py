@@ -4,7 +4,8 @@ minutes): after a change to the windows, the layouts, the facade rules or the ba
     python3 structure/tools/refresh_architecture.py                  # structure/out/viewer-data.json
     LEX_PRIVATE=1 python3 structure/tools/refresh_architecture.py    # structure/private/out/viewer-data.json
 
-The analysis and its results stay as the last run.py left them.
+The analysis and its results stay as the last run.py left them. The design options (designs.json, next to
+viewer-data.json) are re-made too, as they follow the as-built.
 """
 from __future__ import annotations
 
@@ -15,6 +16,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from lexstruct.building import PRIVATE, ROOT, Building, private_on  # noqa: E402
 from lexstruct.export import architecture_layer, below_ground_layer  # noqa: E402
+from make_designs import main as make_designs  # noqa: E402
 
 
 def main():
@@ -30,6 +32,7 @@ def main():
     print(f"{path}: {len(arch['walls'])} wall pieces, {len(arch['windows'])} windows, {len(arch['lights'])} downlights")
     for k, v in rep.items():
         print(f"  floor {k}: {v}")
+    make_designs(b)
 
 
 if __name__ == "__main__":

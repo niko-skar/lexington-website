@@ -6,7 +6,7 @@ architecture (walls, windows, balconies, layouts, homes) and the site; MEP to fo
 
 ```
 python3 structure/run.py                          # builds the model, runs everything (about 4 minutes)
-python3 structure/tools/refresh_architecture.py   # only the viewer's architecture and site layers (seconds)
+python3 structure/tools/refresh_architecture.py   # only the viewer's architecture and site layers, and the designs (seconds)
 open structure/viewer/index.html                  # the 3D viewer (serve the repo folder: it fetches ../out/viewer-data.json)
 ```
 
@@ -78,6 +78,16 @@ To use the site's tapes, download the full backup from the admin As-built page
   ground floor slab. As built the basement is about 2.3 m high inside, so its floor is at -2.20, 0.85 m below the rest
   of the raft. Levels in `loads.json` > `foundation` > `raft` > `shown_at_mm`, the basement in `foundation` >
   `basement`; the analysis still has the raft right under the ground floor.
+- **Design options** (`lexstruct/designs.py`, written to `designs.json` next to `viewer-data.json` by run.py,
+  refresh_architecture.py or `tools/make_designs.py`): three looks on the structure as built, under *Design* at the top
+  of the Model tab. What is poured stays in all three: every slab up to the 2nd floor, the 3rd floor slab from G to N,
+  every column and both lift cores; the ground and 1st floors keep their walls and windows. *Warm modern* keeps
+  today's slab edges and dresses them in pale stone, timber fins and bronze. *One deep slab* gives every floor not yet
+  poured the same 1925 mm front edge, with deep balconies in the same bays all the way up. *The wave* curves the slabs
+  not yet poured in and out along the front, with planted edges and a sky pool on the roof. Each has its own slab
+  outlines and beams where the slabs change, a palette, figures against the as-built and notes for the engineer;
+  the choice is remembered in the browser and *Back to as built* puts the as-built (and any tries) back. Ideas only,
+  not checked by the engineer.
 - Getting round: drag to orbit, or fly with the keys: W/S forward and back along the view, A/D sideways, Q/E down and
   up, the arrows to look up, down, left and right, Shift to go faster.
 
