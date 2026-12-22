@@ -9,10 +9,12 @@ import {
   allBoxes,
   boxOf,
   boxStatus,
+  cantileverOf,
   chainLineOf,
   chainLines,
   chainOf,
   edgeDeviation,
+  edgeFront,
   edgeReaches,
   openingNeighbours,
   edgeSegment,
@@ -485,7 +487,8 @@ export function PlanView({
       );
     }
 
-    // Slab edge dimensions: how far each edge is from its grid line (the cantilevers).
+    // Slab edge dimensions: the cantilevers. Out from the front of the columns standing on the edge's grid line where
+    // there are any (Niko, 21 Dec 2026: "not through the middle of them"), else from the grid line itself.
     const corners = slabCorners(floor, "actual");
     if (corners && floor.slab) {
       floor.slab.edges.forEach((edge, i) => {
@@ -493,9 +496,12 @@ export function PlanView({
         const ref = linePos(floor, edge.axis, edge.ref, "actual");
         if (ref === null) return;
         const value = edge.actual ?? edge.design;
-        const lenPx = Math.abs(value) * k;
+        const front = edgeFront(floor, edge);
+        const from = front ? front.at : ref;
+        const shown = front ? (cantileverOf(floor, edge, front, value) ?? value) : value;
+        const lenPx = Math.abs(ref + value - from) * k;
         const segPx = Math.hypot(q[0] - p[0], q[1] - p[1]) * k;
-        if (!value || lenPx < 12 || segPx < 26) return;
+        if (Math.abs(ref + value - from) < 0.5 || lenPx < 12 || segPx < 26) return;
         const sel: Selection = { kind: "edge", key: edge._key };
         const hot = sameSel(selection, sel);
         const dev = edgeDeviation(floor, edge);
@@ -504,11 +510,11 @@ export function PlanView({
           : dev === null
             ? s.dimText
             : DIM_CLASS[statusFor(Math.abs(dev), tol)];
-        const label = mm(Math.abs(value));
+        const label = front && shown < 0 ? `−${mm(-shown)}` : mm(Math.abs(shown));
         const key = `edim${edge._key}`;
         if (edge.axis === "y") {
           const x = sx((p[0] + q[0]) / 2);
-          const y0 = sy(ref);
+          const y0 = sy(from);
           const y1 = sy(ref + value);
           if (x < -30 || x > W + 30) return;
           over.push(
@@ -524,7 +530,7 @@ export function PlanView({
           hits.push({ sel, x: x - 8, y: Math.min(y0, y1) - 4, w: 20 + label.length * 7, h: Math.abs(y1 - y0) + 8 });
         } else {
           const y = sy((p[1] + q[1]) / 2);
-          const x0 = sx(ref);
+          const x0 = sx(from);
           const x1 = sx(ref + value);
           if (y < -30 || y > H + 30) return;
           over.push(

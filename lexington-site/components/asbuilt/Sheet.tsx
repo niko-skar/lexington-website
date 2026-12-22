@@ -5,6 +5,8 @@ import { useState } from "react";
 import {
   boxKindWord,
   boxTitle,
+  frontText,
+  frontWhat,
   gridRef,
   KIND_LABEL,
   mm,
@@ -16,17 +18,20 @@ import {
 import {
   boxOf,
   boxStatus,
+  cantileverOf,
   chainLineOf,
   chainOf,
   clashesOf,
   deviationOf,
   edgeDeviation,
   edgeFigures,
+  edgeFront,
   edgePos,
   edgeReaches,
   edgeSegment,
   findBox,
   freeOn,
+  fromGridOf,
   gapFit,
   gapsAround,
   gapsOf,
@@ -117,6 +122,23 @@ function filledFrom(...parts: unknown[]): string {
   return JSON.stringify(parts, (k, v) => (k === "at" ? undefined : typeof v === "number" ? Math.round(v * 10) / 10 : v));
 }
 
+const capital = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
+
+/**
+ * A slab edge's own figure as it is shown (Niko, 21 Dec 2026): the cantilever, out from the front of the columns on
+ * its grid line where there are any (see edgeFront), else its distance from the grid line. `fromGrid` is the figure
+ * as kept: from the grid line.
+ */
+export function edgeOwn(floor: Floor, edge: SlabEdge, fromGrid: number): { from: string; value: number; text: string } {
+  const front = edgeFront(floor, edge);
+  const c = front ? cantileverOf(floor, edge, front, fromGrid) : null;
+  if (front && c !== null) {
+    const what = frontWhat(front.items);
+    return { from: `the front of ${what}`, value: c, text: capital(frontText(c, what)) };
+  }
+  return { from: `grid ${edge.ref}`, value: fromGrid, text: offsetText(edge.axis, fromGrid, edge.ref) };
+}
+
 /** A number typed by hand: "1,250" or " 300 " both work. */
 export function parseMm(text: string): number | null {
   const t = text.replace(/[,\s]/g, "");
@@ -183,7 +205,7 @@ export function Sheet({ floor, selection, tol, busy, onClose, onSave }: SheetPro
         edge.split === "step" ? "Step in the slab edge" : via ? `Slab edge, from ${boxTitle(selection.via!.list, via)}` : "Slab edge";
       const at = edgePos(floor, edge, "actual");
       const line = linePos(floor, edge.axis, edge.ref, "actual");
-      title = offsetText(edge.axis, at !== null && line !== null ? Math.round((at - line) * 10) / 10 : edge.design, edge.ref);
+      title = edgeOwn(floor, edge, at !== null && line !== null ? Math.round((at - line) * 10) / 10 : edge.design).text;
       const dev = edgeDeviation(floor, edge);
       chip =
         edge.split === "step" ? (
@@ -198,7 +220,7 @@ export function Sheet({ floor, selection, tol, busy, onClose, onSave }: SheetPro
       const fromVia = via ? ((via as TapeEl).edges?.find((f) => f.edge === edge._key)?.d ?? null) : null;
       body = (
         <EdgeBody
-          key={`${floor.key}:${edge._key}:${selection.via?.key ?? ""}:${filledFrom(edge, fromVia)}`}
+          key={`${floor.key}:${edge._key}:${selection.via?.key ?? ""}:${filledFrom(edge, fromVia, edgeFront(floor, edge)?.at ?? null)}`}
           floor={floor}
           edgeKey={edge._key}
           via={selection.via}
@@ -1263,14 +1285,20 @@ function EdgeBody({
 }) {
   const edge = floor.slab?.edges.find((e) => e._key === edgeKey);
   const current = edge ? (edge.actual ?? edge.design) : 0;
+  // Typed as the cantilever, out from the front of the columns on its grid line where there are any (Niko, 21 Dec
+  // 2026: "not through the middle of them"). It is still kept as the distance from the grid line.
+  const front = edge ? edgeFront(floor, edge) : null;
+  const frontNow = edge && front ? cantileverOf(floor, edge, front, current) : null;
   const reach = via
     ? edgeReaches(floor).find((r) => r.edge._key === edgeKey && r.item.list === via.list && r.item.el._key === via.key)
     : undefined;
   const viaEl = via ? (findBox(floor, via.list, via.key) as TapeEl | undefined) : undefined;
   const viaItem: TapeItem | null = via && viaEl ? { list: via.list, el: viaEl } : null;
   const mine = viaEl?.edges?.find((f) => f.edge === edgeKey);
-  const [text, setText] = useState(mm(Math.abs(current)));
-  const [neg, setNeg] = useState(current === 0 ? (edge?.design ?? 0) < 0 : current < 0);
+  const [text, setText] = useState(mm(Math.abs(frontNow ?? current)));
+  const [neg, setNeg] = useState(
+    frontNow !== null ? frontNow < 0 : current === 0 ? (edge?.design ?? 0) < 0 : current < 0,
+  );
   const [fromText, setFromText] = useState(mine ? mm(mine.d) : "");
   // A split waiting on which piece a column's figure is for (the grid line runs through that column).
   const [asking, setAsking] = useState<string | null>(null);
@@ -1284,20 +1312,32 @@ function EdgeBody({
   const span = seg
     ? `${nearestLine(floor, along, seg[0][along === "x" ? 0 : 1])} to ${nearestLine(floor, along, seg[1][along === "x" ? 0 : 1])}`
     : "";
-  const words = edge.axis === "x" ? ["left", "right"] : ["above", "below"];
+  const what = front ? frontWhat(front.items) : "";
+  // Which side: of the grid line, or for a cantilever, in front of the columns or behind their front.
+  const sides = front
+    ? [
+        { word: "in\u00a0front", neg: false },
+        { word: "behind", neg: true },
+      ]
+    : (edge.axis === "x" ? ["left", "right"] : ["above", "below"]).map((word, k) => ({ word, neg: k === 0 }));
   const typed = parseMm(text);
-  const value = typed === null ? null : neg ? -typed : typed;
+  const signed = typed === null ? null : neg ? -typed : typed;
+  // Kept from the grid line: where the faces are now, plus the cantilever.
+  const value = signed === null ? null : front ? fromGridOf(floor, edge, front, signed) : signed;
+  const frontDesign = front ? cantileverOf(floor, edge, front, edge.design, "design") : null;
   const isStep = edge.split === "step";
   const label = isStep ? `Step in the slab edge at grid ${edge.ref}` : `Slab edge by ${span}`;
 
   const save = async () => {
-    if (value === null) return;
+    if (value === null || signed === null) return;
     await onSave(
       [
         { path: pathOf("slab.edges", edge._key, "actual"), value },
         { path: pathOf("slab.edges", edge._key, "at"), value: nowIso() },
       ],
-      `${label}: ${offsetText(edge.axis, value, edge.ref)}${!isStep && Math.round(value) !== Math.round(edge.design) ? ` (drawing ${mm(Math.abs(edge.design))})` : ""}`,
+      front
+        ? `${label}: ${frontText(signed, what)}, ${offsetText(edge.axis, value, edge.ref)}${frontDesign !== null && Math.round(signed) !== Math.round(frontDesign) ? ` (drawing ${mm(frontDesign)})` : ""}`
+        : `${label}: ${offsetText(edge.axis, value, edge.ref)}${!isStep && Math.round(value) !== Math.round(edge.design) ? ` (drawing ${mm(Math.abs(edge.design))})` : ""}`,
       edge._key,
     );
   };
@@ -1405,7 +1445,10 @@ function EdgeBody({
         </p>
       ) : (
         <p className={s.fact}>
-          <span className={s.factStrong}>Drawing:</span> {offsetText(edge.axis, edge.design, edge.ref)}
+          <span className={s.factStrong}>Drawing:</span>{" "}
+          {front && frontDesign !== null
+            ? `${frontText(frontDesign, what)} (${offsetText(edge.axis, edge.design, edge.ref)})`
+            : offsetText(edge.axis, edge.design, edge.ref)}
           {span && `, running ${span}`}.
         </p>
       )}
@@ -1416,11 +1459,17 @@ function EdgeBody({
       )}
       {edge.at && <p className={s.fact}>Measured {when(edge.at)}.</p>}
       <div>
-        <div className={s.blockTitle}>As built (mm from grid {edge.ref})</div>
+        <div className={s.blockTitle}>As built (mm from {front ? `the front of ${what}` : `grid ${edge.ref}`})</div>
         <div className={s.faceRow}>
           <label className={s.faceLabel} htmlFor="edge-v">
             Edge
-            <small>from grid {edge.ref}</small>
+            <small>
+              {front
+                ? front.items.length <= 2
+                  ? `from ${front.items.map(itemRef).join(" and ")}`
+                  : "from their faces"
+                : `from grid ${edge.ref}`}
+            </small>
           </label>
           <input
             id="edge-v"
@@ -1430,25 +1479,40 @@ function EdgeBody({
             onChange={(e) => setText(e.target.value)}
             onFocus={(e) => e.target.select()}
           />
-          <span className={s.side} role="group" aria-label={`Which side of grid ${edge.ref}`}>
-            {words.map((word, i2) => (
+          <span
+            className={s.side}
+            role="group"
+            aria-label={front ? `In front of ${what}, or behind their front` : `Which side of grid ${edge.ref}`}
+          >
+            {sides.map((o) => (
               <button
-                key={word}
+                key={o.word}
                 type="button"
-                className={neg === (i2 === 0) ? s.sideOn : s.sideBtn}
-                aria-pressed={neg === (i2 === 0)}
-                onClick={() => setNeg(i2 === 0)}
+                className={neg === o.neg ? s.sideOn : s.sideBtn}
+                aria-pressed={neg === o.neg}
+                onClick={() => setNeg(o.neg)}
               >
-                {word}
+                {o.word}
               </button>
             ))}
           </span>
         </div>
-        {value !== null && Math.round(value) !== Math.round(edge.design) && (
-          <div className={s.derived} style={{ marginTop: 10 }}>
-            {signedMm(Math.abs(value) - Math.abs(edge.design))} mm against the drawing
-          </div>
-        )}
+        {front
+          ? value !== null &&
+            signed !== null && (
+              <div className={s.derived} style={{ marginTop: 10 }}>
+                {offsetText(edge.axis, value, edge.ref)}
+                {frontDesign !== null && Math.round(signed) !== Math.round(frontDesign)
+                  ? ` · ${signedMm(signed - frontDesign)} mm against the drawing`
+                  : ""}
+              </div>
+            )
+          : value !== null &&
+            Math.round(value) !== Math.round(edge.design) && (
+              <div className={s.derived} style={{ marginTop: 10 }}>
+                {signedMm(Math.abs(value) - Math.abs(edge.design))} mm against the drawing
+              </div>
+            )}
         <div className={s.row} style={{ marginTop: 12 }}>
           <button type="button" className={s.btnPrimary} disabled={busy || value === null} onClick={save}>
             Save
@@ -1609,6 +1673,8 @@ function FitExplain({ floor, fit, tol }: { floor: Floor; fit: FigureFit; tol: To
   const r = resolveFloor(floor);
   const from = r.fixed ? itemRef(r.fixed) : "the fixed point";
   let what = "";
+  let typedShown = fit.typed;
+  let fittedShown = fit.fitted;
   const checks: string[] = [];
   let others: string[] = [];
   if (fit.kind === "gap" && fit.prev && fit.next) {
@@ -1634,11 +1700,14 @@ function FitExplain({ floor, fit, tol }: { floor: Floor; fit: FigureFit; tol: To
       .map((f) =>
         f.kind === "edge"
           ? `${itemRef(f.item!)} ${mm(f.typed)} (${fitWord(f, tol)})`
-          : `from grid ${f.edge!.ref} ${mm(f.typed)} (${fitWord(f, tol)})`,
+          : `from ${edgeOwn(floor, f.edge!, f.typed).from} ${mm(edgeOwn(floor, f.edge!, f.typed).value)} (${fitWord(f, tol)})`,
       );
   } else if (fit.kind === "edgeGrid" && fit.edge) {
-    what = `the edge from grid ${fit.edge.ref}`;
-    checks.push(`The edge from grid ${fit.edge.ref} (${mm(fit.typed)})`);
+    const own = edgeOwn(floor, fit.edge, fit.typed);
+    typedShown = own.value;
+    fittedShown = edgeOwn(floor, fit.edge, fit.fitted).value;
+    what = `the edge from ${own.from}`;
+    checks.push(`The edge from ${own.from} (${mm(own.value)})`);
     others = r.fits
       .filter((f) => f.kind === "edge" && f.edge?._key === fit.edge!._key)
       .map((f) => `${itemRef(f.item!)} ${mm(f.typed)} (${fitWord(f, tol)})`);
@@ -1651,7 +1720,7 @@ function FitExplain({ floor, fit, tol }: { floor: Floor; fit: FigureFit; tol: To
     <div className={out > tol.warn ? s.clashNote : s.warnNote}>
       <p>
         <b>{mm(out)} mm out.</b> With every grid line straight from {from}, your other figures make {what}{" "}
-        {mm(fit.fitted)}, not the {mm(fit.typed)} you taped. Nothing was moved for it. Tape again:
+        {mm(fittedShown)}, not the {mm(typedShown)} you taped. Nothing was moved for it. Tape again:
       </p>
       <ul className={s.clashList}>
         {checks.map((c) => (
@@ -1798,8 +1867,9 @@ export function ClashNotice({
       : c.kind === "edge"
         ? `${itemRef(c.item!)} to the edge`
         : c.kind === "edgeGrid"
-          ? `Edge from grid ${c.edge!.ref}`
+          ? `Edge from ${edgeOwn(floor, c.edge!, c.typed).from}`
           : `Grid ${c.from!.id} to ${c.to!.id}`;
+  const shown = (c: FigureFit) => (c.kind === "edgeGrid" && c.edge ? edgeOwn(floor, c.edge, c.typed).value : c.typed);
   return (
     <div className={s.clashBar} role="status">
       <span className={s.clashBarTitle}>
@@ -1808,7 +1878,7 @@ export function ClashNotice({
       <span className={s.clashChips}>
         {clashes.slice(0, 4).map((c, i) => (
           <button key={`${c.kind}${i}`} type="button" className={s.clashChip} onClick={() => onSelect(pick(c))}>
-            {label(c)} {mm(c.typed)} · {mm(Math.abs(c.off))} mm out
+            {label(c)} {mm(shown(c))} · {mm(Math.abs(c.off))} mm out
           </button>
         ))}
         {clashes.length > 4 && <span className={s.hint}>and {clashes.length - 4} more</span>}

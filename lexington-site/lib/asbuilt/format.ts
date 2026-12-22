@@ -26,6 +26,22 @@ export function offsetText(axis: Axis, v: number, line: string): string {
   return `${Math.abs(r)} ${sideWord(axis, r)} grid ${line}`;
 }
 
+/** What a slab edge's cantilever is measured from (see edgeFront): "the columns", "the wall", "the lift core". */
+export function frontWhat(items: { list: "columns" | "cores"; el: object }[]): string {
+  const kinds = new Set(
+    items.map((it) => (it.list === "cores" ? "lift core" : "kind" in it.el && it.el.kind === "wall" ? "wall" : "column")),
+  );
+  const word = kinds.size === 1 ? Array.from(kinds)[0] : "column";
+  return `the ${word}${items.length > 1 ? "s" : ""}`;
+}
+
+/** A cantilever in words (Niko, 21 Dec 2026): "500 in front of the columns", "flush with the wall". */
+export function frontText(cantilever: number, what: string): string {
+  const r = Math.round(cantilever);
+  if (r === 0) return `flush with ${what}`;
+  return r > 0 ? `${r} in front of ${what}` : `${-r} behind the front of ${what}`;
+}
+
 /** How a box moved from the drawing, in words: "12 right, 5 up". */
 export function moveText(dx: number, dy: number): string {
   const parts: string[] = [];

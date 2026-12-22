@@ -976,6 +976,73 @@ export function edgeReaches(floor: Floor, maxReach = 3000): EdgeReach[] {
   return out;
 }
 
+/**
+ * The columns, walls and lift cores a slab edge's cantilever is measured from (Niko, 21 Dec 2026: "when i change it it
+ * changes the cantilever from in front of the columns, not through the middle of them"): those standing on the edge's
+ * own grid line, along its length, whose face looks at the edge on the drawing. Null where nothing stands on that line
+ * (the edge is then measured from the grid line, as before) and for the step where an edge was split. Only how the
+ * edge's own figure is shown and typed: it is still kept as a distance from its grid line (SlabEdge.actual).
+ */
+export interface EdgeFront {
+  items: TapeItem[];
+  /** +1 where the edge lies past their faces down or across the page (faces b or r), -1 up or to the left (t or l). */
+  dir: 1 | -1;
+  /** Where their faces are, mm across or down the page: as built, and on the drawing (the middle, should they differ). */
+  at: number;
+  design: number;
+}
+
+export function edgeFront(floor: Floor, edge: SlabEdge): EdgeFront | null {
+  if (edge.split === "step" || !floor.slab) return null;
+  const corners = slabCorners(floor, "actual");
+  const i = floor.slab.edges.findIndex((e) => e._key === edge._key);
+  if (!corners || i < 0) return null;
+  const [p, q] = edgeSegment(corners, i);
+  const across = edge.axis === "y";
+  const lo = Math.min(across ? p[0] : p[1], across ? q[0] : q[1]);
+  const hi = Math.max(across ? p[0] : p[1], across ? q[0] : q[1]);
+  const items: TapeItem[] = [];
+  const at: number[] = [];
+  const design: number[] = [];
+  let dir: 1 | -1 | null = null;
+  const faceAt = (b: Box, face: Face) => (face === "t" ? b.y0 : face === "b" ? b.y1 : face === "l" ? b.x0 : b.x1);
+  for (const list of ["columns", "cores"] as const) {
+    for (const el of floor[list] as TapeEl[]) {
+      if ((across ? el.y : el.x) !== edge.ref) continue;
+      const b = boxOf(floor, el, "actual");
+      const d = boxOf(floor, el, "design");
+      if (!b || !d) continue;
+      const along = across ? (b.x0 + b.x1) / 2 : (b.y0 + b.y1) / 2;
+      if (along < lo - 1 || along > hi + 1) continue;
+      const face = faceToward(floor, el, edge);
+      if (!face) continue;
+      const side = face === "b" || face === "r" ? 1 : -1;
+      if (dir !== null && dir !== side) return null;
+      dir = side;
+      items.push({ list, el });
+      at.push(faceAt(b, face));
+      design.push(faceAt(d, face));
+    }
+  }
+  if (!items.length || dir === null) return null;
+  const mid = (v: number[]) => (Math.min(...v) + Math.max(...v)) / 2;
+  return { items, dir, at: mid(at), design: mid(design) };
+}
+
+/** The cantilever for a distance from the edge's grid line: from the faces out to the edge (negative = behind them). */
+export function cantileverOf(floor: Floor, edge: SlabEdge, front: EdgeFront, fromGrid: number, mode: Mode = "actual"): number | null {
+  const line = linePos(floor, edge.axis, edge.ref, mode);
+  if (line === null) return null;
+  return round1(front.dir * (line + fromGrid - (mode === "actual" ? front.at : front.design)));
+}
+
+/** The distance from the edge's grid line that puts it `cantilever` out from the faces, as built. */
+export function fromGridOf(floor: Floor, edge: SlabEdge, front: EdgeFront, cantilever: number): number | null {
+  const line = linePos(floor, edge.axis, edge.ref, "actual");
+  if (line === null) return null;
+  return round1(front.at + front.dir * cantilever - line);
+}
+
 export interface OpeningNeighbour {
   side: "left" | "right" | "up" | "down";
   item: TapeItem;

@@ -1,6 +1,6 @@
 "use client";
 
-import { boxTitle, gridRef, KIND_LABEL, mm, offsetText } from "@/lib/asbuilt/format";
+import { boxTitle, gridRef, KIND_LABEL, mm } from "@/lib/asbuilt/format";
 import {
   boxOf,
   boxStatus,
@@ -17,7 +17,7 @@ import type { Axis, BoxEl, BoxList, Floor, Selection, Tolerance } from "@/lib/as
 
 import s from "./AsBuilt.module.css";
 import { MeasureLines } from "./LineEditor";
-import { StatusChip, type SaveFn } from "./Sheet";
+import { edgeOwn, StatusChip, type SaveFn } from "./Sheet";
 
 interface Props {
   floor: Floor;
@@ -129,7 +129,7 @@ export function ListView({ floor, tol, busy, selection, onSelect, onSave, onAddV
       {floor.slab && corners && (
         <section className={s.group}>
           <h3 className={s.groupTitle}>
-            Slab edges <small>how far each edge is from its grid line</small>
+            Slab edges <small>how far each edge is from the columns on its grid line, or from the line</small>
           </h3>
           <div className={s.items}>
             {floor.slab.edges.map((edge, i) => {
@@ -148,7 +148,7 @@ export function ListView({ floor, tol, busy, selection, onSelect, onSave, onAddV
                   <span>
                     <span className={s.itemName}>
                       {edge.split === "step" ? "Step " : ""}
-                      {offsetText(edge.axis, edge.actual ?? edge.design, edge.ref)}
+                      {edgeOwn(floor, edge, edge.actual ?? edge.design).text}
                     </span>
                     <span className={s.itemSub}>
                       {edge.split === "step" ? " · where the edge was split" : ` · runs ${span}${edge.split === "part" ? " (split off)" : ""}`}
