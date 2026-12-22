@@ -7,17 +7,26 @@
  * up for themselves: this pack is the whole of what they are told, and the fact
  * check (factcheck.ts) holds every number they write against the same pack.
  *
- * Left out on purpose: the Invest page's upfront-discount table and 12-month
- * schedule (they conflict with the current offer), rental figures and the yield
- * (no income or return claims), and anything not on the website.
+ * Everything a buyer can read on the website is in here (Niko, 22 Dec 2026: "any information that is on the website it
+ * can serve to customers, you know the building management costs, so why does it keep handing it over to me?"): the
+ * homes and the offer, the building fee (the Invest page's guide and each home's estimate, as the price calculator
+ * shows it), reserving and paying, the finishes and what each includes, parking and storage, the amenities and the
+ * building's features, the location and the drive times, the developer's story, and the pages that say more.
+ * The rental guide figures and the projected yield are only given when asked for (factPackText's rentals option, and
+ * the fact check allows them only when the person asked about renting): ads and posts never get them.
+ *
+ * Left out on purpose: the Invest page's old upfront-discount table and 12-month schedule (they conflicted with the
+ * current offer), the developer company's name (CLAIMS in factcheck.ts), and anything not on the website.
  *
  * Pure: lib/agents/facts.ts loads the data from Sanity; this file only reads it.
  */
 import { SQFT_PER_SQM } from "@/lib/area";
+import { FEE_PER_SQM, monthlyFee } from "@/lib/calculator";
 import { extrasFor } from "@/lib/extras";
 import { formatUSD } from "@/lib/format";
 import { googleMapsUrl } from "@/lib/maps";
 import { has3DModel } from "@/lib/models3d";
+import { NEARBY_PLACES } from "@/lib/places";
 import { RESERVATION_FEE_USD, unitTypeFor } from "@/lib/reservation/config";
 import { ESTIMATED_COMPLETION, POSTAL_ADDRESS, SITE_URL } from "@/lib/seo";
 import { freeTimesText, type SlotKey } from "@/lib/siteVisits/shared";
@@ -37,10 +46,15 @@ export interface RawFacts {
   }>;
   promoBanner?: OfferSettings | null;
   contact: { phone: string; email: string; office: string };
-  tiers: Array<{ key: string; name: string; ratePerSqm: number; badge?: string | null }>;
+  /** The finish packages, with what each includes (the Residences page's cards). */
+  tiers: Array<{ key: string; name: string; ratePerSqm: number; badge?: string | null; description?: string | null; features?: string[] | null; note?: string | null }>;
   mortgage: { note?: string; rows?: Array<{ milestone: string; timeframe: string; option1: string }> } | null;
-  serviceCharge: { description?: string; coveredItems?: string[]; note?: string } | null;
-  amenities: Array<{ name: string; category: string }>;
+  /** The Invest page's "Ongoing costs": guide is its small "As a guide: about US$1–2 per m² a month." line. */
+  serviceCharge: { description?: string; coveredItems?: string[]; note?: string; guide?: string | null } | null;
+  /** caption: the line the Amenities page shows for it ("An 8.6-metre pool, half indoors and half outdoors, …"). */
+  amenities: Array<{ name: string; category: string; caption?: string | null }>;
+  /** The Invest page's "Buy to Rent" guide figures: rent a month by kind of home ("$900–$1,300/mo"), the projected yield. */
+  rentals?: { studioRange?: string | null; oneBedroomRange?: string | null; twoBedroomRange?: string | null; projectedYieldPct?: number | null } | null;
   /** The newest site update posted with the progress reporter, if any. */
   latestUpdate?: { date: string; title?: string; text?: string } | null;
   /** VAT on the prices (Site settings; off until registered). */
@@ -100,6 +114,25 @@ export interface UnitFact {
   has3D: boolean;
   /** The lowest finish the unit is sold with ("Standard", or "Premium" for the penthouses). */
   baseFinish: string;
+  /** Its building management fee, estimated, in dollars a month: low and high, as the price calculator shows it. */
+  feeLowUSD?: number;
+  feeHighUSD?: number;
+}
+
+/** A finish package as the Residences page shows it: its line, what it includes and its small print. */
+export interface FinishFact {
+  name: string;
+  ratePerSqm: number;
+  badge: string | null;
+  description?: string;
+  includes?: string[];
+  note?: string;
+}
+
+/** The Invest page's rental guide: rent a month for each kind of home ("$900–$1,300 a month"), and the projected yield. */
+export interface RentalsFact {
+  ranges: Array<{ kind: string; text: string; low: number; high: number }>;
+  yieldPct: number | null;
 }
 
 export interface FactPack {
@@ -113,17 +146,42 @@ export interface FactPack {
   /** VAT on the prices: while on, every price here already has the VAT in it, as the website shows it. */
   vat: Vat;
   reservationFeeUSD: number;
-  finishes: Array<{ name: string; ratePerSqm: number; badge: string | null }>;
+  finishes: FinishFact[];
   extras: string[];
   mortgage: { note: string; steps: string[] } | null;
-  serviceCharge: { description: string; covers: string[]; note: string } | null;
-  amenities: { rooftop: string[]; signature: string[]; building: string[] };
+  /** guide: the Invest page's guide figure line ("As a guide: about US$1–2 per m² a month."), "" when it has none. */
+  serviceCharge: { description: string; covers: string[]; note: string; guide?: string } | null;
+  /** about: the line the Amenities page shows for an amenity, where it has one. */
+  amenities: { rooftop: string[]; signature: string[]; building: string[]; about?: Array<{ name: string; text: string }> };
+  /** The rental guide (only given to whoever asks about renting out: factPackText's rentals option). */
+  rentals?: RentalsFact | null;
+  /** The drive from the building to the places nearby, as the home page gives them. */
+  nearby?: ReadonlyArray<{ place: string; time: string }>;
   completion: string;
   latestUpdate: { date: string; title: string; text: string } | null;
   contact: { phone: string; email: string; office: string };
   address: string;
   /** map: the building's Google Maps pin (lib/maps), or "" where it must not be used (ads). */
-  links: { residences: string; reserve: string; gallery: string; amenities: string; progress: string; contact: string; visit: string; map: string };
+  links: {
+    residences: string;
+    reserve: string;
+    gallery: string;
+    amenities: string;
+    progress: string;
+    contact: string;
+    visit: string;
+    map: string;
+    /** How to Buy (/invest): prices, payment plans, the mortgage, the building fee. */
+    invest?: string;
+    /** The price calculator: any home's payments and building fee. */
+    calculator?: string;
+    /** Buying from abroad, step by step. */
+    abroad?: string;
+    /** The developer's story. */
+    about?: string;
+    /** Today's price list as a PDF, by email or WhatsApp (the form on the How to Buy page). */
+    priceList?: string;
+  };
   /** The Residences page showing one kind of home only, cheapest first (/residences?type=2-bed): the kinds still available. */
   typeLinks?: Array<{ label: string; url: string }>;
   /** The site-visit hours free to book now (only the chat assistant is given them: it can book one). */
@@ -290,11 +348,16 @@ export function buildFactPack(raw: RawFacts, today: string): FactPack {
       reserveLink: `${SITE_URL}/reserve?unit=${q}`,
       has3D: has3DModel(u.unitNumber),
       baseFinish: tierName(u.minPackageTier),
+      // The price calculator's estimate for the home (lib/calculator monthlyFee), so "what's the service charge?" has
+      // an answer for each home (Niko, 22 Dec 2026).
+      feeLowUSD: monthlyFee(u.areaSqm)[0],
+      feeHighUSD: monthlyFee(u.areaSqm)[1],
     };
   });
 
   const mortgageSteps = (raw.mortgage?.rows ?? []).map((r) => `${r.milestone}: ${r.option1} (${r.timeframe})`);
   const byCategory = (category: string) => raw.amenities.filter((a) => a.category === category).map((a) => a.name);
+  const clean = (s: string | null | undefined) => (s ?? "").replace(/\s+/g, " ").trim();
 
   return {
     today,
@@ -303,7 +366,14 @@ export function buildFactPack(raw: RawFacts, today: string): FactPack {
     nextOffer,
     vat,
     reservationFeeUSD: RESERVATION_FEE_USD,
-    finishes: raw.tiers.map((t) => ({ name: t.name, ratePerSqm: shown(t.ratePerSqm), badge: t.badge ?? null })),
+    finishes: raw.tiers.map((t) => ({
+      name: t.name,
+      ratePerSqm: shown(t.ratePerSqm),
+      badge: t.badge ?? null,
+      description: clean(t.description),
+      includes: (t.features ?? []).map(clean).filter(Boolean),
+      note: clean(t.note),
+    })),
     extras: extrasFor(vat).map((e) => e.title),
     mortgage: raw.mortgage?.note || mortgageSteps.length ? { note: raw.mortgage?.note ?? "", steps: mortgageSteps } : null,
     serviceCharge: raw.serviceCharge?.description
@@ -311,9 +381,17 @@ export function buildFactPack(raw: RawFacts, today: string): FactPack {
           description: raw.serviceCharge.description,
           covers: raw.serviceCharge.coveredItems ?? [],
           note: raw.serviceCharge.note ?? "",
+          guide: clean(raw.serviceCharge.guide),
         }
       : null,
-    amenities: { rooftop: byCategory("rooftop"), signature: byCategory("signature"), building: byCategory("building feature") },
+    amenities: {
+      rooftop: byCategory("rooftop"),
+      signature: byCategory("signature"),
+      building: byCategory("building feature"),
+      about: raw.amenities.filter((a) => clean(a.caption)).map((a) => ({ name: a.name, text: clean(a.caption) })),
+    },
+    rentals: rentalsFrom(raw.rentals),
+    nearby: NEARBY_PLACES,
     completion: `${ESTIMATED_COMPLETION.monthName} ${ESTIMATED_COMPLETION.year} (an estimate)`,
     latestUpdate: raw.latestUpdate?.date
       ? { date: raw.latestUpdate.date, title: raw.latestUpdate.title ?? "", text: raw.latestUpdate.text ?? "" }
@@ -329,9 +407,32 @@ export function buildFactPack(raw: RawFacts, today: string): FactPack {
       contact: `${SITE_URL}/contact`,
       visit: `${SITE_URL}/visit`,
       map: googleMapsUrl(),
+      invest: `${SITE_URL}/invest`,
+      calculator: `${SITE_URL}/price-calculator`,
+      abroad: `${SITE_URL}/buying-from-abroad`,
+      about: `${SITE_URL}/about`,
+      priceList: `${SITE_URL}/invest#price-list`,
     },
     typeLinks: typeLinksFor(units),
   };
+}
+
+/** The Invest page's rent ranges ("$900–$1,300/mo"), as it shows them ("$900–$1,300 a month"), with their figures. */
+export function rentalsFrom(raw: RawFacts["rentals"]): RentalsFact | null {
+  if (!raw) return null;
+  const kinds: Array<[string, string | null | undefined]> = [
+    ["Studio", raw.studioRange],
+    ["1 bedroom", raw.oneBedroomRange],
+    ["2 bedroom", raw.twoBedroomRange],
+  ];
+  const ranges = kinds.flatMap(([kind, range]) => {
+    const text = (range ?? "").replace(/\s*\/\s*mo(?:nth)?\.?\s*$/i, "").trim();
+    const m = /\$?\s?([\d,]+)\s*[–—-]\s*\$?\s?([\d,]+)/.exec(text);
+    if (!m) return [];
+    return [{ kind, text: `${text} a month`, low: Number(m[1].replace(/,/g, "")), high: Number(m[2].replace(/,/g, "")) }];
+  });
+  const yieldPct = typeof raw.projectedYieldPct === "number" && raw.projectedYieldPct > 0 ? raw.projectedYieldPct : null;
+  return ranges.length || yieldPct != null ? { ranges, yieldPct } : null;
 }
 
 /** The words the Residences page takes for one kind of home (components/UnitFinder.tsx), and what to call them. */
@@ -372,8 +473,12 @@ export function availableListLink(types: ReadonlyArray<string>): { url: string; 
   return { url: `${SITE_URL}/residences?status=available`, label: "homes" };
 }
 
-/** The pack as the plain text Claude is given. Everything a reply may say is in here. */
-export function factPackText(pack: FactPack): string {
+/**
+ * The pack as the plain text Claude is given. Everything a reply may say is in here.
+ * buyer: for someone asking us (the chat assistant, the replies to enquiries), not for ads: adds the rental guide
+ * figures (to give only when asked) and the developer's past work.
+ */
+export function factPackText(pack: FactPack, opts: { buyer?: boolean } = {}): string {
   const lines: string[] = [];
   const add = (...more: string[]) => lines.push(...more);
 
@@ -384,8 +489,17 @@ export function factPackText(pack: FactPack): string {
     // Niko, 14 Dec 2026, after a buyer asked for the GPS location and the assistant left it to him: "Why can't the
     // assistant look it up and serve it instead of asking me? ... it's on the website".
     ...(pack.links.map ? [`- Its pin on Google Maps, for anyone who asks where it is, for the location, GPS or directions: ${pack.links.map}`] : []),
+    ...(pack.nearby?.length ? [`- The drive from the building, as the website gives it: ${pack.nearby.map((p) => `${p.place} ${p.time}`).join(", ")}.`] : []),
     `- Under construction. Estimated completion: ${pack.completion}.`,
-    `- Photos of the building work so far: ${pack.links.progress}`
+    `- Photos of the building work so far: ${pack.links.progress}`,
+    "- Floor plans: every home's plan is on the website (its link in the UNITS list; those marked \"has a 3D plan\" can be seen in 3D too). The homes are designed around natural light, cross ventilation and generous storage. Full drawings of any floor or unit are available on request: the team sends them.",
+    ...(pack.links.about
+      ? [
+          opts.buyer
+            ? `- Built by a family company, building in Ghana since the 1960s, three generations: the planning of Tema in the 1960s, MTN's headquarters in Accra, a resort and spa in Romania, showrooms in London, Accra and Abidjan, and a six-bedroom home in Shiashie. Their story: ${pack.links.about}`
+            : `- Built by a family company, building in Ghana since the 1960s. Their story: ${pack.links.about}`,
+        ]
+      : [])
   );
   if (pack.latestUpdate) {
     add(`- Latest site update (${longDate(pack.latestUpdate.date)}): ${[pack.latestUpdate.title, pack.latestUpdate.text].filter(Boolean).join(". ")}`);
@@ -418,7 +532,10 @@ export function factPackText(pack: FactPack): string {
   add(
     "RESERVING",
     `- A reservation fee of ${formatUSD(pack.reservationFeeUSD)}${feeVatSuffix(pack.vat)} holds a residence: it is the standard deposit. Each available unit has its own reserve link below; the general one is ${pack.links.reserve}`,
-    "- After a reservation request, the sales team agrees with the buyer how they will pay and then sends the matching bank details themselves.",
+    "- How it goes: they answer a few questions at the reserve link (about two minutes) and the reservation fee form is emailed to them straight away; a sales advisor agrees with them how they will pay and sends the bank details themselves; the residence is confirmed in writing and the payment receipt follows.",
+    "- Card and bank-transfer deposit options are available on request.",
+    "- Once they have reserved, each buyer has their own buyer portal on the website: their details for the agreement, their documents and payments in one place, with their home in 3D.",
+    "- Prices, plans and availability can change; a purchase is governed only by the sale agreement the buyer signs.",
     ""
   );
 
@@ -442,8 +559,17 @@ export function factPackText(pack: FactPack): string {
   } else {
     add("- In full or on a payment plan. The sales team sets out each buyer's payment schedule.");
   }
+  if (pack.links.calculator) {
+    add(`- On a plan the payments are monthly or quarterly. The price calculator works out the payments, and the building fee, for any home: ${pack.links.calculator}`);
+  }
+  add("- Every way of paying is flexible beyond the reservation: for a custom package (their own terms), the team works it out with them.");
   if (pack.mortgage) {
     add(`- Mortgage: ${pack.mortgage.note}${pack.mortgage.steps.length ? ` Steps: ${pack.mortgage.steps.join("; ")}.` : ""}`);
+  }
+  if (pack.links.invest) add(`- The How to Buy page (the offer, payment plans, the mortgage, the building fee): ${pack.links.invest}`);
+  if (pack.links.priceList) add(`- Today's price list as a PDF, sent by email or WhatsApp from the form here: ${pack.links.priceList}`);
+  if (pack.links.abroad) {
+    add(`- Buying from abroad, step by step (a video tour, reserving and paying from abroad, the buyer portal, following the build): ${pack.links.abroad}`);
   }
   add("");
 
@@ -456,29 +582,56 @@ export function factPackText(pack: FactPack): string {
     );
   }
   add(`FINISHES (added to the list price, per square metre of the unit${pack.vat.on ? ", incl. VAT" : ""})`);
-  for (const f of pack.finishes) {
-    add(`- ${f.name}${f.badge ? ` (${f.badge})` : ""}: ${f.ratePerSqm > 0 ? `+${formatUSD(f.ratePerSqm)} per m²` : "included in the list price"}`);
-  }
+  pack.finishes.forEach((f, i) => {
+    const what = [
+      f.description ?? "",
+      f.includes?.length ? `${i === 0 ? "Includes" : `Everything in ${pack.finishes[i - 1].name}, plus`}: ${f.includes.join("; ")}.` : "",
+      f.note ?? "",
+    ]
+      .filter(Boolean)
+      .join(" ");
+    add(`- ${f.name}${f.badge ? ` (${f.badge})` : ""}: ${f.ratePerSqm > 0 ? `+${formatUSD(f.ratePerSqm)} per m²` : "included in the list price"}${what ? `. ${what}` : ""}`);
+  });
   add("- The penthouses are sold with the Premium finish at least (already in their list price).", "");
 
-  add("PARKING AND STORAGE", ...pack.extras.map((e) => `- ${e}`), "");
+  add("PARKING AND STORAGE", ...pack.extras.map((e) => `- ${e}`), "- All extras are also available on monthly rental.", "");
 
   add("AMENITIES (use exactly these names; nothing else is offered)");
   if (pack.amenities.rooftop.length) add(`- On the roof: ${pack.amenities.rooftop.join(", ")}. Nothing else is on the roof.`);
   if (pack.amenities.signature.length) add(`- Shared amenities: ${pack.amenities.signature.join(", ")}. (The swimming pool is NOT on the roof.)`);
   if (pack.amenities.building.length) add(`- In the building: ${pack.amenities.building.join(", ")}.`);
+  for (const a of pack.amenities.about ?? []) add(`- ${a.name}: ${a.text}`);
   add("");
 
+  // Niko, 22 Dec 2026, after "What's the service charge?" went to him: "you know the building management costs, so why
+  // does it keep handing it over to me?". The guide figure and each home's estimate were on the website, not here.
   if (pack.serviceCharge) {
-    add("SERVICE CHARGE", `- ${pack.serviceCharge.description}`);
+    add("SERVICE CHARGE (the monthly building management fee; also called the building fee or service charge)", `- ${pack.serviceCharge.description}`);
     if (pack.serviceCharge.covers.length) add(`- It covers: ${pack.serviceCharge.covers.join(", ")}.`);
     if (pack.serviceCharge.note) add(`- ${pack.serviceCharge.note}`);
-    add("");
+    add(
+      `- ${pack.serviceCharge.guide || `As a guide: about US$${FEE_PER_SQM.low}–${FEE_PER_SQM.high} per m² a month.`} Each home's estimate is in the UNITS list ("building fee a month" column), as the price calculator shows it${pack.links.calculator ? `: ${pack.links.calculator}` : "."}`,
+      "- When they ask about the service charge or the building fee, the guide figure (and that home's estimate, when you know which home) is the answer: give it yourself. The exact amount is set each year with the building's approved budget. No handover: the team has nothing more to send.",
+      ""
+    );
+  }
+
+  if (opts.buyer && pack.rentals) {
+    add("RENTING IT OUT (the How to Buy page's guide figures: give them only when they ask about renting it out, rent or returns)");
+    add("- Once the building is finished, the in-house rentals team can let and manage the home for them.");
+    if (pack.rentals.ranges.length) {
+      add(`- Rent, as a guide (it depends on the home's size and where it is in the building): ${pack.rentals.ranges.map((r) => `${r.kind} ${r.text}`).join("; ")}.`);
+    }
+    if (pack.rentals.yieldPct != null) add(`- Projected rental yield: ${pack.rentals.yieldPct}% (a projection, not a promise).`);
+    add(
+      "- Nothing beyond these: no rent figures for the 3-bedroom homes or the penthouses (the website gives none), never that homes rent well or fast or are in demand, and never a promise of income or of the value going up.",
+      ""
+    );
   }
 
   add(
     `UNITS (only the ones marked available may be offered; prices in US dollars${pack.vat.on ? " incl. VAT" : ""}, Standard finish unless the unit says Premium)`,
-    "unit | type | floor | size | list price | offer price, full payment | offer price, plan | status | link"
+    "unit | type | floor | size | list price | offer price, full payment | offer price, plan | building fee a month (est.) | status | link"
   );
   for (const u of pack.units) {
     add(
@@ -490,6 +643,7 @@ export function factPackText(pack: FactPack): string {
         `${formatUSD(u.priceUSD)}${u.baseFinish !== "Standard" ? ` (${u.baseFinish} finish)` : ""}`,
         u.fullPaymentPriceUSD != null ? formatUSD(u.fullPaymentPriceUSD) : "-",
         u.planPriceUSD != null ? formatUSD(u.planPriceUSD) : "-",
+        u.feeLowUSD != null && u.feeHighUSD != null ? `${formatUSD(u.feeLowUSD)}–${formatUSD(u.feeHighUSD)}` : "-",
         u.status,
         u.status === "available" ? `${u.link} (reserve: ${u.reserveLink})${u.has3D ? " (has a 3D plan)" : ""}` : "-",
       ].join(" | ")
@@ -505,7 +659,12 @@ export function factPackText(pack: FactPack): string {
     `- Phone and WhatsApp: ${pack.contact.phone}`,
     `- Email: ${pack.contact.email}`,
     `- Sales office: ${pack.contact.office}`,
-    `- Pages: all residences ${pack.links.residences} · photos ${pack.links.gallery} · amenities ${pack.links.amenities} · contact ${pack.links.contact} · book a site visit ${pack.links.visit}`
+    `- Pages: all residences ${pack.links.residences} · photos ${pack.links.gallery} · amenities ${pack.links.amenities} · contact ${pack.links.contact} · book a site visit ${pack.links.visit}${[
+      pack.links.invest ? ` · how to buy ${pack.links.invest}` : "",
+      pack.links.calculator ? ` · price calculator ${pack.links.calculator}` : "",
+      pack.links.abroad ? ` · buying from abroad ${pack.links.abroad}` : "",
+      pack.links.about ? ` · our story ${pack.links.about}` : "",
+    ].join("")}`
   );
 
   return lines.filter((line, i, all) => !(line === "" && all[i - 1] === "")).join("\n");
@@ -522,11 +681,26 @@ export function allowedAmounts(pack: FactPack): Set<number> {
     amounts.add(u.priceUSD);
     if (u.fullPaymentPriceUSD != null) amounts.add(u.fullPaymentPriceUSD);
     if (u.planPriceUSD != null) amounts.add(u.planPriceUSD);
+    // Its building fee estimate, as the price calculator shows it (22 Dec 2026).
+    if (u.feeLowUSD != null) amounts.add(u.feeLowUSD);
+    if (u.feeHighUSD != null) amounts.add(u.feeHighUSD);
   }
+  // The building fee's guide figure: about US$1–2 per m² a month.
+  if (pack.serviceCharge) for (const n of [FEE_PER_SQM.low, FEE_PER_SQM.high]) amounts.add(n);
   for (const f of pack.finishes) amounts.add(f.ratePerSqm);
   for (const e of pack.extras) for (const m of e.matchAll(/\$([\d,]+)/g)) amounts.add(Number(m[1].replace(/,/g, "")));
   for (const step of pack.mortgage?.steps ?? []) for (const m of step.matchAll(/\$([\d,]+)/g)) amounts.add(Number(m[1].replace(/,/g, "")));
   return amounts;
+}
+
+/**
+ * The rental guide's figures: the rents a month and the projected yield. A reply may give them only to someone who asked
+ * about renting out (asksAboutRenting); everywhere else they stay "not a figure the website shows".
+ */
+export function rentalFigures(pack: FactPack): { amounts: number[]; pcts: number[] } {
+  const r = pack.rentals;
+  if (!r) return { amounts: [], pcts: [] };
+  return { amounts: r.ranges.flatMap((x) => [x.low, x.high]), pcts: r.yieldPct != null ? [r.yieldPct] : [] };
 }
 
 /**

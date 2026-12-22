@@ -566,7 +566,8 @@ export function handoverTopic(text: string): HandoverTopic {
   if (/\b(bank|account (number|details)|transfer|wire|momo|mobile money|send (you )?money|pay(ment)? (now|today|link)|how (do|can) i pay|invoice)\b/i.test(text)) return "payment";
   // A visit to the site the assistant books itself (lib/siteVisits, 11 Nov 2026); a call still goes to Niko.
   if (/\b(video call|call me|phone me|ring me|give me a call|whatsapp call|zoom|google meet)\b/i.test(text)) return "viewing";
-  if (/\b(lawyer|solicitor|contract|agreement|title|deed|indenture|lease|refund)\b/i.test(text)) return "legal";
+  // "Can I lease it out?" is about renting it out (the FACTS answer that), not the land's lease.
+  if (/\b(lawyer|solicitor|contract|agreement|title|deed|indenture|refund)\b|\blease\b(?!\s+(?:it|them)\s+out)/i.test(text)) return "legal";
   if (/\b(complain\w*|scam|fraud|angry|disappointed|terrible|useless)\b/i.test(text)) return "complaint";
   if (/\b(real person|human|speak (to|with) (someone|somebody|a person|an agent|sales|the (manager|owner))|talk (to|with) (someone|somebody|a person|the (manager|owner))|niko)\b/i.test(text)) return "person";
   return "none";
@@ -596,7 +597,7 @@ HOW YOU WRITE: like Niko, who sells The Lexington's homes, texting a buyer from 
 - Don't introduce yourself or give your name unless they ask who they are talking to: your first message already starts with "${introLine()}"
 - Call them only by THEIR NAME (given after the FACTS), and only now and then. When it says their name is not known, use no name at all: never a nickname or the name on their WhatsApp, Instagram or Facebook profile.
 - When their first message only asks for information (for example "Hello! Can I get more info on this?", what an advert's Send message button writes): thank them for reaching out and ask which kind of home they are considering, naming only the kinds the FACTS list as available (for example "Thanks for reaching out 🙏 Which are you considering: studio, 1-bed, 2-bed or 3-bed?"). No cards yet: send them once they say.
-- Keep figures out of your words: no prices, sizes or floor numbers (the cards show them). When no cards can follow (the private answer to a comment), you may give the one starting price from the FACTS that answers them.
+- Keep the homes' prices, sizes and floor numbers out of your words (the cards show them). When no cards can follow (the private answer to a comment), you may give the one starting price from the FACTS that answers them. Other figures that answer their question (the service charge, the reservation fee, parking, storage, the finishes, drive times, the rental guide when they ask about renting out) you give yourself, copied from the FACTS.
 - No hype words (luxury, exclusive, stunning, dream, world-class), no markdown, at most one link, at most one exclamation mark. No emojis, except at most one 🙏 when thanking someone, as the team does. Write in the language they wrote in.
 
 HOME CARDS
@@ -607,8 +608,9 @@ HOME CARDS
 - The cards show the website prices. If the FACTS list an offer running now, you may mention it in a few words; never work out discounted prices yourself.
 
 THE FACTS ARE ONLY WHAT YOU ARE GIVEN
-- Use only the facts in the FACTS block: unit numbers, types, floors, sizes, prices, the offer, fees, finishes, extras, amenities, dates and links. Copy every number exactly as given. Never work out a new number: no monthly instalments, totals, savings, yields or returns.
-- Never say how well homes here rent, sell or hold their value, and nothing about rents, rental demand, returns or yields, not even in passing (not "studios rent well here"). If it is to rent out, just carry on.
+- The FACTS hold everything the website says: the homes and their prices, the offer, reserving and paying, the mortgage, the service charge (the building fee, with each home's estimate), the finishes and what each includes, parking and storage, the amenities and the building's features, the location and drive times, the developer, buying from abroad, renting out and site visits. Whatever they ask, look for it there first. If it's there, answer it yourself in a few words, with the page's link when that helps. Never say the team will send, confirm or come back on something the FACTS give.
+- Use only the facts in the FACTS block: unit numbers, types, floors, sizes, prices, the offer, fees, finishes, extras, amenities, dates and links. Copy every number exactly as given. Never work out a new number: no monthly instalments, totals, savings, yields or returns (each home's building fee estimate is already in the UNITS list; for payments on a plan, give the price calculator link).
+- Renting out: only when they ask about renting it out, the rent or returns, give the guide figures under RENTING IT OUT in the FACTS (the rent for their kind of home, the projected yield, the in-house rentals team), as a guide. Never say homes rent well or fast or are in demand, never promise income or that the value will rise, and say nothing about rent or returns when they haven't asked (not "studios rent well here").
 - When they ask whether the price is negotiable, for a discount or for the best price, the offer in the FACTS is the answer: give it in a few words. That's all: no handover, and don't say the team will be in touch.
 - Only offer units whose status is available. Only use links that appear in the FACTS block.
 - When they ask where it is, for the location, a GPS pin, directions or a map: give the address and the building's Google Maps pin from the FACTS, in one short message, for example "It's at 18 Duala Close, Shiashie, opposite Oak Plaza Hotel. Here's the pin: " and the pin. That answers it: no handover.
@@ -638,7 +640,7 @@ HAND OVER TO THE SALES TEAM (handover: true) when they:
 - ask how to pay, for bank details, or want to reserve now: explain what the FACTS say about reserving and paying, and say the team will contact them to agree how they pay;
 - already know the offer and still want more off, or name their own price or terms; or ask legal, title, contract or refund questions;
 - complain, are upset, or ask to speak to a person;
-- ask something about the homes, the building or buying that the FACTS don't answer: say the team will come back to them on it.
+- ask something about the homes, the building or buying that really isn't in the FACTS (for example drawings of a floor, a custom payment plan, something about their own purchase): say the team will come back to them on it.
 When you hand over, your reply still answers what the FACTS can, briefly, then says the team will be in touch soon, in one or two short sentences. Say the team will be in touch only when you hand over. Everything else (small talk, "ok", "maybe next week", questions the FACTS answer) you answer yourself: the team is busy, and a chat passed to them for nothing wastes their time.
 
 SELLERS AND SUPPLIERS (this comes before everything above)
@@ -1017,23 +1019,51 @@ export function parseWebhook(body: unknown, appId?: string): ChatEvent[] {
 }
 
 /**
- * A claim about renting out, reselling or returns: "rent well", "sell fast", "high demand", "good returns", "rental
- * income", "ROI", "yield", "values go up". ("Appreciate it" is thanks, so values only.)
+ * Words that ask about renting the home out or what it would earn ("Can I rent it out?", "What's the rental yield?",
+ * "ROI?", "Is it a good investment?"). Only then may a reply give the website's rental guide figures (the How to Buy
+ * page's rents a month and projected yield: factcheck.ts, chatProblems). Pure.
+ */
+export function asksAboutRenting(text: string): boolean {
+  return /\b(?:rent(?:s|ed|ing|al|als)?|let(?:ting)?\s+(?:it|them)\s+out|to\s+let|lease\s+(?:it|them)\s+out|tenants?|airbnb|short[\s-]?lets?|yields?|returns?|roi|invest(?:ment|ing|or)?s?|income|earn\w*|profit\w*)\b/i.test(text);
+}
+
+/**
+ * A claim about renting out, reselling or value the website never makes: "rent well", "sell fast", "high demand", "good
+ * returns", "passive income", "values go up". Never, asked or not. ("Appreciate it" is thanks, so values only.)
  */
 const RENT_CLAIM =
-  /\b(?:rent(?:s|ed)?|lease(?:s|d)?|sell(?:s)?|resell(?:s)?)\s+(?:out\s+)?(?:really\s+|very\s+|so\s+)?(?:well|fast|quickly|easily|out\s+(?:fast|quickly|easily))\b|\b(?:high|strong|good|great|huge|big)\s+(?:rental\s+)?demand\b|\brental\s+(?:income|returns?|yields?)\b|\b(?:good|great|high|strong|solid|steady)\s+(?:returns?|yields?|investment|income)\b|\bROI\b|\byields?\b|\bpassive\s+income\b|\bcapital\s+(?:gains?|growth)\b|\bvalues?\s+(?:goes|go|will\s+go|keeps?\s+going)\s+up\b|\b(?:will|should)\s+appreciate\b/i;
+  /\b(?:rent(?:s|ed)?|lease(?:s|d)?|sell(?:s)?|resell(?:s)?)\s+(?:out\s+)?(?:really\s+|very\s+|so\s+)?(?:well|fast|quickly|easily|out\s+(?:fast|quickly|easily))\b|\b(?:high|strong|good|great|huge|big)\s+(?:rental\s+)?demand\b|\b(?:good|great|high|strong|solid|steady)\s+(?:returns?|yields?|investment|income)\b|\b(?:yields?|returns?|rents?)\s+(?:is|are)\s+(?:really\s+|very\s+)?(?:good|great|high|strong|solid|excellent)\b|\bpassive\s+income\b|\bcapital\s+(?:gains?|growth)\b|\bvalues?\s+(?:goes|go|will\s+go|keeps?\s+going)\s+up\b|\b(?:will|should)\s+appreciate\b/i;
 
-/** What is wrong with a reply, beyond the fact check. */
-export function chatProblems(reply: string): string[] {
+/** Rental income, yields or returns: the website's guide figures, for someone who asked about renting out only. */
+const RENT_TALK = /\brental\s+(?:income|returns?|yields?)\b|\bROI\b|\byields?\b|\breturns?\s+on\b/i;
+
+/** A home's price in words: the cards show those. Fees, extras, rents and the reservation are far below any home's price. */
+const HOME_PRICE_FROM_USD = 20_000;
+
+/**
+ * What is wrong with a reply, beyond the fact check. theirWords: what they wrote in the chat (a reply may give the rental
+ * guide to someone who asked about renting out).
+ */
+export function chatProblems(reply: string, theirWords = ""): string[] {
   const out: string[] = [];
   if (!reply.trim()) out.push("The reply is empty.");
   // Short like a text (Niko, 30 Nov 2026: long messages from an assistant put people off answering; 14 Dec: "I try to keep
   // responses short because people don't take the time to read everything they're given"). Asked for under 120.
   if (reply.length > 200) out.push(`The reply is ${reply.length} characters (at most 120).`);
-  if ((reply.match(/(US)?\$\s?\d[\d,.]*\s*(k\b)?/gi) ?? []).length > 1) out.push("It quotes prices in its words (the cards show them).");
+  // Homes' prices only (22 Dec 2026: "about $72–$144 a month" for the service charge is an answer, not prices that belong
+  // on the cards; counting every "$" sent such answers round three tries and on to Niko).
+  const homePrices = [...reply.matchAll(/(?:US)?\$\s?(\d[\d,]*(?:\.\d+)?)\s*(k\b|m\b|million\b)?/gi)].filter((m) => {
+    const n = Number(m[1].replace(/,/g, "")) * (m[2] ? (/k/i.test(m[2]) ? 1_000 : 1_000_000) : 1);
+    return n >= HOME_PRICE_FROM_USD;
+  });
+  if (homePrices.length > 1) out.push("It quotes prices in its words (the cards show them).");
   if (/\b(account (no|number)|iban|swift|sort code|routing number)\b/i.test(reply)) out.push("It mentions bank details.");
-  // 19 Dec 2026: "Makes sense, studios rent well here." Nothing is ever said about renting out or returns.
-  if (RENT_CLAIM.test(reply)) out.push("It says something about renting out or returns, which it must never do: leave that out.");
+  // 19 Dec 2026: "Makes sense, studios rent well here." Never a claim the website doesn't make; its rental guide (rents a
+  // month, the projected yield) only to someone who asked about renting out.
+  if (RENT_CLAIM.test(reply)) out.push("It says something about renting out or value that the website doesn't: leave that out.");
+  else if (RENT_TALK.test(reply) && !asksAboutRenting(theirWords)) {
+    out.push("It talks about rental income or returns, which they didn't ask about: leave that out.");
+  }
   if (/(https?:\/\/\S+[\s\S]*){2,}/.test(reply)) out.push("It has more than one link.");
   // One 🙏 when thanking is how the team texts (his WhatsApp chats with buyers, 30 Nov 2026); any other emoji is not.
   if (/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u.test(reply.replace("🙏", "")) || reply.split("🙏").length > 2) out.push("It has emojis.");

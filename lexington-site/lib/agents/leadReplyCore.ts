@@ -277,7 +277,8 @@ Write like a helpful person on the sales team: warm, plain, specific and SHORT. 
 
 THE FACTS ARE ONLY WHAT YOU ARE GIVEN
 - Use only the facts in the FACTS block: unit numbers, types, floors, sizes, prices, the offer, fees, finishes, extras, amenities, dates and links. Copy every number exactly as given. Do not round, add up, convert or work out any new number: no monthly instalments, totals, savings, yields or returns.
-- When they ask something the facts don't answer (for example payment schedules, title or legal questions, rental income, a discount beyond the offer, handover details beyond the completion estimate), don't guess: say the team will come back to them on it, and list it in needs_owner.
+- The FACTS hold everything the website says (the service charge with each home's estimate, reserving and paying, the finishes, parking and storage, amenities, the location and drive times, buying from abroad, renting out...): when the FACTS answer a question, answer it yourself. When they ask about renting it out or what it would earn, give the guide figures under RENTING IT OUT, as a guide; never more than that.
+- When they ask something the facts don't answer (for example a custom payment schedule, title or legal questions, a discount beyond the offer, handover details beyond the completion estimate), don't guess: say the team will come back to them on it, and list it in needs_owner.
 - Never write bank or account details. Never name the developer company. The only rooftop amenity is the Private Resident's Rooftop Garden; the swimming pool is not on the roof.
 - Only offer units whose status is available. If they asked about a unit that is reserved or sold, say so kindly and suggest the closest available ones.
 - Only use links that appear in the FACTS block.
@@ -340,5 +341,5 @@ export function leadPrompt(pack: FactPack, ctx: LeadContext, picks: UnitFact[]):
 
   const suggested = picks.length ? picks.map((u) => `${u.unitNumber} (${u.typeLine}, ${u.floorName})`).join(", ") : "none: nothing available fits what they asked";
 
-  return `FACTS\n${factPackText(pack)}\n\nTHE PERSON\n${person}\n\nSUGGESTED UNITS (picked from what they asked): ${suggested}\n\nWrite the reply.`;
+  return `FACTS\n${factPackText(pack, { buyer: true })}\n\nTHE PERSON\n${person}\n\nSUGGESTED UNITS (picked from what they asked): ${suggested}\n\nWrite the reply.`;
 }

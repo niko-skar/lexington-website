@@ -5,8 +5,10 @@
  * pack: each dollar amount, percentage, size and unit number must be one the
  * website itself shows, each link must go to a real page of the website (or be the
  * building's Google Maps pin), and a
- * short list of claims the website never makes (a rooftop pool, rental returns,
- * bank details, the developer's company name...) is looked for. Anything it finds
+ * short list of claims the website never makes (a rooftop pool, the value going up,
+ * bank details, the developer's company name...) is looked for. The website's rental
+ * guide (rents a month, the projected yield) passes only for someone who asked
+ * about renting out (22 Dec 2026). Anything it finds
  * is shown to Niko as "check before sending", and a reply with anything found is
  * never sent automatically.
  *
@@ -14,7 +16,8 @@
  */
 import { ESTIMATED_COMPLETION, SITE_URL } from "@/lib/seo";
 
-import { allowedAmounts, allowedAreas, allowedPercents, type FactPack } from "./factsCore";
+import { asksAboutRenting } from "./chatCore";
+import { allowedAmounts, allowedAreas, allowedPercents, rentalFigures, type FactPack } from "./factsCore";
 
 const MONTH_NAMES = [
   "January",
@@ -31,7 +34,31 @@ const MONTH_NAMES = [
   "December",
 ];
 
-const SITE_PATHS = ["", "/", "/residences", "/reserve", "/gallery", "/amenities", "/progress", "/contact", "/about", "/visit"];
+// Every public page (22 Dec 2026: the How to Buy page, which has the building fee, wasn't here, so a reply linking to it
+// failed the check and the chat went to Niko).
+const SITE_PATHS = [
+  "",
+  "/",
+  "/residences",
+  "/reserve",
+  "/gallery",
+  "/amenities",
+  "/progress",
+  "/contact",
+  "/about",
+  "/visit",
+  "/invest",
+  "/price-calculator",
+  "/buying-from-abroad",
+  "/terms",
+  "/privacy",
+];
+
+/**
+ * Rental income and returns: the website gives a rental guide and a projected yield (the How to Buy page), so a reply may
+ * repeat them to someone who asked about renting out, and only then (ads and posts never: no one asked).
+ */
+const RENTAL_TALK = /\byields?\b|return on (?:your )?investment|\bROI\b|rental income/i;
 
 /** Claims the website never makes, with what to tell Niko when one turns up. */
 const CLAIMS: Array<[RegExp, string]> = [
@@ -41,15 +68,17 @@ const CLAIMS: Array<[RegExp, string]> = [
   ],
   [/guarantee/i, "Promises a guarantee."],
   [
-    /\byields?\b|return on (?:your )?investment|\bROI\b|rental income|capital (?:gain|growth)|appreciat(?:e|ion)/i,
-    "Talks about rental income, returns or value growth: the website makes no such claims.",
+    // Values only: "appreciate it" is thanks.
+    /capital\s+(?:gains?|growth|appreciation)|\b(?:values?|prices?)\s+(?:will\s+|should\s+|to\s+)?(?:appreciate|go\s+up|rise|grow)\b|\b(?:will|should|could)\s+appreciate\b(?!\s+(?:it|that|this|you|your))|\bappreciation\b/i,
+    "Talks about the value going up: the website makes no such claim.",
   ],
   [
     /bank\s+details|account\s+(?:number|no\.?)|\bIBAN\b|\bSWIFT\b|sort\s+code|routing\s+number/i,
     "Mentions bank details: only the sales team sends those, by hand.",
   ],
   [/skarlatos|olympian/i, "Names the developer company."],
-  [/free\s+parking|parking\s+(?:is\s+)?free/i, "Calls parking free (compound parking comes with 1BR and larger; covered parking is $5,000 a space)."],
+  // No figure in the message: it goes back to the writer as "TO FIX", and the covered parking price is in the FACTS.
+  [/free\s+parking|parking\s+(?:is\s+)?free/i, "Calls parking free (compound parking comes with 1BR and larger; covered parking is extra)."],
   [/\b(?:fully\s+)?furnished\b/i, "Says the home comes furnished: the website doesn't say so."],
   [/pre-?approv|mortgage\s+(?:is\s+)?(?:approved|guaranteed)/i, "Promises a mortgage approval."],
   [/\b(?:only|just)\s+\d+\s+(?:units?|homes?|apartments?)\s+(?:left|remaining)\b/i, "Counts the units left: check the number against the unit list."],
@@ -86,9 +115,14 @@ export function factCheck(text: string, pack: FactPack, theirWords = ""): string
     if (!found.includes(message)) found.push(message);
   };
 
+  // Someone who asked about renting out may be given the How to Buy page's rental guide (22 Dec 2026).
+  const rentAsked = asksAboutRenting(theirWords) && Boolean(pack.rentals);
+  const rental = rentAsked ? rentalFigures(pack) : { amounts: [], pcts: [] };
+
   // ---- dollar amounts: "$92,400", "$92400", "$92.4k", "USD 92,400"
   const amounts = allowedAmounts(pack);
   for (const own of dollarAmounts(theirWords)) amounts.add(Math.round(own.value));
+  for (const n of rental.amounts) amounts.add(n);
   for (const { raw, value } of dollarAmounts(text)) {
     if (!amounts.has(Math.round(value))) flag(`"${raw.trim()}" is not a price, fee or rate the website shows.`);
   }
@@ -105,6 +139,7 @@ export function factCheck(text: string, pack: FactPack, theirWords = ""): string
 
   // ---- percentages
   const pcts = allowedPercents(pack);
+  for (const p of rental.pcts) pcts.add(p);
   for (const m of text.matchAll(/(\d+(?:\.\d+)?)\s?(?:%|per\s?cent\b|percent\b)/gi)) {
     if (!pcts.has(Number(m[1]))) flag(`"${m[0].trim()}" is not a percentage the website shows.`);
   }
@@ -173,6 +208,9 @@ export function factCheck(text: string, pack: FactPack, theirWords = ""): string
 
   // ---- claims the website never makes
   for (const [pattern, message] of CLAIMS) if (pattern.test(text)) flag(message);
+  if (!rentAsked && RENTAL_TALK.test(text)) {
+    flag("Talks about rental income or returns, which no one asked about: the rental guide is only for someone who asks about renting out.");
+  }
 
   return found;
 }

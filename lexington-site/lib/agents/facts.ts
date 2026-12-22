@@ -13,11 +13,12 @@ const FACTS_QUERY = `{
     unitNumber, bedroomType, floor, areaSqm, balconySqm, terraceSqm, priceUSD, status, minPackageTier
   },
   "settings": *[_type == "siteSettings"][0]{ promoBanner, contactPhone, contactEmail, officeAddress, vat },
-  "tiers": *[_type == "packageTiers"][0].tiers[]{ key, name, ratePerSqm, badge },
+  "tiers": *[_type == "packageTiers"][0].tiers[]{ key, name, ratePerSqm, badge, description, features, note },
   // No payment percentages (Niko, 24 Nov 2026: "$10k reservation should be the standard deposit, remove anything that
-  // mentions 20% or other"): the mortgage's note only, not its 30% / 70% steps.
-  "finance": *[_type == "financingPlan"][0]{ mortgageNote, serviceCharge },
-  "amenities": *[_type == "amenity"] | order(order asc) { name, category },
+  // mentions 20% or other"): the mortgage's note only, not its 30% / 70% steps. buyToRent: the rental guide, given only
+  // to someone who asks about renting out (factsCore factPackText).
+  "finance": *[_type == "financingPlan"][0]{ mortgageNote, serviceCharge, buyToRent },
+  "amenities": *[_type == "amenity"] | order(order asc) { name, category, caption },
   "latest": *[_type == "progressReport"] | order(date desc, _createdAt desc)[0]{ date, title, text }
 }`;
 
@@ -34,6 +35,7 @@ interface FactsResult {
   finance: {
     mortgageNote?: string;
     serviceCharge?: RawFacts["serviceCharge"];
+    buyToRent?: RawFacts["rentals"];
   } | null;
   amenities: RawFacts["amenities"] | null;
   latest: RawFacts["latestUpdate"];
@@ -53,6 +55,7 @@ export async function loadFactPack(): Promise<FactPack> {
       tiers: r.tiers ?? [],
       mortgage: r.finance ? { note: r.finance.mortgageNote } : null,
       serviceCharge: r.finance?.serviceCharge ?? null,
+      rentals: r.finance?.buyToRent ?? null,
       amenities: r.amenities ?? [],
       latestUpdate: r.latest ?? null,
       vat: vatFrom(r.settings),

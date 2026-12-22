@@ -637,7 +637,7 @@ async function draft(thread: ChatThread, nowMs: number, opts: { ownNumber?: bool
       const again = attempt ? `\n\nYOUR LAST DRAFT: ${text}\nTO FIX: ${problems.join(" ")} Write it again: one short sentence or two, the figures left to the cards.` : "";
       const written = await writeWithClaude<ChatOut>({
         system: CHAT_SYSTEM(thread.channel, { ownNumber: opts.ownNumber }),
-        content: [{ type: "text", text: chatPrompt(factPackText(pack), thread, { formAnswers, name: callAs }) + again }],
+        content: [{ type: "text", text: chatPrompt(factPackText(pack, { buyer: true }), thread, { formAnswers, name: callAs }) + again }],
         schema: opts.ownNumber ? CHAT_SCHEMA_OWN_NUMBER : CHAT_SCHEMA,
         effort: "low",
         maxTokens: 3000,
@@ -646,7 +646,7 @@ async function draft(thread: ChatThread, nowMs: number, opts: { ownNumber?: bool
       if (!written.ok) break;
       out = written.value;
       text = out.reply.trim();
-      problems = [...chatProblems(text), ...factCheck(text, pack, theirWords)];
+      problems = [...chatProblems(text, theirWords), ...factCheck(text, pack, theirWords)];
       if (!problems.length) break;
     }
   }
