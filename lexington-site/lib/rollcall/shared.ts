@@ -23,6 +23,13 @@ export const rollcallAccess = (sections: readonly string[]): RollcallAccess => (
   workers: sections.includes("workers"),
 });
 
+/**
+ * From this Sunday a Sunday worked is paid with the pay week after it (Niko, 23 Dec 2026: "I have some workers that
+ * worked on sunday, can that be added to the payroll as a normal thing"), as payday is Saturday: that pay week is the
+ * Sunday and then Monday to Saturday. The page's SUNDAYS_FROM (public/todo/rollcall.html) is the same day.
+ */
+export const ROLLCALL_SUNDAYS_FROM = "2026-12-20";
+
 export const opensRollcall = (sections: readonly string[]) => ROLLCALL_PARTS.some((p) => sections.includes(p));
 
 /** One record as the page gets it: what this login may see of it, and its version. */

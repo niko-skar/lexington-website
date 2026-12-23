@@ -112,6 +112,7 @@ section.group{margin-top:20px}
 .pline b{font-weight:600}
 .amount{font:700 21px/1.1 var(--display);white-space:nowrap}
 .week6{display:grid;grid-template-columns:repeat(6,1fr);gap:4px;margin:8px 0 6px}
+.week6.seven{grid-template-columns:repeat(7,1fr)}
 .dcell{text-align:center;font-size:11px;color:var(--muted)}
 .bars{display:flex;gap:2px;height:10px;margin-top:2px}
 .bars i{flex:1;border-radius:2px;background:var(--chip)}
@@ -318,6 +319,21 @@ const HALF_DAYS_FROM = "2026-12-07";
 const halfDays = d => d >= HALF_DAYS_FROM && !isShortSat(d);
 /** The checks a day's pay counts: from HALF_DAYS_FROM, a weekday's closing check isn't one of them. */
 const paySlotsFor = d => halfDays(d) ? SLOTS.filter(sl => sl.id !== "c") : slotsFor(d);
+// Sundays (Niko, 23 Dec 2026: "I have some workers that worked on sunday, can that be added to the payroll as a normal
+// thing so i can use it now and in the future"): from Sunday 20 Dec 2026 a Sunday is paid like a weekday (the morning
+// and after-lunch checks, half a day each, at the normal day rate) with the week after it, as payday is Saturday
+// (curing already was). No lateness on a Sunday: it has no set hours. Sundays before that never counted for pay and
+// still don't, so the weeks already paid stay exactly as they were.
+const SUNDAYS_FROM = "2026-12-20";
+const isSunday = d => parseYmd(d).getDay() === 0;
+/** A Sunday that counts for pay with anything on it: someone marked, a day's pay set by hand, overtime, a machine used. */
+function sundayUsed(d){
+  const x = S.days[d];
+  if (!x || d < SUNDAYS_FROM || !isSunday(d)) return false;
+  return Object.values(x.marks || {}).some(m => m && Object.values(m).some(v => v && v.s))
+    || Object.values(x.pay || {}).some(p => typeof p === "number") || Object.values(x.ot || {}).some(h => Number(h) > 0)
+    || Object.values(x.machines || {}).some(a => Number(a) > 0);
+}
 const METHODS = {cash:"Cash", momo:"MoMo", bank:"Bank"};
 // Steel machines hired by the day (24 Oct 2026): ticked on the days they're used, added up on Payday.
 const MACHINES = [
@@ -333,11 +349,13 @@ const parseYmd = s => { const [y,m,d] = s.split("-").map(Number); return new Dat
 const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate()+n); return x; };
 const todayStr = () => ymd(new Date());
 const weekStart = s => { const d = parseYmd(s); return ymd(addDays(d, -((d.getDay()+6)%7))); };
-const weekDates = ws => [0,1,2,3,4,5].map(i => ymd(addDays(parseYmd(ws), i)));
+// A pay week's days: Monday to Saturday, and first the Sunday before when anyone worked it (it's paid with this week).
+const weekDates = ws => { const days = [0,1,2,3,4,5].map(i => ymd(addDays(parseYmd(ws), i))), sun = ymd(addDays(parseYmd(ws), -1));
+  return sundayUsed(sun) ? [sun, ...days] : days; };
 const toMin = hhmm => { const [h,m] = hhmm.split(":").map(Number); return h*60+m; };
 const hm = d => { const h = d.getHours(), m = d.getMinutes(); return (h%12||12)+":"+pad(m)+(h<12?"am":"pm"); };
 const dayLabel = s => { const d = parseYmd(s); return DOW[d.getDay()]+" "+d.getDate()+" "+MON[d.getMonth()]; };
-const weekLabel = ws => { const a = parseYmd(ws), b = addDays(a,5);
+const weekLabel = ws => { const ds = weekDates(ws), a = parseYmd(ds[0]), b = parseYmd(ds[ds.length-1]);
   return a.getDate()+(a.getMonth()!==b.getMonth()?" "+MON[a.getMonth()]:"")+" – "+b.getDate()+" "+MON[b.getMonth()]; };
 const r2 = n => Math.round(n*100)/100;
 const ghs = n => "GH₵ "+Number(n||0).toLocaleString("en-GH",{minimumFractionDigits:2, maximumFractionDigits:2});
@@ -383,10 +401,11 @@ const workerList = (all) => Object.values(S.workers)
 // A worker as they were in a pay week (2 Dec 2026, Niko, moving a labourer to the steel benders "from last week on
 // only"): someone moved to another trade keeps the old one in the weeks before the move, so those weeks stay exactly
 // as they were. history: [{until:"2026-11-22", trade:"labourer"}], until = the old trade's last day (a
-// Sunday); a move counts for whole pay weeks. lib/rollcall/payday.ts tradeInWeek is the same rule, for the books.
+// Sunday); a move counts for whole pay weeks (a Sunday goes with the week after it). lib/rollcall/payday.ts tradeInWeek
+// is the same rule, for the books.
 function asOf(w, date){
   if (!Array.isArray(w.history) || !w.history.length) return w;
-  const ws = weekStart(date); let h = null;
+  const ws = payWeekOf(date); let h = null;
   for (const x of w.history) if (x && TRADES[x.trade] && typeof x.until === "string" && ws <= x.until && (!h || x.until < h.until)) h = x;
   return h ? {...w, trade:h.trade} : w;
 }
@@ -397,7 +416,7 @@ const paidMinutes = () => { const s = S.settings;
   return Math.max(60, toMin(s.close) - toMin(s.start) - Math.max(0, toMin(s.afternoon) - toMin(s.lunchStart))); };
 const paidMinutesOn = date => isShortSat(date) ? Math.max(60, toMin(closeFor(date)) - toMin(S.settings.start)) : paidMinutes();
 function lateInfo(w, date, m){
-  if (!m || m.s!=="in" || m.edited || w.trade==="steel") return null;
+  if (!m || m.s!=="in" || m.edited || w.trade==="steel" || isSunday(date)) return null;
   const t = new Date(m.t), mins = t.getHours()*60+t.getMinutes();
   const late = mins - toMin(S.settings.start);
   if (late < Number(S.settings.grace)) return null;
@@ -649,6 +668,7 @@ function viewToday(){
     <div class="seg${slots.length === 2 ? " three" : ""}">${slots.map((sl,i) => `<button data-act="slot" data-v="${sl.id}" class="${S.slot===sl.id?"on":""}"><b>${sl.label}</b><span class="num">${counts[i]}</span></button>`).join("")}
       <button data-act="slot" data-v="o" class="${S.slot==="o"?"on":""}"><b>Overtime</b><span class="num">${otTotal(date)}h</span></button></div>
     ${slots.length === 2 ? `<p class="note">Saturday, no lunch: just morning and closing (${clock(closeFor(date))}). Here at both is a full day.</p>` : ""}
+    ${isSunday(date) && date >= SUNDAYS_FROM && money() ? `<p class="note">Sunday: paid with next week, as payday is Saturday. Like a weekday, the morning and after lunch are half a day each; no lateness is counted on Sundays.</p>` : ""}
     ${S.slot === "c" && halfDays(date) ? `<p class="note">${money() ? "Closing doesn't count for pay: a day is the morning and after lunch, half each. Anyone who's left, tap Absent: the hours after they left come off their pay." : "Anyone who's left, tap Absent: the time they left is noted."} Tap Change time if it's wrong.</p>` : ""}
     ${!isToday ? `<p class="note">Fixing a past day. Taps record the scheduled time, so no lateness is counted. <button class="linkbtn" data-act="gotoday">Back to today</button></p>` : ""}
     ${payday && S.can.payday ? `<button class="banner" data-act="tab" data-v="week"><span><b>Payday</b><br>This week's pay report is ready.</span><span>Open ›</span></button>` : ""}
@@ -680,7 +700,7 @@ function viewToday(){
       : `<p class="note">Absent at their last check, so they're off the list. Tap Show if one of them turns up.</p>`;
     h += `</section>`;
   }
-  if (parseYmd(date).getDay() !== 0) h += machinesHtml(date);
+  if (!isSunday(date) || date >= SUNDAYS_FROM) h += machinesHtml(date);
   h += curingHtml(date);
   return h;
 }
@@ -701,7 +721,7 @@ function setMachine(id){
   toast(m.label+(on ? ": not used " : ": used ")+(date === todayStr() ? "today" : dayLabel(date)));
 }
 function machinesHtml(date){
-  const days = weekDates(weekStart(date));
+  const days = weekDates(payWeekOf(date));
   return `<section class="group mach"><div class="ghead"><h2>Steel machines</h2><small>Tap Used on the days they work</small></div><div class="rows">` +
     MACHINES.map(m => { const amt = machineAmt(date, m.id), on = amt > 0, n = days.filter(d => machineAmt(d, m.id) > 0).length;
       return `<div class="wrow"><div class="wname"><b>${m.label}</b>
@@ -1127,12 +1147,12 @@ function viewWeek(){
   let h = `<header class="top payhead"><div class="weeknav">
       <button class="iconbtn" data-act="week" data-v="-7" aria-label="Previous week">‹</button>
       <h1>Pay week ${weekLabel(ws)}</h1>
-      <button class="iconbtn" data-act="week" data-v="7" aria-label="Next week" ${isCur?"disabled":""}>›</button></div>
+      <button class="iconbtn" data-act="week" data-v="7" aria-label="Next week" ${ws >= payWeekOf(todayStr())?"disabled":""}>›</button></div>
     <div class="totals"><div class="due"><small>To pay</small><b class="num">${tile(W.due)}</b></div>
       <div><small>Paid</small><b class="num">${tile(W.paidTotal)}</b></div>
       <div><small>Left</small><b class="num">${tile(Math.max(0, remaining))}</b></div></div>
     <p class="bymethod">${Object.keys(W.byMethod).length ? "Paid so far: "+Object.entries(W.byMethod).map(([k,v]) => METHODS[k]+" "+ghs(v)).join(" · ") : "Nothing paid yet this week."}
-      ${isCur ? " Figures update as you mark attendance." : ""} Tap a day under a name to pay it as a half or full day.</p>
+      ${isCur ? " Figures update as you mark attendance." : ""} Tap a day under a name to pay it as a half or full day.${W.dates.length > 6 ? " "+dayLabel(W.dates[0])+" is paid with this week, as payday is Saturday." : ""}</p>
     ${taxWeekHtml(W, ws)}
     ${locationsHtml(ws)}
     ${momoWeekHtml(W)}
@@ -1194,7 +1214,7 @@ function machinesPayHtml(W, ws){
   return `<section class="group"><div class="ghead"><h2>Steel machines</h2><small class="num">${ghs(W.machineTotal)}</small></div><div class="rows"><div class="pcard">` +
     W.machines.map(x => { const each = [...new Set(x.used.map(d => machineAmt(d, x.m.id)))];
       return `<div class="pline"><b>${x.m.short}</b><span class="amount num">${ghs(x.total)}</span></div>
-      <div class="week6">${W.dates.map(d => `<div class="dcell">${DOW[parseYmd(d).getDay()]}<div class="bars"><i class="${machineAmt(d, x.m.id) > 0 ? "in" : ""}"></i></div></div>`).join("")}</div>
+      <div class="week6${W.dates.length > 6 ? " seven" : ""}">${W.dates.map(d => `<div class="dcell">${DOW[parseYmd(d).getDay()]}<div class="bars"><i class="${machineAmt(d, x.m.id) > 0 ? "in" : ""}"></i></div></div>`).join("")}</div>
       <p class="calc num">${x.used.length ? x.used.length+(x.used.length === 1 ? " day" : " days")+(each.length === 1 ? " × "+ghs(each[0]).replace(".00","") : "")+" = "+ghs(x.total) : "Not used this week"}</p>`; }).join("") +
     `<p class="calc">Not in To pay: the machines are paid separately.</p>` +
     payControls("machines", W.pay.paid?.machines || null, W.machineTotal, ws, true) + `</div></div></section>`;
@@ -1204,7 +1224,7 @@ function payCard(r, W, ws){
   const w = r.w;
   return `<div class="pcard">
     <div class="pline"><b>${nameHtml(w)} <span class="calc">${TRADES[w.trade].label}${w.employee === true ? " · Employee" : ""}</span></b><span class="amount num">${ghs(r.net)}</span></div>
-    <div class="week6">${W.dates.map((d,i) => { const po = r.pays[i], sel = S.dayEdit?.w === w.id && S.dayEdit?.d === d;
+    <div class="week6${W.dates.length > 6 ? " seven" : ""}">${W.dates.map((d,i) => { const po = r.pays[i], sel = S.dayEdit?.w === w.id && S.dayEdit?.d === d;
       return `<button class="dcell${po != null ? " ov" : ""}${sel ? " sel" : ""}" data-act="dayedit" data-w="${w.id}" data-v="${d}" aria-expanded="${sel}" aria-label="${dayLabel(d)}: change pay">${DOW[parseYmd(d).getDay()]}<div class="bars">${r.cells[i].map(s => `<i class="${s}"></i>`).join("")}</div>${po != null ? `<span class="paymark">${payTxt(po)}</span>` : ""}${r.otDays[i] ? `<span class="otmark num">+${hrs(r.otDays[i])}</span>` : ""}</button>`; }).join("")}</div>
     ${dayEditHtml(r, W)}
     <p class="calc num">${daysTxt(r.sixths)} × ${ghs(rate(w)).replace(".00","")} = ${ghs(r.gross)}${r.early ? ` − left early ${ghs(r.early)}` : ""}${r.ded ? ` − late ${ghs(r.ded)}` : ""}${r.otH ? ` + overtime ${hrs(r.otH)} × ${ghs(S.settings.otRate).replace(".00","")} = ${ghs(r.otPay)}` : ""}</p>
@@ -1369,7 +1389,7 @@ function viewWorkers(){
     <label for="st-curingDry">Curing found dry, GH₵ off<input class="field num" id="st-curingDry" inputmode="decimal" value="${v("curingDry")}"></label>
     <label for="st-curingDays">Curing days per pour<input class="field num" id="st-curingDays" inputmode="numeric" value="${v("curingDays")}"></label>
     </div>
-    <p class="calc">A day's pay is two halves: the morning check and the after-lunch check (until the week of 7 Dec 2026 it was split into three, closing included). The closing check doesn't count for pay: tap Absent there for anyone who left early, and the hours after they left, to closing time, come off as a share of that half day (Change time sets when they left). On Saturdays there's no lunch: morning and closing (Saturday closing time), half a day each. To pay a half day or a full day instead, tap that day under the worker's name on Payday. Lateness is measured from the start time to when you tapped Here in the morning, and the deduction is minutes late ÷ ${paidMinutes()/60} working hours (start to closing, less lunch) × day rate. Overtime is paid per hour after closing time. The steel machines are ticked Used at the bottom of Today on the days they work; each day costs the rate set when it was ticked. Payday shows what they come to, but they're paid separately, so they're not in To pay. Curing: the person curing is paid the curing rate once for each day any of their pours is curing, however many pours there are (a Sunday is paid with the next week), less the dry amount each time you find it dry and take the photo; a pour keeps the amounts it started with. Pour checklists are on the Concrete page: a pour booked there, or + New pour on Today, starts with one; tick the checks before the pour, and Poured starts the curing with these amounts.</p>
+    <p class="calc">A day's pay is two halves: the morning check and the after-lunch check (until the week of 7 Dec 2026 it was split into three, closing included). The closing check doesn't count for pay: tap Absent there for anyone who left early, and the hours after they left, to closing time, come off as a share of that half day (Change time sets when they left). On Saturdays there's no lunch: morning and closing (Saturday closing time), half a day each. A Sunday (from 20 Dec 2026) is paid like a weekday with no lateness, with the week after it, as payday is Saturday. To pay a half day or a full day instead, tap that day under the worker's name on Payday. Lateness is measured from the start time to when you tapped Here in the morning, and the deduction is minutes late ÷ ${paidMinutes()/60} working hours (start to closing, less lunch) × day rate. Overtime is paid per hour after closing time. The steel machines are ticked Used at the bottom of Today on the days they work; each day costs the rate set when it was ticked. Payday shows what they come to, but they're paid separately, so they're not in To pay. Curing: the person curing is paid the curing rate once for each day any of their pours is curing, however many pours there are (a Sunday is paid with the next week), less the dry amount each time you find it dry and take the photo; a pour keeps the amounts it started with. Pour checklists are on the Concrete page: a pour booked there, or + New pour on Today, starts with one; tick the checks before the pour, and Poured starts the curing with these amounts.</p>
     <button class="btn primary" data-act="savesettings">Save rates & hours</button></div>`;
   }
   return h;
@@ -1502,7 +1522,7 @@ document.addEventListener("click", async e => {
       setOt(wid, mins/60); return toast(S.workers[wid].name+": "+hrs(Math.round(mins/30)/2)+" overtime"); }
     case "rest": return markRest(v);
     case "toggleaway": S.showAway = !S.showAway; break;
-    case "week": { const d = ymd(addDays(parseYmd(S.week), Number(v))); if (d > weekStart(todayStr())) return; S.week = d; S.payForm = null; S.dayEdit = null; break; }
+    case "week": { const d = ymd(addDays(parseYmd(S.week), Number(v))); if (d > payWeekOf(todayStr())) return; S.week = d; S.payForm = null; S.dayEdit = null; break; }
     case "gotoweek": S.week = v; S.payForm = null; S.dayEdit = null; window.scrollTo(0,0); break;
     case "dayedit": S.dayEdit = S.dayEdit?.w === wid && S.dayEdit?.d === v ? null : {w:wid, d:v}; S.leftEdit = null; break;
     // When someone left early (from HALF_DAYS_FROM): the closing check's Absent at the time typed, on Today or Payday.
@@ -1717,17 +1737,19 @@ async function exportXlsx(range){
   S.exporting = true; render();
   try {
     const XLSX = await loadXlsx(), today = todayStr();
-    let from, to, label;
-    if (range === "week"){ from = S.week; to = ymd(addDays(parseYmd(S.week), 6)); label = "week-"+S.week; }
+    let from, to, label, first;
+    // A pay week: Monday to Saturday, and the Sunday before when it's paid with this week (its days start at first).
+    if (range === "week"){ const ds = weekDates(S.week); from = S.week; first = ds[0]; to = ds[ds.length-1]; label = "week-"+S.week; }
     else if (range === "month"){ from = today.slice(0,8)+"01"; to = today; label = today.slice(0,7); }
     else { const keys = Object.keys(S.days).concat(Object.keys(S.pays)).sort(); from = keys[0] || today; to = today; label = "all-to-"+today; }
+    first = first || from;
     const s = S.settings, workers = workerList(true);
     const slotTxt = m => !m ? "" : m.s === "in" ? "Here"+(m.edited ? "" : " "+hm(new Date(m.t))) : "Absent";
 
     // Attendance: one row per worker per day with any record
     const att = [];
-    for (const d of Object.keys(S.days).filter(d => d >= from && d <= to).sort()){
-      const pay = S.pays[weekStart(d)] || {};
+    for (const d of Object.keys(S.days).filter(d => d >= first && d <= to).sort()){
+      const pay = S.pays[payWeekOf(d)] || {};
       for (const w of workers.map(x => asOf(x, d))){
         const ms = SLOTS.map(sl => mark(d, w.id, sl.id)), ot = otOf(d, w.id);
         const po = w.trade === "steel" ? null : payOf(d, w.id);
@@ -1762,7 +1784,7 @@ async function exportXlsx(range){
         "Amount due (GHS)":W.machineTotal, "Amount paid (GHS)":mp ? mp.amount : "", "Tax kept back (GHS)":"", "SSNIT kept back (GHS)":"", "Paid by":mp ? METHODS[mp.method] : "",
         "Paid on":mp ? ymd(new Date(mp.at))+" "+hm(new Date(mp.at)) : "", "Reference":mp?.ref || "", "Paid to":mp?.to || ""});
     }
-    const mach = Object.keys(S.days).filter(d => d >= from && d <= to && MACHINES.some(m => machineAmt(d, m.id) > 0)).sort()
+    const mach = Object.keys(S.days).filter(d => d >= first && d <= to && MACHINES.some(m => machineAmt(d, m.id) > 0)).sort()
       .map(d => ({"Date":d, "Day":DOW[parseYmd(d).getDay()], ...Object.fromEntries(MACHINES.map(m => [m.label+" (GHS)", machineAmt(d, m.id) || ""]))}));
     const staff = workers.map(w => ({"Name":w.name, "Nickname":w.nick||"", "Trade":TRADES[w.trade].label, "Paid as":w.employee === true ? "Employee" : "Casual worker", "Day rate (GHS)":w.trade==="steel" ? "" : rate(w),
       "Phone":w.phone||"", "MoMo number":w.momo||"", "MoMo name":w.momoName||"", "On site":w.active===false ? "No" : "Yes", "ID photo saved":w.idPhoto ? "Yes" : "No"}));
@@ -1796,7 +1818,7 @@ async function exportXlsx(range){
     const checks = [];
     for (const [, p] of Object.entries(S.pours).filter(([, p]) => p && !p.deleted && p.check)){
       const day = p.poured || p.planned || "";
-      if (range !== "all" && !(day >= from && day <= to)) continue;
+      if (range !== "all" && !(day >= first && day <= to)) continue;
       for (const [, x] of checkItems(p)) checks.push({"Pour":p.what, "Poured on":p.poured || "Not poured yet", "Checklist":p.check.name || "", "Check":x.text,
         "Checked":x.ok ? "Yes" : "No", "When checked":x.ok && x.at ? ymd(new Date(x.at))+" "+hm(new Date(x.at)) : ""});
     }

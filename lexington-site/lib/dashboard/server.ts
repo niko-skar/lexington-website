@@ -8,7 +8,7 @@ import { filingsTile } from "@/lib/filings/server";
 import { nextBooked } from "@/lib/concrete/pours";
 import { listConcrete } from "@/lib/concrete/server";
 import { daySummary, truckFlags, trucksOn } from "@/lib/concrete/shared";
-import { rollcallAccess } from "@/lib/rollcall/shared";
+import { ROLLCALL_SUNDAYS_FROM, rollcallAccess } from "@/lib/rollcall/shared";
 import { orderViews } from "@/lib/orders/server";
 import { getBuyersClient } from "@/lib/sanity/buyersClient";
 import { client } from "@/lib/sanity/client";
@@ -82,7 +82,7 @@ export interface DashboardData {
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => !!v && typeof v === "object" && !Array.isArray(v);
 const addDays = (day: string, n: number) => new Date(Date.parse(`${day}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
-/** The Monday of a day's week (the roll call's pay week runs Monday to Saturday). */
+/** The Monday of a day's week (the roll call's pay week runs Monday to Saturday, and the Sunday before when it's paid with it). */
 const mondayOf = (day: string) => addDays(day, -((new Date(`${day}T00:00:00Z`).getUTCDay() + 6) % 7));
 const settle = async <T>(work: Promise<T>): Promise<T | undefined> => {
   try {
@@ -149,7 +149,9 @@ async function expensesPart(today: string) {
 async function rollcallParts(me: TodoMe, today: string): Promise<Pick<DashboardData, "rollcall" | "payday" | "workers" | "rollcallMoving">> {
   const can = rollcallAccess(me.sections);
   const week = mondayOf(today);
-  const days = [0, 1, 2, 3, 4, 5].map((i) => addDays(week, i));
+  // The pay week's days: Monday to Saturday, and first the Sunday before (from ROLLCALL_SUNDAYS_FROM it's paid with it).
+  const sunday = addDays(week, -1);
+  const days = [...(sunday >= ROLLCALL_SUNDAYS_FROM ? [sunday] : []), ...[0, 1, 2, 3, 4, 5].map((i) => addDays(week, i))];
   const id = (col: string, key: string) => `${ROLLCALL_PREFIX}${col}--${key}`;
   const rows = await getBuyersClient().fetch<Array<{ col: string; key: string; json: string }>>(
     `*[_type == "rollcallDoc" && string::startsWith(_id, $prefix) && (col in ["workers", "pours"] || _id in $ids)]{ col, key, json }`,
